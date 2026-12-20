@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import {catalogueError} from "../services/quotation-catalogue";
 import crypto from "node:crypto";
 import express from "express";
@@ -205,7 +206,7 @@ router.get("/", async (req, res) => {
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to fetch transactions" });
+    sendServerError(res, req, e, "Failed to fetch transactions");
   }
 });
 
@@ -223,7 +224,7 @@ router.get("/:id", async (req, res) => {
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to fetch transaction" });
+    sendServerError(res, req, e, "Failed to fetch transaction");
   }
 });
 
@@ -385,7 +386,7 @@ router.post("/", async (req, res) => {
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to create transaction" });
+    sendServerError(res, req, e, "Failed to create transaction");
   }
 });
 
@@ -435,7 +436,7 @@ router.put("/:id", async (req, res) => {
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to update quotation header" });
+    sendServerError(res, req, e, "Failed to update quotation header");
   }
 });
 
@@ -535,7 +536,7 @@ router.post("/:id/line-items", async (req, res) => {
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to create line item" });
+    sendServerError(res, req, e, "Failed to create line item");
   }
 });
 
@@ -645,7 +646,7 @@ router.put("/:id/line-items/:lineItemId", async (req, res) => {
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to update line item" });
+    sendServerError(res, req, e, "Failed to update line item");
   }
 });
 
@@ -686,7 +687,7 @@ router.delete("/:id/line-items/:lineItemId", async (req, res) => {
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to delete line item" });
+    sendServerError(res, req, e, "Failed to delete line item");
   }
 });
 
@@ -764,7 +765,7 @@ router.put("/:id/terms", async (req, res) => {
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to save commercial terms" });
+    sendServerError(res, req, e, "Failed to save commercial terms");
   }
 });
 
@@ -802,7 +803,7 @@ router.post("/:id/responsibilities", async (req, res) => {
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to add client responsibility" });
+    sendServerError(res, req, e, "Failed to add client responsibility");
   }
 });
 
@@ -835,7 +836,7 @@ router.put("/:id/responsibilities/:respId", async (req, res) => {
 
     res.json(updated);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to update client responsibility" });
+    sendServerError(res, req, e, "Failed to update client responsibility");
   }
 });
 
@@ -868,7 +869,7 @@ router.delete("/:id/responsibilities/:respId", async (req, res) => {
     );
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to delete client responsibility" });
+    sendServerError(res, req, e, "Failed to delete client responsibility");
   }
 });
 
@@ -914,7 +915,7 @@ router.post("/:id/parties", async (req, res) => {
 
     res.status(201).json(party);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to add transaction party" });
+    sendServerError(res, req, e, "Failed to add transaction party");
   }
 });
 
@@ -940,7 +941,7 @@ router.delete("/:id/parties/:partyId", async (req, res) => {
     });
     res.json({ success: true });
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to delete transaction party" });
+    sendServerError(res, req, e, "Failed to delete transaction party");
   }
 });
 
@@ -1188,7 +1189,7 @@ router.post("/:id/workflow", async (req, res) => {
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to execute quotation workflow transition" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to execute quotation workflow transition", () => ({ error: e.httpStatus ? e.message : "Failed to execute quotation workflow transition" }));
   }
 });
 
@@ -1379,7 +1380,7 @@ router.post("/:id/convert-to-proposal", async (req, res) => {
       console.error(e);
     }
     if (e.httpStatus === 409 || ["P2002","P2025"].includes(e.code)) return res.status(409).json({error:"Quotation changed. Refresh to load the current proposal."});
-    res.status(500).json({ error: "Failed to convert or link quotation to proposal" });
+    sendServerError(res, req, e, "Failed to convert or link quotation to proposal");
   }
 });
 

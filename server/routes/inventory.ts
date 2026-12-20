@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import {lockProject} from '../services/project-controls';
 import {projectOperation} from '../services/project-operation';
 import express from "express";
@@ -45,7 +46,7 @@ router.get("/warehouses", async (req, res) => {
 
     res.json(maskEntity(enriched, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to fetch warehouses", message: e.message });
+    sendServerError(res, req, e, "Failed to fetch warehouses");
   }
 });
 
@@ -77,7 +78,7 @@ router.post("/warehouses", async (req, res) => {
     await logAudit("CREATE", "Warehouse", created.id, `Created Warehouse ${created.code} (${created.name})`, user || role);
     res.status(201).json(maskEntity(created, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to create warehouse", message: e.message });
+    sendServerError(res, req, e, "Failed to create warehouse");
   }
 });
 
@@ -167,7 +168,7 @@ router.post("/replenish", async (req, res) => {
     });
     res.status(201).json(maskEntity(result,role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to raise stock replenishment", message: e.message });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to raise stock replenishment", () => ({ error: e.httpStatus ? e.message : "Failed to raise stock replenishment", message: e.message }));
   }
 });
 
@@ -250,7 +251,7 @@ router.get("/stock", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to load real-time inventory stock", message: e.message });
+    sendServerError(res, req, e, "Failed to load real-time inventory stock");
   }
 });
 
@@ -269,7 +270,7 @@ router.get("/transfers", async (req, res) => {
     });
     res.json(maskEntity(transfers, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list stock transfers", message: e.message });
+    sendServerError(res, req, e, "Failed to list stock transfers");
   }
 });
 
@@ -454,7 +455,7 @@ router.post("/transfers", async (req, res) => {
 
     res.status(201).json(maskEntity(transfer, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to execute stock transfer" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to execute stock transfer", () => ({ error: e.message || "Failed to execute stock transfer" }));
   }
 });
 
@@ -473,7 +474,7 @@ router.get("/adjustments", async (req, res) => {
     });
     res.json(maskEntity(adjustments, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list stock adjustments", message: e.message });
+    sendServerError(res, req, e, "Failed to list stock adjustments");
   }
 });
 
@@ -705,7 +706,7 @@ router.post("/adjustments", async (req, res) => {
 
     res.status((result as any)?.requiresApproval ? 202 : 201).json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message || "Failed to post stock adjustment", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.statusCode || e?.httpStatus, "Failed to post stock adjustment", () => ({ error: e.message || "Failed to post stock adjustment", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -822,7 +823,7 @@ router.post("/adjustments/:id/approve", async (req, res) => {
 
     res.json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message || "Failed to approve stock adjustment", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.statusCode || e?.httpStatus, "Failed to approve stock adjustment", () => ({ error: e.message || "Failed to approve stock adjustment", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -841,7 +842,7 @@ router.get("/cycle-counts", async (req, res) => {
     });
     res.json(maskEntity(counts, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list cycle counts", message: e.message });
+    sendServerError(res, req, e, "Failed to list cycle counts");
   }
 });
 
@@ -898,7 +899,7 @@ router.post("/cycle-counts", async (req, res) => {
 
     res.status(201).json(maskEntity(count, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to create cycle count", message: e.message });
+    sendServerError(res, req, e, "Failed to create cycle count");
   }
 });
 
@@ -1050,7 +1051,7 @@ router.post("/cycle-counts/:id/reconcile", async (req, res) => {
 
     res.json(maskEntity(reconciled, role));
   } catch (e: any) {
-    res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message || "Failed to reconcile cycle count", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.statusCode || e?.httpStatus, "Failed to reconcile cycle count", () => ({ error: e.message || "Failed to reconcile cycle count", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 

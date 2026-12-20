@@ -1,3 +1,4 @@
+import { sendRouteError } from "../lib/http-runtime";
 import { pagedList, listSearch } from "../lib/paged-list";
 import express from 'express';
 import { prisma, withSerializableTransaction, logAudit } from '../utils';
@@ -14,7 +15,7 @@ projectMembershipsRouter.get('/:projectId/access', async (req, res) => {
   ]);
   res.json({ members, candidates, candidatesMayHaveMore: candidates.length===100 });
 });
-const memberFail = (res: express.Response, e: any) => res.status(e?.httpStatus || 500).json({ error: e?.httpStatus ? e.message : 'Unable to process project access.' });
+const memberFail = (res: express.Response, e: any) => sendRouteError(res, res.req, e, e?.httpStatus, 'Unable to process project access.', () => ({ error: e?.httpStatus ? e.message : 'Unable to process project access.' }));
 const memberFault = (message: string, httpStatus: number) => Object.assign(new Error(message), { httpStatus });
 projectMembershipsRouter.put('/:projectId/access/:userId', async (req, res) => {
   try {

@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../../lib/http-runtime";
 import { postingBank } from "../../services/posting-bank";
 import express from "express";
 import crypto from "crypto";
@@ -9,7 +10,7 @@ import { SiteRequisitionService } from "../../modules/procurement/site-requisiti
 import { ZatcaQrTlvService } from "../../modules/zatca/zatca-qr-tlv.service";
 import { ZatcaUblBuilderService, UblInvoiceLineInput } from "../../modules/zatca/zatca-ubl-builder.service";
 import { AccountingAutomationService } from "../../services/accounting-automation.service";
-import { executeDurableInvoiceIssuance } from "../finance";
+import { executeDurableInvoiceIssuance, sendIssuanceError } from "../finance";
 
 const apiRouter = express.Router();
 
@@ -40,7 +41,7 @@ apiRouter.patch("/procurement/requisitions/:id/estimates", async (req, res) => {
       return tx.siteMaterialRequisition.findUniqueOrThrow({ where: { id: record.id }, include: { items: true } });
     });
     res.json(procurementRequisitionView(updated, actor.role));
-  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Unable to update material estimates" }); }
+  } catch (e: any) { sendRouteError(res, req, e, e?.httpStatus, "Unable to update material estimates", () => ({ error: e.httpStatus ? e.message : "Unable to update material estimates" })); }
 });
 
 // ============================================================================
@@ -98,7 +99,7 @@ apiRouter.post("/procurement/requisitions", async (req, res) => {
 
     res.status(201).json(maskEntity(requisition, role));
   } catch (e: any) {
-    res.status(e.httpStatus||500).json({ error: e.httpStatus?e.message:"Failed to create requisition", details: e.message });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to create requisition", () => ({ error: e.message }));
   }
 });
 
@@ -129,7 +130,7 @@ apiRouter.get("/procurement/requisitions", async (req, res) => {
 
     res.json(procurementRequisitionView(requisitions, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list requisitions", details: e.message });
+    sendServerError(res, req, e, "Failed to list requisitions");
   }
 });
 
@@ -165,7 +166,7 @@ apiRouter.get("/procurement/requisitions/:id", async (req, res) => {
       budgetCheck: maskEntity(budgetCheck, role),
     });
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to fetch requisition", details: e.message });
+    sendServerError(res, req, e, "Failed to fetch requisition");
   }
 });
 
@@ -184,15 +185,15 @@ const handleApproveRequisition = async (req: express.Request, res: express.Respo
     res.json(maskEntity(approved, role));
   } catch (e: any) {
     if (e.message && e.message.includes("SOD_VIOLATION")) {
-      return res.status(403).json({ error: e.message, code: "SOD_VIOLATION" });
+      return sendRouteError(res, req, e, 403, "Unable to complete the request.", () => ({ error: e.message, code: "SOD_VIOLATION" }));
     }
     if (e.message && e.message.includes("INVALID_TRANSITION")) {
-      return res.status(400).json({ error: e.message, code: "INVALID_TRANSITION" });
+      return sendRouteError(res, req, e, 400, "Unable to complete the request.", () => ({ error: e.message, code: "INVALID_TRANSITION" }));
     }
     if (e.message && (e.message.includes("Budget Exceeded") || e.message.includes("Budget overrun"))) {
-      return res.status(400).json({ error: e.message, code: "BUDGET_EXCEEDED" });
+      return sendRouteError(res, req, e, 400, "Unable to complete the request.", () => ({ error: e.message, code: "BUDGET_EXCEEDED" }));
     }
-    res.status(500).json({ error: "Failed to approve requisition", details: e.message });
+    sendServerError(res, req, e, "Failed to approve requisition");
   }
 };
 
@@ -218,7 +219,7 @@ apiRouter.patch("/procurement/requisitions/:id/reject", async (req, res) => {
     });
     res.json(maskEntity(rejected, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to reject requisition", details: e.message });
+    sendServerError(res, req, e, "Failed to reject requisition");
   }
 });
 
@@ -240,7 +241,7 @@ apiRouter.patch("/procurement/requisitions/:id/cancel", async (req, res) => {
     });
     res.json(maskEntity(cancelled, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to cancel requisition", details: e.message });
+    sendServerError(res, req, e, "Failed to cancel requisition");
   }
 });
 
@@ -267,9 +268,9 @@ apiRouter.post("/procurement/requisitions/:id/create-po", async (req, res) => {
     res.status(201).json(maskEntity(po, role));
   } catch (e: any) {
     if (e.message && e.message.includes("Cannot create Purchase Order")) {
-      return res.status(400).json({ error: e.message, code: "INVALID_SMR_STATE" });
+      return sendRouteError(res, req, e, 400, "Unable to complete the request.", () => ({ error: e.message, code: "INVALID_SMR_STATE" }));
     }
-    res.status(500).json({ error: "Failed to create PO from requisition", details: e.message });
+    sendServerError(res, req, e, "Failed to create PO from requisition");
   }
 });
 
@@ -318,26 +319,26 @@ apiRouter.post("/procurement/vendor-bills", async (req, res) => {
     });
   } catch (e: any) {
     if (e.statusCode === 423 || e.httpStatus === 423) {
-      return res.status(423).json({ error: e.message, code: e.code || "ACCOUNTING_PERIOD_LOCKED" });
+      return sendRouteError(res, req, e, 423, "Unable to complete the request.", () => ({ error: e.message, code: e.code || "ACCOUNTING_PERIOD_LOCKED" }));
     }
     if (e.statusCode === 404) {
-      return res.status(404).json({ error: e.message });
+      return sendRouteError(res, req, e, 404, "Unable to complete the request.", () => ({ error: e.message }));
     }
     if (e.statusCode === 400 || e.code === "INVALID_BILL_ITEM" || e.code === "NO_PO_ITEMS") {
-      return res.status(400).json({ error: e.message, code: e.code });
+      return sendRouteError(res, req, e, 400, "Unable to complete the request.", () => ({ error: e.message, code: e.code }));
     }
     if (e.statusCode === 409 || e.code === "DUPLICATE_VENDOR_BILL") {
-      return res.status(409).json({
+      return sendRouteError(res, req, e, 409, "Duplicate vendor bill submission", () => ({
         error: e.message || "Duplicate vendor bill submission",
         code: "DUPLICATE_VENDOR_BILL",
         existingBillId: e.existingBillId,
-      });
+      }));
     }
     const status = e.statusCode || e.httpStatus;
     if (status && status >= 400 && status < 500) {
-      return res.status(status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, status, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
-    res.status(500).json({ error: "Failed to process vendor bill", details: e.message, code: e.code });
+    sendServerError(res, req, e, "Failed to process vendor bill");
   }
 });
 
@@ -362,9 +363,9 @@ apiRouter.post("/procurement/vendor-bills/:id/approve-override", async (req, res
   } catch (e: any) {
     const status = e?.statusCode || e?.httpStatus;
     if (status && status >= 400 && status < 500) {
-      return res.status(status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, status, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
-    res.status(500).json({ error: "Failed to override-approve vendor bill", details: e.message, ...(e.code ? { code: e.code } : {}) });
+    sendServerError(res, req, e, "Failed to override-approve vendor bill");
   }
 });
 
@@ -386,9 +387,9 @@ apiRouter.post("/procurement/vendor-bills/:id/cancel", async (req, res) => {
   } catch (e: any) {
     const status = e?.statusCode || e?.httpStatus;
     if (status && status >= 400 && status < 500) {
-      return res.status(status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, status, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
-    res.status(500).json({ error: "Failed to cancel vendor bill", details: e.message, ...(e.code ? { code: e.code } : {}) });
+    sendServerError(res, req, e, "Failed to cancel vendor bill");
   }
 });
 
@@ -415,7 +416,7 @@ apiRouter.get("/procurement/vendor-bills", async (req, res) => {
     });
     res.json(maskEntity(bills, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list vendor bills", details: e.message });
+    sendServerError(res, req, e, "Failed to list vendor bills");
   }
 });
 
@@ -548,7 +549,7 @@ apiRouter.post("/procurement/vendor-bills/:id/pay", async (req, res) => {
 
     res.json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to settle vendor bill", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to settle vendor bill", () => ({ error: e.message || "Failed to settle vendor bill", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -579,7 +580,7 @@ apiRouter.post("/finance/invoices/:id/zatca-sign", async (req, res) => {
     });
 
     if (!outcome.ok) {
-      return res.status(outcome.httpStatus).json(outcome.errorBody);
+      return sendIssuanceError(res, req, outcome);
     }
 
     const persistedQr = outcome.qrCode || "";
@@ -609,15 +610,17 @@ apiRouter.post("/finance/invoices/:id/zatca-sign", async (req, res) => {
   } catch (e: any) {
     const status = e?.statusCode || e?.httpStatus;
     if (status && status >= 400 && status < 500) {
-      return res.status(status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, status, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
-    if (e.message?.includes("SIMULATED_POST_GATEWAY_PERSISTENCE_FAILURE")) {
+    if (process.env.NODE_ENV !== "production" && e?.message?.includes("SIMULATED_POST_GATEWAY_PERSISTENCE_FAILURE")) {
+      // The recovery rehearsal needs a stable marker, never the simulated exception text.
       return res.status(500).json({
-        error: e.message,
+        error: "Unable to persist the gateway response",
         code: "POST_GATEWAY_PERSISTENCE_FAILED",
+        requestId: res.getHeader("X-Request-ID"),
       });
     }
-    return res.status(500).json({ error: "Failed to sign invoice with ZATCA Phase 2", details: e.message });
+    return sendServerError(res, req, e, "Failed to sign invoice with ZATCA Phase 2");
   }
 });
 
@@ -695,7 +698,7 @@ apiRouter.get("/finance/invoices/:id/ubl-xml", async (req, res) => {
     res.setHeader("Content-Disposition", `attachment; filename="ZATCA_${inv.code}.xml"`);
     res.send(finalBuild.xml);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to generate UBL XML", details: e.message });
+    sendServerError(res, req, e, "Failed to generate UBL XML");
   }
 });
 

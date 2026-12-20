@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import { releaseRejectedClaim } from '../services/project-claims';
 import { portfolioDates, deadlineFilter, executing, planning, terminal, portfolioSelect } from "../services/project-portfolio";
 import {projectIpcHandler} from './project-claim-handlers';
@@ -186,7 +187,7 @@ router.get("/", async (req, res) => {
   } catch (error: any) {
     if(error?.httpStatus)return projectError(res,error);
     console.error("Error fetching projects:", error);
-    res.status(500).json({ error: "Failed to fetch projects" });
+    sendServerError(res, req, error, "Failed to fetch projects");
   }
 });
 
@@ -306,7 +307,7 @@ router.post("/", async (req, res) => {
   } catch (error: any) {
     if(error?.httpStatus)return projectError(res,error);
     console.error("Error creating project:", error);
-    res.status(500).json({ error: "Failed to create project" });
+    sendServerError(res, req, error, "Failed to create project");
   }
 });
 
@@ -396,7 +397,7 @@ router.get("/dashboard/stats", async (req, res) => {
     });
   } catch (error: any) {
     if(error?.httpStatus)return projectError(res,error);
-    res.status(500).json({ error: "Failed to fetch dashboard stats" });
+    sendServerError(res, req, error, "Failed to fetch dashboard stats");
   }
 });
 
@@ -614,7 +615,7 @@ router.get("/:id", async (req, res) => {
   } catch (error: any) {
     if(error?.httpStatus)return projectError(res,error);
     console.error("Error fetching project:", error);
-    res.status(500).json({ error: "Failed to fetch project" });
+    sendServerError(res, req, error, "Failed to fetch project");
   }
 });
 
@@ -717,7 +718,7 @@ router.post("/:id/costs", async (req, res) => {
     res.status(201).json(maskEntity(cost, role));
   } catch (error: any) {
     if(error?.httpStatus)return projectError(res,error);
-    res.status(500).json({ error: "Failed to add cost" });
+    sendServerError(res, req, error, "Failed to add cost");
   }
 });
 
@@ -739,7 +740,7 @@ router.delete("/:id/costs/:costId", async (req, res) => {
     });
     res.json({ success: true });
   } catch (error: any) {
-    res.status(error.httpStatus || 500).json({ error: error.httpStatus ? error.message : "Failed to delete cost entry" });
+    sendRouteError(res, req, error, error?.httpStatus, "Failed to delete cost entry", () => ({ error: error.httpStatus ? error.message : "Failed to delete cost entry" }));
   }
 });
 
@@ -920,7 +921,7 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
   } catch (error: any) {
     if(error?.httpStatus)return projectError(res,error);
     console.error("Failed to approve billing:", error);
-    res.status(500).json({ error: "Failed to approve billing" });
+    sendServerError(res, req, error, "Failed to approve billing");
   }
 });
 
@@ -969,7 +970,7 @@ router.post("/:id/billing/:reqId/reject", async (req, res) => {
   } catch (error: any) {
     if(error?.httpStatus)return projectError(res,error);
     console.error("Failed to reject billing request:", error);
-    res.status(500).json({ error: "Failed to reject billing request" });
+    sendServerError(res, req, error, "Failed to reject billing request");
   }
 });
 
@@ -1106,7 +1107,7 @@ router.get("/:id/ipc/:reqId/print-pdf", async (req, res) => {
   } catch (error: any) {
     if(error?.httpStatus)return projectError(res,error);
     console.error("Failed to generate IPC PDF:", error);
-    res.status(500).json({ error: "Failed to generate IPC PDF" });
+    sendServerError(res, req, error, "Failed to generate IPC PDF");
   }
 });
 
@@ -1166,7 +1167,7 @@ router.post("/:id/amendments", async (req, res) => {
     res.status(201).json(maskEntity(amd, role));
   } catch (error: any) {
     if(error?.httpStatus)return projectError(res,error);
-    res.status(500).json({ error: "Failed to create amendment" });
+    sendServerError(res, req, error, "Failed to create amendment");
   }
 });
 
@@ -1194,7 +1195,7 @@ router.post("/:id/amendments/:amdId/approve", async (req, res) => {
     }, role));
   } catch (error: any) {
     if (error?.httpStatus || error?.statusCode) return projectError(res, error);
-    res.status(500).json({ error: "Failed to approve amendment" });
+    sendServerError(res, req, error, "Failed to approve amendment");
   }
 });
 
@@ -1220,7 +1221,7 @@ router.get("/:id/amendments/:amdId/print-pdf", async (req, res) => {
     res.setHeader("Content-Disposition", `inline; filename="${amendment.code}.pdf"`);
     res.send(pdfBuffer);
   } catch (error: any) {
-    res.status(500).json({ error: "Failed to generate Variation Order PDF", requestId: res.getHeader("X-Request-Id") });
+    sendServerError(res, req, error, "Failed to generate Variation Order PDF");
   }
 });
 
@@ -1250,7 +1251,7 @@ router.post("/:id/amendments/:amdId/reject", async (req, res) => {
     res.json(maskEntity(updated, role));
   } catch (error: any) {
     if(error?.httpStatus)return projectError(res,error);
-    res.status(500).json({ error: "Failed to reject amendment" });
+    sendServerError(res, req, error, "Failed to reject amendment");
   }
 });
 
@@ -1291,7 +1292,7 @@ router.get("/:id/boq", async (req, res) => {
     res.json(data);
   } catch (error: any) {
     if (error?.httpStatus) return projectError(res, error);
-    res.status(500).json({ error: "Failed to load project BOQ" });
+    sendServerError(res, req, error, "Failed to load project BOQ");
   }
 });
 
@@ -1458,7 +1459,7 @@ router.get("/:id/analytics", async (req, res) => {
   } catch (error: any) {
     if(error?.httpStatus)return projectError(res,error);
     console.error("Failed to compute project analytics:", error);
-    res.status(500).json({ error: "Failed to compute project analytics" });
+    sendServerError(res, req, error, "Failed to compute project analytics");
   }
 });
 
@@ -1550,7 +1551,7 @@ router.post("/:id/subcontract-ipcs/:ipcId/approve", async (req, res) => {
     res.json(maskEntity(await approveSubcontractIpc(req.params.id, req.params.ipcId, actor), actor.role));
   } catch (error: any) {
     if (error?.statusCode || error?.httpStatus) {
-      return res.status(error.statusCode || error.httpStatus).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+      return sendRouteError(res, req, error, error?.statusCode || error?.httpStatus, "Unable to complete the request.", () => ({ error: error.message, ...(error.code ? { code: error.code } : {}) }));
     }
     projectError(res, error);
   }
@@ -1581,7 +1582,7 @@ router.post("/:id/wip-runs", async (req, res) => {
     res.status(201).json(maskEntity(await runProjectWipRecognition(req.params.id, req.body, actor), actor.role));
   } catch (error: any) {
     if (error?.statusCode || error?.httpStatus) {
-      return res.status(error.statusCode || error.httpStatus).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+      return sendRouteError(res, req, error, error?.statusCode || error?.httpStatus, "Unable to complete the request.", () => ({ error: error.message, ...(error.code ? { code: error.code } : {}) }));
     }
     projectError(res, error);
   }
@@ -1706,7 +1707,7 @@ router.get("/:id/dlp/print-pdf", async (req, res) => {
     res.setHeader("Content-Disposition", `inline; filename="${project.code}-${certType}.pdf"`);
     res.send(pdfBuffer);
   } catch (error: any) {
-    res.status(500).json({ error: "Failed to generate Handover Certificate PDF", requestId: res.getHeader("X-Request-Id") });
+    sendServerError(res, req, error, "Failed to generate Handover Certificate PDF");
   }
 });
 

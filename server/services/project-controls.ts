@@ -1,3 +1,4 @@
+import { sendRouteError } from "../lib/http-runtime";
 import { stageBudget } from './project-plan-signature';
 export { projectPlanSignature } from './project-plan-signature';
 import { prisma, withSerializableTransaction, hasPermission, logAudit } from '../utils';
@@ -6,7 +7,7 @@ import { projectFault } from './project-fault';
 export { projectFault } from './project-fault';
 
 export function projectError(res: any, error: any) {
-  return res.status(error.httpStatus || 500).json({ error: error.httpStatus ? error.message : 'Unable to update project controls.', code: error.httpStatus ? (error.code || 'PROJECT_VALIDATION') : 'PROJECT_CONTROL_FAILURE' });
+  return sendRouteError(res, res.req, error, error?.httpStatus, 'Unable to update project controls.', () => ({ error: error.httpStatus ? error.message : 'Unable to update project controls.', code: error.httpStatus ? (error.code || 'PROJECT_VALIDATION') : 'PROJECT_CONTROL_FAILURE' }));
 }
 export const terminalProject = (status: string) => ['COMPLETED', 'CANCELLED', 'ARCHIVED', 'CLOSED'].includes(status);
 export async function lockProject(db: any, id: string, operational = true) {

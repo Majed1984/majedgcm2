@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import {restrictedDeletes} from '../services/restricted-deletes';
 import {paymentIdentity,validSaudiIban} from "../services/payroll-identity";
 import { postingBank } from "../services/posting-bank";
@@ -26,7 +27,7 @@ router.use(companyPayrollRouter);
     if (!hasPermission(role, "payroll", "view") || shouldMask(role, "payroll_salaries")) return res.status(403).json({ error: "Payroll salary clearance required" });
     try {
       res.json(await prisma.groupTimesheet.findMany({ where: { status: "APPROVED", payroll_batch_source: { is: null } }, select: { id: true, code: true, status: true, period_start: true, period_end: true, worker_count: true, total_approved_regular_hours: true, total_approved_overtime_hours: true }, orderBy: [{ period_start: "asc" }, { id: "asc" }] }));
-    } catch { res.status(500).json({ error: "Unable to load approved payroll sources" }); }
+    } catch (err) { sendServerError(res, req, err, "Unable to load approved payroll sources"); }
   });
 
   // Wave C4: Pre-Run Payroll Readiness Checklist (Timesheets, Leaves, Adjustments, Loans, Missing IBANs)
@@ -71,7 +72,7 @@ router.use(companyPayrollRouter);
         readyForRun: pendingLeaveRequests === 0 && missingIbanWorkers.length === 0,
       });
     } catch (e: any) {
-      res.status(500).json({ error: "Failed to compute payroll readiness checklist", details: e.message });
+      sendServerError(res, req, e, "Failed to compute payroll readiness checklist");
     }
   });
 
@@ -98,7 +99,7 @@ router.use(companyPayrollRouter);
       return res.send(pdfBuffer);
     } catch (e: any) {
       console.error("Failed to generate payslip PDF:", e);
-      return res.status(500).json({ error: "Failed to generate payslip PDF", details: e.message });
+      return sendServerError(res, req, e, "Failed to generate payslip PDF");
     }
   });
 
@@ -1115,12 +1116,10 @@ router.use(companyPayrollRouter);
       return res.json(compiled);
     } catch (e: any) {
       if (e?.httpStatus && e.httpStatus >= 400 && e.httpStatus < 500) {
-        return res.status(e.httpStatus).json(
-          e.payload || {
+        return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => (e.payload || {
             error: e.message || "Payroll compilation rejected.",
             ...(e.code ? { code: e.code } : {}),
-          }
-        );
+          }));
       }
 
       if (isUniqueConstraintViolation(e)) {
@@ -1141,10 +1140,7 @@ router.use(companyPayrollRouter);
       if (e?.status !== 429 && e?.status !== 503) {
         console.error(e);
       }
-      return res.status(500).json({
-        error: "Failed to compile payroll batch.",
-        ...(e?.code ? { code: e.code } : {}),
-      });
+      return sendServerError(res, req, e, "Failed to compile payroll batch.");
     }
   });
 
@@ -1622,12 +1618,10 @@ router.use(companyPayrollRouter);
       });
     } catch (e: any) {
       if (e?.httpStatus && e.httpStatus >= 400 && e.httpStatus < 500) {
-        return res.status(e.httpStatus).json(
-          e.payload || {
+        return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => (e.payload || {
             error: e.message || "Request rejected.",
             ...(e.code ? { code: e.code } : {}),
-          }
-        );
+          }));
       }
 
       if (isUniqueConstraintViolation(e)) {
@@ -1648,10 +1642,11 @@ router.use(companyPayrollRouter);
       }
 
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      return res.status(500).json({
-        error: "Failed to update payroll batch.",
-        ...(e?.code ? { code: e.code } : {}),
-      });
+      if (e?.code === "GL_ACCOUNT_MISSING") {
+        // Stable configuration signal for disbursement recovery, never a provider code.
+        return res.status(500).json({ error: "Failed to update payroll batch.", code: "GL_ACCOUNT_MISSING", requestId: res.getHeader("X-Request-ID") });
+      }
+      return sendServerError(res, req, e, "Failed to update payroll batch.");
     }
   });
 
@@ -1753,13 +1748,13 @@ router.use(companyPayrollRouter);
       });
     } catch (e: any) {
       if (e?.httpStatus && e.httpStatus >= 400 && e.httpStatus < 500) {
-        return res.status(e.httpStatus).json({
+        return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({
           error: e.message,
           ...(e.code ? { code: e.code } : {}),
-        });
+        }));
       }
       console.error("[Payroll] Accrual GL posting failed:", e);
-      return res.status(500).json({ error: e.message || "Failed to post payroll accrual GL." });
+      return sendServerError(res, req, e, "Failed to post payroll accrual GL.");
     }
   });
 
@@ -1912,7 +1907,7 @@ router.use(companyPayrollRouter);
       return res.send(sifContent);
     } catch (e: any) {
       console.error("WPS SIF export failed:", e);
-      res.status(500).json({ error: "Failed to generate WPS SIF export file", message: e.message });
+      sendServerError(res, req, e, "Failed to generate WPS SIF export file");
     }
   });
 

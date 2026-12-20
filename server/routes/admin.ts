@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import {restrictedDeletes} from '../services/restricted-deletes';
 import { validatePasswordComplexity } from "../lib/admin-provisioning";
 import { reconcileFiscalDocument } from "../services/fiscal-documents";
@@ -27,9 +28,9 @@ function safeAdminError(req: any, res: any, err: any, genericMessage: string, fa
   const requestId = String(req?.requestId || req?.headers?.["x-request-id"] || crypto.randomUUID());
   console.error(`[ADMIN_ERROR][req:${requestId}] ${genericMessage}:`, err);
   if (status >= 400 && status < 500 && err?.message) {
-    return res.status(status).json({ error: err.message, ...(err.code || fallbackCode ? { code: err.code || fallbackCode } : {}), requestId });
+    return sendRouteError(res, req, err, status, genericMessage, () => ({ error: err.message, ...(err.code || fallbackCode ? { code: err.code || fallbackCode } : {}), requestId }));
   }
-  return res.status(500).json({ error: genericMessage, ...(fallbackCode ? { code: fallbackCode } : {}), requestId });
+  return sendServerError(res, req, err, genericMessage);
 }
 router.get("/zatca/recovery", async (req, res) => {
   const role = (req as any).user?.role;
@@ -64,7 +65,7 @@ router.get("/users", async (req, res) => {
     });
     res.json(users);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to fetch users" });
+    sendServerError(res, req, e, "Failed to fetch users");
   }
 });
 
@@ -77,7 +78,7 @@ router.get("/users/email-conflicts", async (req, res) => {
     const report = await findEmailIdentityConflicts(prisma);
     res.json(report);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to inspect email identity conflicts" });
+    sendServerError(res, req, e, "Failed to inspect email identity conflicts");
   }
 });
 
@@ -129,9 +130,9 @@ router.post("/users", async (req, res) => {
     res.status(201).json(user);
   } catch (e: any) {
     if (e instanceof EmailIdentityError) {
-      return res.status(e.httpStatus).json({ error: e.message, code: e.code });
+      return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, code: e.code }));
     }
-    res.status(500).json({ error: "Failed to create user" });
+    sendServerError(res, req, e, "Failed to create user");
   }
 });
 
@@ -251,9 +252,9 @@ router.put("/users/:id", async (req, res) => {
     res.json(user);
   } catch (e: any) {
     if (e instanceof EmailIdentityError) {
-      return res.status(e.httpStatus).json({ error: e.message, code: e.code });
+      return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, code: e.code }));
     }
-    res.status(500).json({ error: "Failed to update user" });
+    sendServerError(res, req, e, "Failed to update user");
   }
 });
 
@@ -294,7 +295,7 @@ router.get("/numbering", async (req, res) => {
     const sequences = await prisma.numberingSequence.findMany();
     res.json(sequences);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to fetch numbering sequences" });
+    sendServerError(res, req, e, "Failed to fetch numbering sequences");
   }
 });
 
@@ -326,7 +327,7 @@ router.put("/numbering/:id", async (req, res) => {
     );
     res.json(seq);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to update numbering sequence" });
+    sendServerError(res, req, e, "Failed to update numbering sequence");
   }
 });
 
@@ -1221,7 +1222,7 @@ router.post("/reseed", async (req, res) => {
     });
   } catch (err: any) {
     console.error("Reseed error:", err);
-    res.status(500).json({ error: "Failed to reseed database", message: err?.message || String(err) });
+    sendServerError(res, req, err, "Failed to reseed database");
   }
 });
 

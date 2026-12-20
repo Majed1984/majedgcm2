@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import { createReportReader } from "../services/report-budget";
 import express from "express";
 import { prisma, hasPermission, shouldMask, maskEntity, logAudit, canAccessExecutiveDashboard } from "../utils";
@@ -30,7 +31,7 @@ router.get("/export-history", async (req, res) => {
     res.json(sanitizeAuditLogsForRole(logs, role));
   } catch (e: any) {
     if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-    res.status(500).json({ error: "Failed to fetch export history" });
+    sendServerError(res, req, e, "Failed to fetch export history");
   }
 });
 
@@ -215,7 +216,7 @@ router.get("/projects", async (req, res) => {
     });
   } catch (e: any) {
     if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to generate projects report" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to generate projects report", () => ({ error: e.httpStatus ? e.message : "Failed to generate projects report" }));
   }
 });
 
@@ -413,7 +414,7 @@ router.get("/:reportType", async (req, res) => {
     res.json({ reportType, generatedAt: new Date(), scope: { recordDateFrom: req.query.startDate || null, recordDateTo: req.query.endDate || null, maxRowsPerDataset: 2000, completeness: "COMPLETE_WITHIN_FILTER" }, data: reportData });
   } catch (e: any) {
     if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to generate report" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to generate report", () => ({ error: e.httpStatus ? e.message : "Failed to generate report" }));
   }
 });
 
@@ -976,7 +977,7 @@ router.post(["/generate", "/:reportType/export"], async (req, res) => {
     });
   } catch (e: any) {
     if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to export report" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to export report", () => ({ error: e.httpStatus ? e.message : "Failed to export report" }));
   }
 });
 

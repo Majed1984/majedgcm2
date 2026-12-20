@@ -169,7 +169,7 @@ function inspectMigrationInventory(): {
       valid: false,
       migrations: [],
       checksums: {},
-      error: `Migration inventory unreadable: ${err?.message || "failed to read prisma/migrations"}`,
+      error: "Migration inventory unreadable",
     };
   }
 }
@@ -312,7 +312,7 @@ async function checkPendingPostgresMigrations(): Promise<{
       migrationsPending: true,
       inventoryValid: true,
       pendingMigrations: expected,
-      error: `Failed to verify _prisma_migrations status: ${err?.message || "unknown error"}`,
+      error: "Failed to verify migration status",
     };
   }
 }
@@ -457,7 +457,7 @@ export async function checkReadiness(): Promise<{
       try {
         await initializeServerServices();
       } catch (initErr: any) {
-        startupInitError = initErr?.message || "Database initialization failed";
+        startupInitError = "Database initialization failed";
         return {
           ready: false,
           dbConnected: true,
@@ -484,7 +484,7 @@ export async function checkReadiness(): Promise<{
       dbConnected: false,
       initialized: isServerInitialized,
       migrationsPending: false,
-      error: err?.message || "Database connectivity check failed",
+      error: "Database connectivity check failed",
     };
   }
 }

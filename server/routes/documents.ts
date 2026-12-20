@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import express from "express";
 import { checkDocumentAccess, deriveDocumentClassification, personnelDocumentAccess } from "../services/document-access";
 import { prisma, generateCode, hasPermission, shouldMask, logAudit, withSerializableTransaction } from "../utils";
@@ -133,7 +134,7 @@ router.get("/:id/download", async (req, res) => {
     }
     res.json({ document: sanitizeDocumentRecord(doc), sha256Checksum: metadata.sha256, rawDownloadUrl: `/api/documents/${doc.id}/download?raw=true`, codeDownloadUrl: `/api/documents/${doc.code}/download?raw=true`, signedUrl: `/api/documents/${doc.id}/download?raw=true`, expiry: doc.expiry, status: "Download through the authenticated document endpoint." });
   } catch (error: any) {
-    res.status(error.httpStatus || 503).json({ error: error.httpStatus ? error.message : "Document storage is unavailable. Try again later." });
+    sendRouteError(res, req, error, error?.httpStatus, "Document storage is unavailable. Try again later.", () => ({ error: error.message }), { preserveUnavailable: true });
   }
 });
 
@@ -195,7 +196,7 @@ const handleUpload = async (req: express.Request, res: express.Response) => {
       try { await documentStorage.remove({ code, uploadMetadata: JSON.stringify(staged) }); }
       catch { console.error("Document upload compensation pending; inspect unreferenced storage objects.", { code }); }
     }
-    res.status(error.httpStatus || 500).json({ error: error.httpStatus ? error.message : "Failed to register/upload document", ...(error.code ? { code: error.code } : {}) });
+    sendRouteError(res, req, error, error?.httpStatus, "Failed to register/upload document", () => ({ error: error.httpStatus ? error.message : "Failed to register/upload document", ...(error.code ? { code: error.code } : {}) }));
   }
 };
 
@@ -242,7 +243,7 @@ const handleUpload = async (req: express.Request, res: express.Response) => {
       return res.json(isPaginated ? {items,total,page,pageSize} : items);
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch documents" });
+      sendServerError(res, req, e, "Failed to fetch documents");
     }
   });
 
@@ -276,7 +277,7 @@ const handleUpload = async (req: express.Request, res: express.Response) => {
       res.json({...sanitizeDocumentRecord(doc),revisions});
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch document details" });
+      sendServerError(res, req, e, "Failed to fetch document details");
     }
   });
 
@@ -332,7 +333,7 @@ const handleUpload = async (req: express.Request, res: express.Response) => {
       res.json(sanitizeDocumentRecord(doc));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to update document metadata" });
+      sendRouteError(res, req, e, e?.httpStatus, "Failed to update document metadata", () => ({ error: e.httpStatus ? e.message : "Failed to update document metadata" }));
     }
   });
 
@@ -369,7 +370,7 @@ router.delete("/:id", async (req, res) => {
     });
     res.json({ success: true, deletionPending: false });
   } catch (error: any) {
-    res.status(error.httpStatus || 500).json({ error: error.httpStatus ? error.message : "Failed to delete document; inspect pending cleanup before retrying." });
+    sendRouteError(res, req, error, error?.httpStatus, "Failed to delete document; inspect pending cleanup before retrying.", () => ({ error: error.httpStatus ? error.message : "Failed to delete document; inspect pending cleanup before retrying." }));
   }
 });
 

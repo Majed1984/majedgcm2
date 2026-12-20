@@ -1,3 +1,4 @@
+// An integer overflow forces a SQLite statement failure. Prisma maps RAISE(ABORT) to a P2003 conflict.
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 const fixture = await vi.hoisted(async () => {
   process.env.JWT_SECRET = "project-resource-requisition-test-secret-2026";
@@ -140,7 +141,7 @@ describe("Project-originated resource requisitions", () => {
     const asset = await prisma.equipment.create({ data: { istimaraExpiry: new Date("2035-01-01"), insuranceExpiry: new Date("2035-01-01"), tuvCertExpiry: new Date("2035-01-01"), code: "REQ-ROLLBACK", name: "Rollback asset", type: "Crane", dailyRate: 80 } });
     expect((await request("Fleet Manager", `/fleet/requisitions/${r.id}/dispatch`, { equipmentId: asset.id, itemIndex: 0, dailyRate: 80 }, "POST")).status).toBe(200);
     const logged = await request("Fleet Manager", "/fleet/usage", { equipmentId: asset.id, date: "2026-12-02", hoursUsed: 8 }, "POST"); const usage: any = await logged.json();
-    await prisma.$executeRawUnsafe(`CREATE TRIGGER fail_test_fleet_cost BEFORE INSERT ON ProjectCost WHEN NEW.sourceModule = 'FLEET' BEGIN SELECT RAISE(ABORT, 'test project cost failure'); END`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER fail_test_fleet_cost BEFORE INSERT ON ProjectCost WHEN NEW.sourceModule = 'FLEET' BEGIN SELECT abs(-9223372036854775808) /* test project cost failure */; END`);
     try { expect((await request("Finance Manager", `/fleet/usage/${usage.id}`, { status: "APPROVED" }, "PUT")).status).toBe(500); } finally { await prisma.$executeRawUnsafe('DROP TRIGGER fail_test_fleet_cost'); }
     expect((await prisma.equipmentUsage.findUniqueOrThrow({ where: { id: usage.id } })).status).toBe("SUBMITTED"); expect(await prisma.projectCost.count({ where: { sourceKey: `FLEET-USAGE-${usage.id}` } })).toBe(0);
   });

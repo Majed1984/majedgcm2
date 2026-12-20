@@ -1,3 +1,4 @@
+import { apiError } from "../lib/apiError";
 import {getAuthenticatedUser} from "../lib/authUtils";
 import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import React, { useState, useEffect, useMemo } from "react";
@@ -249,7 +250,7 @@ export default function InvoiceDetail() {
       setSuccess(`Invoice signed via ${modeLabel} (${res.data?.clearanceStatus || "CLEARED"}).${formatJournalSummary(res.data?.journalEntry)}`);
       await fetchInvoice();
     } catch (err: any) {
-      setError(err.response?.data?.error || err.response?.data?.details || "Failed to sign with ZATCA Phase 2.");
+      setError(apiError(err.response?.data, "Failed to sign with ZATCA Phase 2."));
     } finally {
       setActionLoading(false);
     }

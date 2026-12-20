@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import { submitFiscalDocument } from "../services/fiscal-documents";
 import express from "express";
 import crypto from "crypto";
@@ -71,7 +72,7 @@ router.get("/sessions", async (req, res) => {
     });
     res.json(maskEntity(sessions, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to fetch POS sessions", message: e.message });
+    sendServerError(res, req, e, "Failed to fetch POS sessions");
   }
 });
 
@@ -110,7 +111,7 @@ router.get("/sessions/active", async (req, res) => {
     }
     res.json(active ? maskEntity(active, role) : null);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to fetch active POS session", message: e.message });
+    sendServerError(res, req, e, "Failed to fetch active POS session");
   }
 });
 
@@ -165,7 +166,7 @@ router.post("/sessions/open", async (req, res) => {
 
     res.status(201).json(maskEntity(session, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to open POS session" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to open POS session", () => ({ error: e.message || "Failed to open POS session" }));
   }
 });
 
@@ -287,7 +288,7 @@ router.post("/sessions/:id/close", async (req, res) => {
 
     res.json(maskEntity(closed, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to close POS session", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to close POS session", () => ({ error: e.message || "Failed to close POS session", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -315,7 +316,7 @@ router.get("/sales", async (req, res) => {
     });
     res.json(maskEntity(sales, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to fetch POS sales", message: e.message });
+    sendServerError(res, req, e, "Failed to fetch POS sales");
   }
 });
 
@@ -348,10 +349,10 @@ router.post("/sales", async (req, res) => {
     const cleanPayments = payments.map((p: any) => {
       const method = String(p.paymentMethod || "CASH").trim().toUpperCase();
       if (!allowedMethods.includes(method)) {
-        throw new Error(`Unsupported payment method '${method}'. Allowed: ${allowedMethods.join(", ")}.`);
+        throw Object.assign(new Error(`Unsupported payment method '${method}'. Allowed: ${allowedMethods.join(", ")}.`), { httpStatus: 400 });
       }
       const amt = roundHalala(Number(p.amount || 0));
-      if (!Number.isFinite(amt) || amt <= 0) throw new Error("Each split payment amount must be greater than zero.");
+      if (!Number.isFinite(amt) || amt <= 0) throw Object.assign(new Error("Each split payment amount must be greater than zero."), { httpStatus: 400 });
       return {
         paymentMethod: method,
         amount: amt,
@@ -405,27 +406,27 @@ router.post("/sales", async (req, res) => {
       for (let i = 0; i < items.length; i++) {
         const raw = items[i];
         const qty = Number(raw.quantity || 0);
-        if (!Number.isFinite(qty) || qty <= 0) throw new Error(`Invalid quantity on cart line ${i + 1}.`);
+        if (!Number.isFinite(qty) || qty <= 0) throw Object.assign(new Error(`Invalid quantity on cart line ${i + 1}.`), { httpStatus: 400 });
 
         const mat = raw.materialId ? await tx.material.findUnique({ where: { id: raw.materialId } }) : null;
         if (!mat || mat.status !== "ACTIVE" || !Number.isFinite(mat.sellingPrice) || Number(mat.sellingPrice) <= 0)
-          throw new Error("Choose a catalog item with an approved selling price.");
+          throw Object.assign(new Error("Choose a catalog item with an approved selling price."), { httpStatus: 400 });
         const unitPrice = roundHalala(Number(mat.sellingPrice));
         const discountPct = Number(raw.discountPct ?? 0);
-        if (!Number.isFinite(discountPct) || discountPct < 0 || discountPct >= 100) throw new Error("Invalid discount.");
+        if (!Number.isFinite(discountPct) || discountPct < 0 || discountPct >= 100) throw Object.assign(new Error("Invalid discount."), { httpStatus: 400 });
         const grossBeforeDisc = roundHalala(qty * unitPrice);
         const discountAmount = raw.discountAmount !== undefined
           ? roundHalala(Number(raw.discountAmount))
           : roundHalala(grossBeforeDisc * (discountPct / 100));
         if (!Number.isFinite(discountAmount) || discountAmount < 0 || discountAmount >= grossBeforeDisc)
-          throw new Error("Discount must leave a positive sale amount.");
+          throw Object.assign(new Error("Discount must leave a positive sale amount."), { httpStatus: 400 });
         if (discountAmount && !hasPermission(role,"finance","approve"))
           throw Object.assign(new Error("Discounts require finance approval."),{httpStatus:403});
         const lineTotal = roundHalala(grossBeforeDisc - discountAmount);
         const taxCategoryCode = String(mat.taxCategoryCode || "S").toUpperCase();
         const vatRate = taxCategoryCode === "S" ? Number(mat.vatRate ?? 0.15) : 0;
         if (!["S","Z","E","O"].includes(taxCategoryCode) || !Number.isFinite(vatRate) || vatRate > 1 || (taxCategoryCode==="S" && vatRate<=0))
-          throw new Error("Invalid catalog tax settings.");
+          throw Object.assign(new Error("Invalid catalog tax settings."), { httpStatus: 400 });
         const vatAmount = roundHalala(lineTotal * vatRate);
         const grossAmount = roundHalala(lineTotal + vatAmount);
 
@@ -779,7 +780,7 @@ router.post("/sales", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(e.httpStatus || 400).json({ error: e.message || "Failed to complete POS checkout" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to complete POS checkout", () => ({ error: e.message || "Failed to complete POS checkout" }));
   }
 });
 
@@ -1122,7 +1123,7 @@ router.post("/sales/:id/refund", async (req, res) => {
       refundJournalEntry: txOut.refundJv,
     }, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to process POS refund" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to process POS refund", () => ({ error: e.message || "Failed to process POS refund" }));
   }
 });
 
@@ -1194,7 +1195,7 @@ router.get("/sales/:id/receipt", async (req, res) => {
     res.setHeader("Content-Type", "text/html; charset=utf-8");
     res.send(html);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to render POS receipt", message: e.message });
+    sendServerError(res, req, e, "Failed to render POS receipt");
   }
 });
 
@@ -1231,7 +1232,7 @@ router.get("/b2c-queue", async (req, res) => {
       rejected,
     });
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to load B2C reporting queue", message: e.message });
+    sendServerError(res, req, e, "Failed to load B2C reporting queue");
   }
 });
 
@@ -1379,7 +1380,7 @@ router.post("/b2c-queue/sync", async (req, res) => {
 
     res.json({ processed: queuedSales.length, reportedCount, failedCount });
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to sync ZATCA B2C queue", message: e.message });
+    sendServerError(res, req, e, "Failed to sync ZATCA B2C queue");
   }
 });
 
@@ -1486,7 +1487,7 @@ router.get("/reports/daily", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to generate POS daily reports", message: e.message });
+    sendServerError(res, req, e, "Failed to generate POS daily reports");
   }
 });
 

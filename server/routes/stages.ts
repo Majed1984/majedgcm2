@@ -1,3 +1,4 @@
+import { sendServerError } from "../lib/http-runtime";
 import { createWork, updateWork, projectError, lockProject, recalculateCosts, finiteNumber } from '../services/project-controls';
 import express from "express";
 import bcrypt from "bcryptjs";
@@ -32,7 +33,7 @@ router.get("/:id/line-items", async (req, res) => {
     });
     res.json(maskEntity(items, role));
   } catch (e) {
-    res.status(500).json({ error: "Failed to fetch stage line items" });
+    sendServerError(res, req, e, "Failed to fetch stage line items");
   }
 });
 

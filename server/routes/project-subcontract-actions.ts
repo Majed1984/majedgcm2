@@ -1,3 +1,4 @@
+import { sendRouteError } from "../lib/http-runtime";
 import express from "express";
 import { hasPermission, maskEntity } from "../utils";
 import { projectError } from "../services/project-controls";
@@ -14,7 +15,7 @@ projectSubcontractActionsRouter.post("/:id/subcontract-ipcs/:ipcId/reject", asyn
     res.json(maskEntity(await rejectSubcontractIpc(req.params.id, req.params.ipcId, req.body?.reason, actor), actor.role));
   } catch (error: any) {
     if (error?.statusCode || error?.httpStatus) {
-      return res.status(error.statusCode || error.httpStatus).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+      return sendRouteError(res, req, error, error?.statusCode || error?.httpStatus, "Unable to complete the request.", () => ({ error: error.message, ...(error.code ? { code: error.code } : {}) }));
     }
     projectError(res, error);
   }
@@ -34,7 +35,7 @@ projectSubcontractActionsRouter.post("/:id/subcontracts/:subId/backcharges/:bcId
     );
   } catch (error: any) {
     if (error?.statusCode || error?.httpStatus) {
-      return res.status(error.statusCode || error.httpStatus).json({ error: error.message, ...(error.code ? { code: error.code } : {}) });
+      return sendRouteError(res, req, error, error?.statusCode || error?.httpStatus, "Unable to complete the request.", () => ({ error: error.message, ...(error.code ? { code: error.code } : {}) }));
     }
     projectError(res, error);
   }

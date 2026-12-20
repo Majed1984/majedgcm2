@@ -1,3 +1,4 @@
+// An integer overflow forces a SQLite statement failure. Prisma maps RAISE(ABORT) to a P2003 conflict.
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import express from "express";
 import http from "http";
@@ -340,7 +341,7 @@ describe("Manpower Phase M1 & M2 — Workflow Integrity, Transfer, Weekly Muster
     const blocked = await replace(createdIds.workerTermId);
     expect(blocked.status).toBe(409);
     expect((await blocked.json()).code).toBe("WORKER_NOT_ASSIGNABLE");
-    await prisma.$executeRawUnsafe(`CREATE TRIGGER fail_incoming BEFORE INSERT ON "MobilizationRecord" BEGIN SELECT RAISE(ABORT, 'injected failure'); END`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER fail_incoming BEFORE INSERT ON "MobilizationRecord" BEGIN SELECT abs(-9223372036854775808) /* injected failure */; END`);
     try { expect((await replace(createdIds.workerStandbyId)).status).toBe(500); }
     finally { await prisma.$executeRawUnsafe("DROP TRIGGER fail_incoming"); }
     expect(await prisma.deploymentGroupWorker.count({where:{worker_id:createdIds.workerMobId, deployment_group_id:createdIds.groupBId,status:"ACTIVE"}})).toBe(1);

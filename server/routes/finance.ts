@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import { postingBank } from "../services/posting-bank";
 import { submitFiscalDocument } from "../services/fiscal-documents";
 import { sanitizeAuditLogsForRole } from "./audit";
@@ -67,13 +68,17 @@ router.post("/pos-settlements/approve", async (req, res) => {
     });
     res.json(entry);
   } catch (e: any) {
-    if ([409,423].includes(e.httpStatus)) return res.status(e.httpStatus).json({ error: e.message });
+    if ([409,423].includes(e.httpStatus)) return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message }));
     if (e.code === "P2002") return res.sendStatus(409);
-    res.status(500).json({ error: "Unable to post settlement", requestId: res.getHeader("X-Request-Id") });
+    sendServerError(res, req, e, "Unable to post settlement");
   }
 });
 
+// A symbol keeps the original exception out of serialized issuance outcomes.
+const submissionFailure = Symbol("submissionFailure");
+const submissionMessage = "Fiscal submission did not complete locally. Inspect the durable document before retrying an uncertain gateway outcome.";
 export interface DurableIssuanceOutcome {
+  [submissionFailure]?: unknown;
   httpStatus: number;
   ok: boolean;
   errorBody?: Record<string, any>;
@@ -89,6 +94,11 @@ export interface DurableIssuanceOutcome {
   complianceStatus?: string;
   warnings?: string[];
   recoveredFromAcceptedSubmission?: boolean;
+}
+
+export function sendIssuanceError(res: express.Response, req: express.Request, outcome: DurableIssuanceOutcome, draftNote?: unknown) {
+  if (submissionFailure in outcome) return sendServerError(res, req, outcome[submissionFailure], submissionMessage);
+  return res.status(outcome.httpStatus).json(draftNote ? { ...outcome.errorBody, draftNote } : outcome.errorBody);
 }
 
 /**
@@ -566,9 +576,10 @@ export async function executeDurableInvoiceIssuance(params: {
       where: { id: inv.id, issuanceClaimToken: claimToken },
       data: { issuanceStatus: "DRAFT", issuanceClaimToken: null },
     });
+    if (periodErr?.httpStatus !== 423 && periodErr?.statusCode !== 423) throw periodErr;
     return {
       ok: false,
-      httpStatus: periodErr?.httpStatus || 423,
+      httpStatus: 423,
       errorBody: { error: periodErr?.message || "Accounting period is locked.", code: periodErr?.code || "ACCOUNTING_PERIOD_LOCKED" },
     };
   }
@@ -631,13 +642,16 @@ export async function executeDurableInvoiceIssuance(params: {
       `ZATCA clearance provider failed for Invoice ${inv.code}: ${zatcaErr.message}. State set to FAILED_RETRYABLE.`,
       user || role
     );
+    const status = zatcaErr?.httpStatus;
+    if (!Number.isInteger(status) || status < 400 || status >= 500 || /^P\d{4}$/.test(zatcaErr?.code)) {
+      return { ok: false, httpStatus: 500, [submissionFailure]: zatcaErr };
+    }
     return {
-      httpStatus: zatcaErr.httpStatus || 502,
+      httpStatus: status,
       ok: false,
       errorBody: {
-        error: "Fiscal submission did not complete locally. Inspect the durable document before retrying an uncertain gateway outcome.",
+        error: submissionMessage,
         code: zatcaErr.code || "ZATCA_PROVIDER_FAILURE",
-        details: zatcaErr.message,
       },
     };
   }
@@ -815,7 +829,7 @@ router.get("/export", async (req, res) => {
     return res.send(csvData);
   } catch (e: any) {
     console.error(e);
-    return res.status(500).json({ error: "Request failed", requestId: res.getHeader("X-Request-Id") });
+    return sendServerError(res, req, e, "Request failed");
   }
 });
 
@@ -855,7 +869,7 @@ router.get("/invoices", async (req, res) => {
     });
     res.json(maskEntity(items, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to fetch invoices" });
+    sendServerError(res, req, e, "Failed to fetch invoices");
   }
 });
 
@@ -981,7 +995,7 @@ router.get("/aging", async (req, res) => {
       },
     });
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to compute AR/AP aging", requestId: res.getHeader("X-Request-Id") });
+    sendServerError(res, req, e, "Failed to compute AR/AP aging");
   }
 });
 
@@ -1422,9 +1436,9 @@ router.post("/invoices", async (req, res) => {
     res.json(maskEntity(inv, role));
   } catch (e: any) {
     if (e.httpStatus) {
-      return res.status(e.httpStatus).json({ error: e.message, code: e.code });
+      return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, code: e.code }));
     }
-    res.status(500).json({ error: "Failed to create Invoice", requestId: res.getHeader("X-Request-Id") });
+    sendServerError(res, req, e, "Failed to create Invoice");
   }
 });
 
@@ -1462,7 +1476,7 @@ router.get("/invoicing/approved-timesheets", async (req, res) => {
     });
     res.json(maskEntity(timesheets, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to load billable group timesheets", requestId: res.getHeader("X-Request-Id") });
+    sendServerError(res, req, e, "Failed to load billable group timesheets");
   }
 });
 
@@ -1689,15 +1703,15 @@ router.post("/invoices/from-timesheet/:id", async (req, res) => {
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
     if (e.httpStatus) {
-      return res.status(e.httpStatus).json({
+      return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({
         error: e.message,
         code: e.code,
         existingInvoiceId: e.existingInvoiceId,
         existingInvoiceCode: e.existingInvoiceCode,
-      });
+      }));
     }
     console.error("Failed to create consolidated invoice from timesheet:", e);
-    res.status(500).json({ error: "Failed to create consolidated ZATCA invoice from timesheet" });
+    sendServerError(res, req, e, "Failed to create consolidated ZATCA invoice from timesheet");
   }
 });
 
@@ -1722,7 +1736,7 @@ router.post(["/invoices/:id/issue", "/invoices/:id/zatca-submit"], async (req, r
     });
 
     if (!outcome.ok) {
-      return res.status(outcome.httpStatus).json(outcome.errorBody);
+      return sendIssuanceError(res, req, outcome);
     }
 
     const responsePayload = {
@@ -1738,21 +1752,20 @@ router.post(["/invoices/:id/issue", "/invoices/:id/zatca-submit"], async (req, r
   } catch (e: any) {
     const errStatus = e?.statusCode || e?.httpStatus;
     if (errStatus && errStatus >= 400 && errStatus < 500) {
-      return res.status(errStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, errStatus, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e.message?.includes("GL_ACCOUNT_MISSING")) {
-      return res.status(500).json({
-        error: "Required invoice posting account is unavailable", requestId: res.getHeader("X-Request-Id"),
-        code: "GL_ACCOUNT_MISSING",
-      });
+      return sendServerError(res, req, e, "Required invoice posting account is unavailable");
     }
-    if (e.message?.includes("SIMULATED_POST_GATEWAY_PERSISTENCE_FAILURE")) {
+    if (process.env.NODE_ENV !== "production" && e?.message?.includes("SIMULATED_POST_GATEWAY_PERSISTENCE_FAILURE")) {
+      // The recovery rehearsal needs a stable marker, never the simulated exception text.
       return res.status(500).json({
-        error: "Unable to persist the gateway response", requestId: res.getHeader("X-Request-Id"),
+        error: "Unable to persist the gateway response",
         code: "POST_GATEWAY_PERSISTENCE_FAILED",
+        requestId: res.getHeader("X-Request-ID"),
       });
     }
-    return res.status(500).json({ error: "Failed to issue invoice", requestId: res.getHeader("X-Request-Id") });
+    return sendServerError(res, req, e, "Failed to issue invoice");
   }
 });
 
@@ -1848,7 +1861,7 @@ router.post("/invoices/:id/cancel", async (req, res) => {
     res.json(maskEntity(updated, role));
   } catch (e: any) {
     if (e.httpStatus === 409) return res.status(409).json({ error: "Invoice changed before cancellation. Refresh and retry." });
-    res.status(500).json({ error: "Failed to cancel invoice" });
+    sendServerError(res, req, e, "Failed to cancel invoice");
   }
 });
 
@@ -2067,7 +2080,7 @@ async function handleCreateAdjustmentNote(
         alreadyIssuedStatusCode: 409,
       });
       if (!outcome.ok) {
-        return res.status(outcome.httpStatus).json({ ...outcome.errorBody, draftNote: maskEntity(createdNote, role) });
+        return sendIssuanceError(res, req, outcome, maskEntity(createdNote, role));
       }
       return res.status(201).json({
         ...maskEntity(outcome.invoice, role),
@@ -2079,11 +2092,10 @@ async function handleCreateAdjustmentNote(
 
     return res.status(201).json(maskEntity(createdNote, role));
   } catch (e: any) {
-    return res.status(e?.httpStatus || 500).json({
+    return sendRouteError(res, req, e, e?.httpStatus, `Failed to create ${noteTypeCode === "381" ? "Credit Note" : "Debit Note"}`, () => ({
       error: e?.httpStatus ? e.message : `Failed to create ${noteTypeCode === "381" ? "Credit Note" : "Debit Note"}`,
       code: e?.code,
-      details: e.message,
-    });
+    }));
   }
 }
 
@@ -2169,7 +2181,7 @@ router.get("/invoices/:id", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to fetch invoice details" });
+    sendServerError(res, req, e, "Failed to fetch invoice details");
   }
 });
 
@@ -2202,7 +2214,7 @@ router.get("/invoices/:id/pdf", async (req, res) => {
     res.send(pdfBuffer);
   } catch (e: any) {
     console.error("PDF generation failed:", e);
-    res.status(500).json({ error: "Failed to generate PDF" });
+    sendServerError(res, req, e, "Failed to generate PDF");
   }
 });
 
@@ -2568,10 +2580,10 @@ router.post("/invoices/:id/payments", async (req, res) => {
     res.json(maskEntity(result, role));
   } catch (e: any) {
     const status = e.httpStatus || 500;
-    res.status(status).json({
+    sendRouteError(res, req, e, status, "Failed to create Payment", () => ({
       error: e.message || "Failed to create Payment",
       code: e.code || "PAYMENT_FAILED",
-    });
+    }));
   }
 });
 
@@ -2615,7 +2627,7 @@ router.get("/accounts", async (req, res) => {
 
     res.json(maskEntity(accountsWithBalance, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to fetch Chart of Accounts", requestId: res.getHeader("X-Request-Id") });
+    sendServerError(res, req, e, "Failed to fetch Chart of Accounts");
   }
 });
 
@@ -2780,8 +2792,8 @@ router.post(["/payments/:id/void", "/payments/:id/reverse"], async (req, res) =>
 
     res.json(maskEntity(result, role));
   } catch (e: any) {
-    if (!(e.httpStatus >= 400 && e.httpStatus < 500)) return res.status(500).json({ error: "Request failed", requestId: res.getHeader("X-Request-Id") });
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to void payment", ...(e.code ? { code: e.code } : {}) });
+    if (!(e.httpStatus >= 400 && e.httpStatus < 500)) return sendServerError(res, req, e, "Request failed");
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to void payment", () => ({ error: e.message || "Failed to void payment", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -2822,7 +2834,7 @@ router.get("/journal-entries", async (req, res) => {
 
     res.json(maskEntity(entries, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to fetch Journal Entries", requestId: res.getHeader("X-Request-Id") });
+    sendServerError(res, req, e, "Failed to fetch Journal Entries");
   }
 });
 
@@ -2979,9 +2991,9 @@ router.post("/journal-entries", async (req, res) => {
     res.status(201).json(maskEntity(entry, role));
   } catch (e: any) {
     if (e?.httpStatus && e.httpStatus >= 400 && e.httpStatus < 500) {
-      return res.status(e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
-    res.status(500).json({ error: "Failed to create Journal Entry", requestId: res.getHeader("X-Request-Id") });
+    sendServerError(res, req, e, "Failed to create Journal Entry");
   }
 });
 
@@ -3026,7 +3038,7 @@ router.post("/accounts", async (req, res) => {
     await logAudit("CREATE", "Account", account.id, `Created GL Account ${account.code} - ${account.name} (${account.type})`, user || role);
     res.status(201).json(maskEntity(account, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to create GL Account", requestId: res.getHeader("X-Request-Id") });
+    sendServerError(res, req, e, "Failed to create GL Account");
   }
 });
 
@@ -3067,8 +3079,8 @@ router.put("/accounts/:id", async (req, res) => {
     });
     res.json(maskEntity(updated, role));
   } catch (e: any) {
-    if (!(e.httpStatus >= 400 && e.httpStatus < 500)) return res.status(500).json({ error: "Request failed", requestId: res.getHeader("X-Request-Id") });
-    res.status(e.httpStatus || 500).json({ error: "Failed to update GL Account", message: e.message, ...(e.code ? { code: e.code } : {}) });
+    if (!(e.httpStatus >= 400 && e.httpStatus < 500)) return sendServerError(res, req, e, "Request failed");
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to update GL Account", () => ({ error: "Failed to update GL Account", message: e.message, ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -3166,8 +3178,8 @@ router.post("/journal-entries/:id/reverse", async (req, res) => {
 
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
-    if (!(e.httpStatus >= 400 && e.httpStatus < 500)) return res.status(500).json({ error: "Request failed", requestId: res.getHeader("X-Request-Id") });
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to reverse journal entry" });
+    if (!(e.httpStatus >= 400 && e.httpStatus < 500)) return sendServerError(res, req, e, "Request failed");
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to reverse journal entry", () => ({ error: e.message || "Failed to reverse journal entry" }));
   }
 });
 
@@ -3262,7 +3274,7 @@ router.get("/statements/trial-balance", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to generate Trial Balance", requestId: res.getHeader("X-Request-Id") });
+    sendServerError(res, req, e, "Failed to generate Trial Balance");
   }
 });
 
@@ -3344,7 +3356,7 @@ router.get("/statements/profit-loss", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to generate Profit & Loss Statement", requestId: res.getHeader("X-Request-Id") });
+    sendServerError(res, req, e, "Failed to generate Profit & Loss Statement");
   }
 });
 
@@ -3419,7 +3431,7 @@ router.get("/statements/balance-sheet", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to generate Balance Sheet", requestId: res.getHeader("X-Request-Id") });
+    sendServerError(res, req, e, "Failed to generate Balance Sheet");
   }
 });
 
@@ -3503,7 +3515,7 @@ router.get("/statements/cash-flow", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to generate Cash Flow Statement", requestId: res.getHeader("X-Request-Id") });
+    sendServerError(res, req, e, "Failed to generate Cash Flow Statement");
   }
 });
 
@@ -3664,7 +3676,7 @@ router.get("/statements/vat-return", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to generate VAT Return & Zakat report", requestId: res.getHeader("X-Request-Id") });
+    sendServerError(res, req, e, "Failed to generate VAT Return & Zakat report");
   }
 });
 

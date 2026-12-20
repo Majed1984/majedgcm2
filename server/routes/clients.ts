@@ -1,3 +1,4 @@
+import { sendServerError } from "../lib/http-runtime";
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -200,7 +201,7 @@ router.use(async (req, res, next) => {
       res.json(maskEntity(client, role));
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
-      res.status(500).json({ error: "Failed to create client" });
+      sendServerError(res, req, e, "Failed to create client");
     }
   });
 
@@ -339,7 +340,7 @@ router.use(async (req, res, next) => {
       res.json(maskEntity(client, role));
     } catch(e) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
-      res.status(500).json({ error: "Failed to update client" });
+      sendServerError(res, req, e, "Failed to update client");
     }
   });
 
@@ -379,7 +380,7 @@ router.use(async (req, res, next) => {
       res.json(contact);
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
-      res.status(500).json({ error: "Failed to add contact" });
+      sendServerError(res, req, e, "Failed to add contact");
     }
   });
 
@@ -407,7 +408,7 @@ router.use(async (req, res, next) => {
       res.json(client);
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
-      res.status(500).json({ error: "Failed to archive client" });
+      sendServerError(res, req, e, "Failed to archive client");
     }
   });
 
@@ -434,7 +435,7 @@ router.use(async (req, res, next) => {
       res.json(client);
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
-      res.status(500).json({ error: "Failed to restore client" });
+      sendServerError(res, req, e, "Failed to restore client");
     }
   });
 

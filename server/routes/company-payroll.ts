@@ -1,3 +1,4 @@
+import { sendRouteError } from "../lib/http-runtime";
 import { companyCompensation } from "../services/company-compensation";
 import { statutoryCalculation, recordStatutoryClaim } from "../services/payroll-policy";
 import { pagedList, listSearch } from "../lib/paged-list";
@@ -69,7 +70,7 @@ router.use("/company-monthly", (req, res, next) => {
   if (!hasPermission(user.role, "payroll", "view") || shouldMask(user.role, "payroll_salaries") || (!hasPermission(user.role, "payroll", "create") && !hasPermission(user.role, "payroll", "approve"))) return res.status(403).json({ error: "Company payroll administration permission required" });
   next();
 });
-const handleError = (res: express.Response, e: any) => res.status(e.httpStatus || (isUniqueConstraintViolation(e) ? 409 : 500)).json({ error: e.httpStatus ? e.message : isUniqueConstraintViolation(e) ? "This salary period was compiled concurrently; refresh the preview." : "Company payroll operation failed", code: e.code || "COMPANY_PAYROLL_ERROR" });
+const handleError = (res: express.Response, e: any) => sendRouteError(res, res.req, e, e?.httpStatus || (isUniqueConstraintViolation(e) ? 409 : 500), "Company payroll operation failed", () => ({ error: e.httpStatus ? e.message : isUniqueConstraintViolation(e) ? "This salary period was compiled concurrently; refresh the preview." : "Company payroll operation failed", code: e.code || "COMPANY_PAYROLL_ERROR" }));
 router.get("/company-monthly/employees", async (req, res) => {
   try { const search=listSearch(req); res.json(await pagedList(req,res,prisma.worker,{ where: {...scope,...(search?{OR:[{code:{contains:search}},{full_name:{contains:search}}]}:{})}, select: { id: true, code: true, full_name: true, base_salary: true, hireDate: true } },"code",true)); } catch (e) { handleError(res, e); }
 });

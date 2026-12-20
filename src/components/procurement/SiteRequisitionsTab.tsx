@@ -1,3 +1,4 @@
+import { apiError } from "../../lib/apiError";
 import React, { useState, useEffect } from "react";
 import axios from "axios";
 import { 
@@ -138,7 +139,7 @@ export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPo
       setItems([{ description: "", quantity: 1, unit: "PCS", estimatedCost: 0 }]);
       await fetchSmrs();
     } catch (err: any) {
-      setError(err.response?.data?.error || err.response?.data?.details || "Failed to create requisition.");
+      setError(apiError(err.response?.data, "Failed to create requisition."));
     } finally {
       setSubmitting(false);
     }
@@ -152,7 +153,7 @@ export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPo
       setSuccess(`Requisition ${res.data.code} approved within stage material budget.`);
       await fetchSmrs();
     } catch (err: any) {
-      const errMsg = err.response?.data?.error || err.response?.data?.details || "Failed to approve requisition.";
+      const errMsg = apiError(err.response?.data, "Failed to approve requisition.");
       setError(errMsg);
     }
   };
@@ -167,7 +168,7 @@ export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPo
       setSuccess(`Requisition ${res.data.code} marked as REJECTED and any committed budget rolled back.`);
       await fetchSmrs();
     } catch (err: any) {
-      const errMsg = err.response?.data?.error || err.response?.data?.details || "Failed to reject requisition.";
+      const errMsg = apiError(err.response?.data, "Failed to reject requisition.");
       setError(errMsg);
     }
   };
@@ -192,7 +193,7 @@ export default function SiteRequisitionsTab({ projects, currentRole, onRefreshPo
       await fetchSmrs();
       onRefreshPos();
     } catch (err: any) {
-      setError(err.response?.data?.error || err.response?.data?.details || "Failed to generate PO.");
+      setError(apiError(err.response?.data, "Failed to generate PO."));
     } finally {
       setCreatingPo(false);
     }

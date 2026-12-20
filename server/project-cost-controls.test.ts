@@ -1,3 +1,4 @@
+// An integer overflow forces a SQLite statement failure. Prisma maps RAISE(ABORT) to a P2003 conflict.
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 const fixture = await vi.hoisted(async () => {
   process.env.JWT_SECRET = 'enterprise-project-cost-test-secret-2026';
@@ -42,11 +43,11 @@ describe('enterprise project cost controls', () => {
   });
   it('rolls back both cost creation and deletion when a dependent rollup fails', async () => {
     const count = await prisma.projectCost.count();
-    await prisma.$executeRawUnsafe(`CREATE TRIGGER enterprise_cost_failure BEFORE UPDATE ON Stage BEGIN SELECT RAISE(ABORT, 'forced rollup failure'); END`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER enterprise_cost_failure BEFORE UPDATE ON Stage BEGIN SELECT abs(-9223372036854775808) /* forced rollup failure */; END`);
     try { expect((await call(cost())).status).toBe(500); expect(await prisma.projectCost.count()).toBe(count); }
     finally { await prisma.$executeRawUnsafe('DROP TRIGGER enterprise_cost_failure'); }
     const response = await call(cost()); const row: any = await response.json(); expect(response.status).toBe(201);
-    await prisma.$executeRawUnsafe(`CREATE TRIGGER enterprise_cost_delete_failure BEFORE UPDATE ON Stage BEGIN SELECT RAISE(ABORT, 'forced deletion rollup failure'); END`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER enterprise_cost_delete_failure BEFORE UPDATE ON Stage BEGIN SELECT abs(-9223372036854775808) /* forced deletion rollup failure */; END`);
     try { expect((await call(undefined, 'DELETE', `/${row.id}`)).status).toBe(500); expect(await prisma.projectCost.findUnique({ where: { id: row.id } })).not.toBeNull(); expect((await prisma.project.findUniqueOrThrow({ where: { id: project.id } })).actualCost).toBe(200); }
     finally { await prisma.$executeRawUnsafe('DROP TRIGGER enterprise_cost_delete_failure'); }
   });

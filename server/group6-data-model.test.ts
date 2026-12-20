@@ -1,3 +1,4 @@
+import ts from "typescript";
 import { describe, it, expect } from "vitest";
 import fs from "fs";
 import path from "path";
@@ -192,10 +193,60 @@ it("classifies every numeric field on core money models and enforces role visibi
   }
 });
 
-it("does not expose raw exception details in literal 5xx JSON responses on audited routes", () => {
-  for (const name of ["finance","projects","manpower"]) {
-    const source = fs.readFileSync(path.join(repoRoot,"server/routes",name+".ts"),"utf8");
-    expect(source,name).not.toMatch(/res\.status\(5\d\d\)\.json\(\{[^}]*?(?:\b(?:err|error|e)\??\.message|String\(e\))/);
+// No inline response exceptions. Validation payloads go through sendRouteError,
+// which invokes the callback only for explicit 4xx statuses without Prisma codes.
+function unsafeResponses(file: string, source: string) {
+  const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const violations: string[] = [];
+  function visit(node: ts.Node, errors: Set<string>, inCatch = false) {
+    if (ts.isCatchClause(node) && node.variableDeclaration) {
+      inCatch = true;
+      errors = new Set(errors).add(node.variableDeclaration.name.getText(tree));
+    }
+    function referencesError(value: ts.Node): boolean {
+      // A choice between two literal messages cannot serialize the condition.
+      if (ts.isConditionalExpression(value)) return referencesError(value.whenTrue) || referencesError(value.whenFalse);
+      if (ts.isIdentifier(value)) {
+        const parent = value.parent;
+        if ((ts.isPropertyAssignment(parent) || ts.isPropertyAccessExpression(parent)) && parent.name === value) return false;
+        return errors.has(value.text);
+      }
+      return !!ts.forEachChild(value, referencesError);
+    }
+    if (ts.isVariableDeclaration(node) && node.initializer && ts.isIdentifier(node.name) &&
+        inCatch && referencesError(node.initializer)) errors.add(node.name.text);
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const response = ts.isPropertyAccessExpression(callee) && /^(json|send)$/.test(callee.name.text)
+        && /^(res|response|reply)\b/.test(callee.expression.getText(tree));
+      const args = response ? node.arguments :
+        ts.isIdentifier(callee) && callee.text === "sendServerError" ? node.arguments.slice(3) :
+        ts.isIdentifier(callee) && callee.text === "sendRouteError" ? node.arguments.slice(4,5) : [];
+      if (args.some(referencesError)) {
+        violations.push(file + ":" + (tree.getLineAndCharacterOfPosition(node.getStart()).line + 1));
+      }
+    }
+    ts.forEachChild(node, child => visit(child, errors, inCatch));
+  }
+  visit(tree, new Set(["e","err","error"]));
+  return violations;
+}
+
+it("rejects raw exceptions in responses across every route and server.ts", () => {
+  const routes = path.join(repoRoot, "server/routes");
+  const files = fs.readdirSync(routes, {recursive:true, encoding:"utf8"})
+    .filter(name => /\.[cm]?[jt]sx?$/.test(name)).map(name => path.join(routes, name));
+  expect(files.length).toBeGreaterThan(0);
+  files.push(path.join(repoRoot, "server.ts"));
+  expect(files.flatMap(file => unsafeResponses(file, fs.readFileSync(file,"utf8")))).toEqual([]);
+});
+
+it("detects computed statuses, nested diagnostics, templates and plain sends", () => {
+  for (const expression of ["e.message","err?.message","error.message","String(e)","e.stack",
+    "JSON.stringify(failure)", "`failed ${failure}`", "failure", "alias"]) {
+    const code = "try {} catch (failure) { const alias = failure.message; res.status(status).json({nested:[" +
+      expression + "]}); res.send(" + expression + "); }";
+    expect(unsafeResponses("example.ts", code), expression).toHaveLength(2);
   }
 });
 

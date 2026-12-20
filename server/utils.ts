@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "./lib/http-runtime";
 import { applyNumericAccess } from "./services/money-field-access";
 import { validateMfaSession } from "./services/mfa";
 import { withProjectAccess } from "./services/project-access";
@@ -411,7 +412,7 @@ export const authenticateToken = (req: any, res: any, next: any) => {
       });
     }
 
-    try { await validateMfaSession(dbUser, decoded); } catch (e: any) { return res.status(e.httpStatus || 503).json({ error: e.httpStatus ? e.message : "Authentication temporarily unavailable", code: "MFA_REQUIRED" }); }
+    try { await validateMfaSession(dbUser, decoded); } catch (e: any) { return sendRouteError(res, res.req, e, e?.httpStatus, "Authentication temporarily unavailable", () => ({ error: e.httpStatus ? e.message : "Authentication temporarily unavailable", code: "MFA_REQUIRED" })); }
 
     // 3. Enforce atomic single-use consumption via database uniqueness constraint AFTER live user validation succeeds
     if (decoded.purpose === "download") {
@@ -639,7 +640,7 @@ export const ai = new GoogleGenAI({
       });
       res.json(notifs);
     } catch (err) {
-      res.status(500).json({ error: "Failed to load notifications" });
+      sendServerError(res, req, err, "Failed to load notifications");
     }
   });
 
@@ -657,7 +658,7 @@ export const ai = new GoogleGenAI({
       });
       res.json({ success: true, updatedCount: result.count });
     } catch (err) {
-      res.status(500).json({ error: "Failed to mark all notifications as read" });
+      sendServerError(res, req, err, "Failed to mark all notifications as read");
     }
   });
 
@@ -684,7 +685,7 @@ export const ai = new GoogleGenAI({
       });
       res.json({ success: true });
     } catch (err) {
-      res.status(500).json({ error: "Failed to mark as read" });
+      sendServerError(res, req, err, "Failed to mark as read");
     }
   });
 

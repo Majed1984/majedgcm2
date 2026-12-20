@@ -1,3 +1,4 @@
+import { sendServerError } from "../lib/http-runtime";
 import { reserveGeminiRequest } from "../services/gemini-budget";
 import rateLimit from "express-rate-limit";
 import express from "express";
@@ -116,7 +117,7 @@ Generate your response in standard JSON format matching this schema:
       if (e?.status === 429) { res.status(429).json({ error: "AI Quota Exceeded. Please try again later or check your API key." }); } else if (e?.status === 503 || String(e).includes("Timeout") || String(e).includes("fetch failed") || e?.code === "UND_ERR_HEADERS_TIMEOUT") {
         res.status(503).json({ error: "AI model is currently experiencing high demand. Please try again later." });
       } else {
-        res.status(500).json({ error: "Failed to generate milestones with AI" });
+        sendServerError(res, req, e, "Failed to generate milestones with AI");
       }
     }
   });
@@ -208,7 +209,7 @@ CRITICAL SECURITY DIRECTIVES:
       if (e?.status === 429) { res.status(429).json({ error: "AI Quota Exceeded. Please try again later or check your API key." }); } else if (e?.status === 503 || String(e).includes("Timeout") || String(e).includes("fetch failed") || e?.code === "UND_ERR_HEADERS_TIMEOUT") {
         res.status(503).json({ error: "AI model is currently experiencing high demand. Please try again later." });
       } else {
-        res.status(500).json({ error: "Failed to generate response from AI Advisor" });
+        sendServerError(res, req, e, "Failed to generate response from AI Advisor");
       }
     }
   });

@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import crypto from "node:crypto";
 import {projectOperation} from '../services/project-operation';
 import express from "express";
@@ -42,7 +43,7 @@ const router = express.Router();
       return res.send(pdfBuffer);
     } catch (e: any) {
       console.error("Failed to generate purchase order PDF:", e);
-      return res.status(500).json({ error: "Failed to generate purchase order PDF", details: e.message });
+      return sendServerError(res, req, e, "Failed to generate purchase order PDF");
     }
   });
 
@@ -108,7 +109,7 @@ const router = express.Router();
       });
       res.json(maskEntity(enriched, role));
     } catch (e: any) {
-      res.status(500).json({ error: "Failed to list suppliers", details: e.message });
+      sendServerError(res, req, e, "Failed to list suppliers");
     }
   });
 
@@ -140,7 +141,7 @@ const router = express.Router();
       await logAudit("CREATE", "Supplier", supplier.id, `Created supplier ${supplier.name} (${supplier.code})`, user || role);
       res.status(201).json(maskEntity(supplier, role));
     } catch (e: any) {
-      res.status(500).json({ error: "Failed to create supplier", details: e.message });
+      sendServerError(res, req, e, "Failed to create supplier");
     }
   });
 
@@ -267,7 +268,7 @@ const router = express.Router();
       res.status(201).json(maskEntity(po, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(e.httpStatus || 500).json({error:e.httpStatus ? e.message : "Failed to issue purchase order"});
+      sendRouteError(res, req, e, e?.httpStatus, "Failed to issue purchase order", () => ({error:e.httpStatus ? e.message : "Failed to issue purchase order"}));
     }
   });
 
@@ -379,7 +380,7 @@ const router = express.Router();
       res.json(maskEntity(po, role));
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
-      res.status(500).json({ error: "Failed to update Purchase Order" });
+      sendServerError(res, req, e, "Failed to update Purchase Order");
     }
   });
 
@@ -611,10 +612,10 @@ const router = express.Router();
       res.status(201).json(maskEntity(result, role));
     } catch (e: any) {
       if (e?.httpStatus) {
-        return res.status(e.httpStatus).json({ error: e.message, code: e.code });
+        return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, code: e.code }));
       }
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to log GRN and receive materials", details: e.message });
+      sendServerError(res, req, e, "Failed to log GRN and receive materials");
     }
   });
 
@@ -694,7 +695,7 @@ const router = express.Router();
 
       res.json(maskEntity({ passed: true, summary: evalResult.summary }, role));
     } catch (e: any) {
-      res.status(500).json({ error: "Failed to evaluate 3-way match", message: e.message });
+      sendServerError(res, req, e, "Failed to evaluate 3-way match");
     }
   });
 
@@ -736,33 +737,33 @@ const router = express.Router();
       });
     } catch (e: any) {
       if (e.statusCode === 423 || e.httpStatus === 423) {
-        return res.status(423).json({
+        return sendRouteError(res, req, e, 423, "Unable to complete the request.", () => ({
           error: e.message,
           code: e.code || "ACCOUNTING_PERIOD_LOCKED",
-        });
+        }));
       }
       if (e.statusCode === 404) {
-        return res.status(404).json({ error: e.message });
+        return sendRouteError(res, req, e, 404, "Unable to complete the request.", () => ({ error: e.message }));
       }
       if (e.statusCode === 409 || e.code === "DUPLICATE_VENDOR_BILL") {
-        return res.status(409).json({
+        return sendRouteError(res, req, e, 409, "Unable to complete the request.", () => ({
           error: e.message,
           code: e.code || "DUPLICATE_VENDOR_BILL",
           existingBillId: e.existingBillId,
-        });
+        }));
       }
       if (e.statusCode === 400 || e.code === "MATCHING_TOLERANCE_EXCEEDED" || e.code === "INVALID_BILL_ITEM" || e.code === "NO_PO_ITEMS") {
-        return res.status(400).json({
+        return sendRouteError(res, req, e, 400, "Unable to complete the request.", () => ({
           error: e.message,
           code: e.code || "MATCHING_TOLERANCE_EXCEEDED",
           discrepancies: e.discrepancies || [],
-        });
+        }));
       }
       const fallbackStatus = e.statusCode || e.httpStatus;
       if (fallbackStatus && fallbackStatus >= 400 && fallbackStatus < 500) {
-        return res.status(fallbackStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+        return sendRouteError(res, req, e, fallbackStatus, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
       }
-      res.status(500).json({ error: "Failed to approve vendor invoice", message: e.message, code: e.code });
+      sendServerError(res, req, e, "Failed to approve vendor invoice");
     }
   });
 
@@ -809,33 +810,33 @@ const router = express.Router();
       });
     } catch (e: any) {
       if (e.statusCode === 423 || e.httpStatus === 423) {
-        return res.status(423).json({
+        return sendRouteError(res, req, e, 423, "Unable to complete the request.", () => ({
           error: e.message,
           code: e.code || "ACCOUNTING_PERIOD_LOCKED",
-        });
+        }));
       }
       if (e.statusCode === 404) {
-        return res.status(404).json({ error: e.message });
+        return sendRouteError(res, req, e, 404, "Unable to complete the request.", () => ({ error: e.message }));
       }
       if (e.statusCode === 409 || e.code === "DUPLICATE_VENDOR_BILL") {
-        return res.status(409).json({
+        return sendRouteError(res, req, e, 409, "Unable to complete the request.", () => ({
           error: e.message,
           code: e.code || "DUPLICATE_VENDOR_BILL",
           existingBillId: e.existingBillId,
-        });
+        }));
       }
       if (e.statusCode === 400 || e.code === "MATCHING_TOLERANCE_EXCEEDED" || e.code === "INVALID_BILL_ITEM" || e.code === "NO_PO_ITEMS") {
-        return res.status(400).json({
+        return sendRouteError(res, req, e, 400, "Unable to complete the request.", () => ({
           error: e.message,
           code: e.code || "MATCHING_TOLERANCE_EXCEEDED",
           discrepancies: e.discrepancies || [],
-        });
+        }));
       }
       const fallbackStatus = e.statusCode || e.httpStatus;
       if (fallbackStatus && fallbackStatus >= 400 && fallbackStatus < 500) {
-        return res.status(fallbackStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+        return sendRouteError(res, req, e, fallbackStatus, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
       }
-      res.status(500).json({ error: "Failed to approve vendor invoice", message: e.message, code: e.code });
+      sendServerError(res, req, e, "Failed to approve vendor invoice");
     }
   });
 
@@ -860,9 +861,9 @@ const router = express.Router();
     } catch (e: any) {
       const status = e?.statusCode || e?.httpStatus;
       if (status && status >= 400 && status < 500) {
-        return res.status(status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+        return sendRouteError(res, req, e, status, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
       }
-      res.status(500).json({ error: "Failed to override-approve vendor bill", message: e.message, ...(e.code ? { code: e.code } : {}) });
+      sendServerError(res, req, e, "Failed to override-approve vendor bill");
     }
   });
 
@@ -884,9 +885,9 @@ const router = express.Router();
     } catch (e: any) {
       const status = e?.statusCode || e?.httpStatus;
       if (status && status >= 400 && status < 500) {
-        return res.status(status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+        return sendRouteError(res, req, e, status, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
       }
-      res.status(500).json({ error: "Failed to cancel vendor bill", message: e.message, ...(e.code ? { code: e.code } : {}) });
+      sendServerError(res, req, e, "Failed to cancel vendor bill");
     }
   });
 

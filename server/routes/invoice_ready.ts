@@ -1,3 +1,4 @@
+import { sendServerError } from "../lib/http-runtime";
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -43,7 +44,7 @@ const router = express.Router();
       res.json(maskEntity(normalized, role));
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
-      res.status(500).json({ error: "Failed to fetch invoice-ready records" });
+      sendServerError(res, req, e, "Failed to fetch invoice-ready records");
     }
   });
 
@@ -69,7 +70,7 @@ const router = express.Router();
       res.json(maskEntity(record, role));
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
-      res.status(500).json({ error: "Failed to create invoice-ready record" });
+      sendServerError(res, req, e, "Failed to create invoice-ready record");
     }
   });
 
@@ -107,7 +108,7 @@ const router = express.Router();
       res.json(maskEntity(record, role));
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
-      res.status(500).json({ error: "Failed to update invoice-ready record" });
+      sendServerError(res, req, e, "Failed to update invoice-ready record");
     }
   });
 

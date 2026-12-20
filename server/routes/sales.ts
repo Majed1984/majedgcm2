@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import {catalogueError} from "../services/quotation-catalogue";
 import {checkCustomerCreditLimit} from "../services/customer-credit";
 import express from "express";
@@ -125,7 +126,7 @@ router.get("/catalogue", async (req, res) => {
 
     res.json(maskEntity(enriched, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to load product & service catalogue", message: e.message });
+    sendServerError(res, req, e, "Failed to load product & service catalogue");
   }
 });
 
@@ -146,7 +147,7 @@ router.get("/price-lists", async (req, res) => {
     });
     res.json(maskEntity(lists, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to fetch price lists", message: e.message });
+    sendServerError(res, req, e, "Failed to fetch price lists");
   }
 });
 
@@ -184,7 +185,7 @@ router.post("/price-lists", async (req, res) => {
     await logAudit("CREATE", "PriceList", created.id, `Created Price List ${created.code} (${created.name})`, user || role);
     res.status(201).json(maskEntity(created, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to create price list", message: e.message });
+    sendServerError(res, req, e, "Failed to create price list");
   }
 });
 
@@ -220,7 +221,7 @@ router.post("/client-pricing/:clientId", async (req, res) => {
     });
     res.status(201).json(maskEntity(override, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to save client price override", message: e.message });
+    sendServerError(res, req, e, "Failed to save client price override");
   }
 });
 
@@ -257,7 +258,7 @@ router.get("/orders", async (req, res) => {
     });
     res.json(maskEntity(orders, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list sales orders", message: e.message });
+    sendServerError(res, req, e, "Failed to list sales orders");
   }
 });
 
@@ -292,7 +293,7 @@ router.get("/orders/:id", async (req, res) => {
     if (!order) return res.status(404).json({ error: "Sales Order not found" });
     res.json(maskEntity(order, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to fetch sales order", message: e.message });
+    sendServerError(res, req, e, "Failed to fetch sales order");
   }
 });
 
@@ -567,7 +568,7 @@ router.post("/orders", async (req, res) => {
 
     res.status(201).json(maskEntity(order, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 400).json({ error: e.message || "Failed to create Sales Order", code: e.code });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to create Sales Order", () => ({ error: e.message || "Failed to create Sales Order", code: e.code }));
   }
 });
 
@@ -582,7 +583,7 @@ router.post("/orders/from-quote/:transactionId", async (req, res) => {
     const order = await createSalesOrderFromQuote(req.params.transactionId, req.body, user, role);
     res.status(201).json(maskEntity(order, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to convert commercial quote to Sales Order", code: e.code });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to convert commercial quote to Sales Order", () => ({ error: e.message || "Failed to convert commercial quote to Sales Order", code: e.code }));
   }
 });
 
@@ -714,7 +715,7 @@ router.post("/orders/from-proposal/:proposalId", async (req, res) => {
 
     res.status(201).json(maskEntity(order, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to convert proposal to Sales Order", message: e.message });
+    sendServerError(res, req, e, "Failed to convert proposal to Sales Order");
   }
 });
 
@@ -925,7 +926,7 @@ router.put("/orders/:id/confirm", async (req, res) => {
 
     res.json(maskEntity(updated, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to confirm Sales Order", code: e.code });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to confirm Sales Order", () => ({ error: e.message || "Failed to confirm Sales Order", code: e.code }));
   }
 });
 
@@ -940,7 +941,7 @@ router.post("/orders/:id/generate-back-to-back-pos", async (req, res) => {
     const result = await generateBackToBackPosFromSalesOrder(req.params.id, req.body, user, role);
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to generate Back-to-Back Purchase Orders", code: e.code });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to generate Back-to-Back Purchase Orders", () => ({ error: e.message || "Failed to generate Back-to-Back Purchase Orders", code: e.code }));
   }
 });
 
@@ -954,7 +955,7 @@ router.get("/orders/:id/fulfillment-chain", async (req, res) => {
     const chain = await getSalesOrderFulfillmentChain(req.params.id);
     res.json(maskEntity(chain, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to fetch Sales Order fulfillment chain", code: e.code });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to fetch Sales Order fulfillment chain", () => ({ error: e.message || "Failed to fetch Sales Order fulfillment chain", code: e.code }));
   }
 });
 
@@ -1037,7 +1038,7 @@ router.post("/orders/:id/cancel", async (req, res) => {
 
     res.json(maskEntity(cancelled, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to cancel Sales Order" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to cancel Sales Order", () => ({ error: e.message || "Failed to cancel Sales Order" }));
   }
 });
 
@@ -1062,7 +1063,7 @@ router.get("/delivery-notes", async (req, res) => {
     });
     res.json(maskEntity(notes, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list delivery notes", message: e.message });
+    sendServerError(res, req, e, "Failed to list delivery notes");
   }
 });
 
@@ -1113,19 +1114,19 @@ router.post("/delivery-notes", async (req, res) => {
           ? await tx.warehouse.findUnique({ where: { id: order.warehouseId } })
           : await ensureDefaultWarehouse(tx);
 
-      if (!wh || (order.warehouseId && wh.id !== order.warehouseId)) throw new Error("Dispatch must use the confirmed order warehouse.");
+      if (!wh || (order.warehouseId && wh.id !== order.warehouseId)) throw Object.assign(new Error("Dispatch must use the confirmed order warehouse."), { httpStatus: 400 });
       const seen = new Set<string>();
       const preparedDnItems = dnItemsInput.map((raw: any) => {
         const soItem = raw.salesOrderItemId ? orderItemMap.get(raw.salesOrderItemId) : null;
         if (!soItem || (raw.materialId && raw.materialId !== soItem.materialId) || seen.has(soItem.id))
-          throw new Error("Each delivery line must match a distinct item on this order.");
+          throw Object.assign(new Error("Each delivery line must match a distinct item on this order."), { httpStatus: 400 });
         seen.add(soItem.id);
         const qty = Number(raw.quantity);
         if (!Number.isFinite(qty) || qty <= 0) {
-          throw new Error("Delivery quantity must be greater than zero.");
+          throw Object.assign(new Error("Delivery quantity must be greater than zero."), { httpStatus: 400 });
         }
         if (soItem.deliveredQuantity + qty > soItem.quantity + 1e-9) {
-          throw new Error(`Delivery quantity (${qty}) exceeds remaining undelivered quantity for '${soItem.description}'.`);
+          throw Object.assign(new Error(`Delivery quantity (${qty}) exceeds remaining undelivered quantity for '${soItem.description}'.`), { httpStatus: 400 });
         }
         const unitCost = soItem?.material?.unitCost || 0;
         return {
@@ -1167,7 +1168,7 @@ router.post("/delivery-notes", async (req, res) => {
 
     res.status(201).json(maskEntity(dn, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 400).json({ error: e.message || "Failed to create Delivery Note" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to create Delivery Note", () => ({ error: e.message || "Failed to create Delivery Note" }));
   }
 });
 
@@ -1358,7 +1359,7 @@ router.post("/delivery-notes/:id/dispatch", async (req, res) => {
     const result = await dispatchDeliveryNoteAtomic(req.params.id, user, role, dispatchDate);
     res.json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to dispatch Delivery Note" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to dispatch Delivery Note", () => ({ error: e.message || "Failed to dispatch Delivery Note" }));
   }
 });
 
@@ -1485,7 +1486,7 @@ router.post("/orders/:id/generate-invoice", async (req, res) => {
 
     res.status(201).json(maskEntity(invoice, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to generate invoice from Sales Order" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to generate invoice from Sales Order", () => ({ error: e.message || "Failed to generate invoice from Sales Order" }));
   }
 });
 
@@ -1617,7 +1618,7 @@ router.post("/delivery-notes/:id/generate-invoice", async (req, res) => {
 
     res.status(201).json(maskEntity(invoice, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to generate invoice from Delivery Note" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to generate invoice from Delivery Note", () => ({ error: e.message || "Failed to generate invoice from Delivery Note" }));
   }
 });
 
@@ -1667,7 +1668,7 @@ router.get("/commissions", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to calculate sales commissions", message: e.message });
+    sendServerError(res, req, e, "Failed to calculate sales commissions");
   }
 });
 
@@ -1755,7 +1756,7 @@ router.get("/orders/:id/pdf", async (req, res) => {
     res.send(pdfBuffer);
   } catch (e: any) {
     console.error("Failed to generate Sales Order PDF:", e);
-    res.status(500).json({ error: "Failed to generate Sales Order PDF", message: e.message });
+    sendServerError(res, req, e, "Failed to generate Sales Order PDF");
   }
 });
 
@@ -1830,7 +1831,7 @@ router.get("/delivery-notes/:id/pdf", async (req, res) => {
     res.send(pdfBuffer);
   } catch (e: any) {
     console.error("Failed to generate Delivery Note PDF:", e);
-    res.status(500).json({ error: "Failed to generate Delivery Note PDF", message: e.message });
+    sendServerError(res, req, e, "Failed to generate Delivery Note PDF");
   }
 });
 

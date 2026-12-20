@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -231,7 +232,7 @@ export async function validateProposalAwardForContract(
       return res.send(pdfBuffer);
     } catch (e: any) {
       console.error("Failed to generate proposal PDF:", e);
-      return res.status(500).json({ error: "Failed to generate proposal PDF", details: e.message });
+      return sendServerError(res, req, e, "Failed to generate proposal PDF");
     }
   });
 
@@ -248,7 +249,7 @@ export async function validateProposalAwardForContract(
       res.json(versions);
     } catch(e: any) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
-      res.status(500).json({ error: "Failed to fetch versions" });
+      sendServerError(res, req, e, "Failed to fetch versions");
     }
   });
 
@@ -318,7 +319,7 @@ export async function validateProposalAwardForContract(
       res.json(updatedProposal);
     } catch(e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to upload final proposal" });
+      sendServerError(res, req, e, "Failed to upload final proposal");
     }
   });
 
@@ -489,9 +490,9 @@ export async function validateProposalAwardForContract(
 
       res.json({ success: true, status: approvalStatus, revision: currentRev });
     } catch(e: any) {
-      if ([400, 403, 409].includes(e?.httpStatus)) return res.status(e.httpStatus).json({ error: e.message });
+      if ([400, 403, 409].includes(e?.httpStatus)) return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message }));
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to process approval" });
+      sendServerError(res, req, e, "Failed to process approval");
     }
   });
 
@@ -557,7 +558,7 @@ export async function validateProposalAwardForContract(
       res.json(updated);
     } catch(e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to submit proposal" });
+      sendServerError(res, req, e, "Failed to submit proposal");
     }
   });
 
@@ -618,7 +619,7 @@ export async function validateProposalAwardForContract(
       res.json(updated);
     } catch(e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to process revision" });
+      sendServerError(res, req, e, "Failed to process revision");
     }
   });
 
@@ -786,14 +787,14 @@ export async function validateProposalAwardForContract(
       });
       res.status(result.created ? 201 : 200).json(maskEntity(result.proposal, role));
     } catch(e: any) {
-      if (e.httpStatus === 409) return res.status(409).json({error:e.message});
+      if (e.httpStatus === 409) return sendRouteError(res, req, e, 409, "Unable to complete the request.", () => ({error:e.message}));
       if (e.code === "P2002" && req.body.rfqId) {
         const existing = await prisma.proposal.findFirst({where:{rfqId:req.body.rfqId}}).catch(() => null);
         if (existing && existing.clientId === req.body.clientId) return res.json(maskEntity(existing,role));
         return res.sendStatus(409);
       }
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
-      res.status(500).json({ error: "Failed to create Proposal" });
+      sendServerError(res, req, e, "Failed to create Proposal");
     }
   });
 
@@ -1063,7 +1064,7 @@ export async function validateProposalAwardForContract(
       res.json(maskEntity(prop, role));
     } catch(e: any) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
-      res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to update Proposal" });
+      sendRouteError(res, req, e, e?.httpStatus, "Failed to update Proposal", () => ({ error: e.httpStatus ? e.message : "Failed to update Proposal" }));
     }
   });
 
@@ -1082,7 +1083,7 @@ export async function validateProposalAwardForContract(
       res.json(maskEntity(transaction, role));
     } catch(e) {
       console.error(e);
-      res.status(500).json({ error: "Failed to fetch Proposal transaction" });
+      sendServerError(res, req, e, "Failed to fetch Proposal transaction");
     }
   });
 
@@ -1142,7 +1143,7 @@ export async function validateProposalAwardForContract(
       res.status(201).json(maskEntity(newTransaction, role));
     } catch (e: any) {
       console.error(e);
-      res.status(500).json({ error: "Failed to create Proposal transaction" });
+      sendServerError(res, req, e, "Failed to create Proposal transaction");
     }
   });
 
@@ -1224,7 +1225,7 @@ export async function validateProposalAwardForContract(
       res.json(maskEntity(contract, role));
     } catch(e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to convert proposal to contract" });
+      sendServerError(res, req, e, "Failed to convert proposal to contract");
     }
   });
 

@@ -1,3 +1,4 @@
+import { sendRouteError } from "../lib/http-runtime";
 import express from 'express';
 import rateLimit from 'express-rate-limit';
 import { prisma } from '../db';
@@ -18,7 +19,7 @@ function endpoint(handler: (req: express.Request, actor: any) => Promise<any>, a
         return res.json({ ...out, csrfToken });
       }
       res.json(out);
-    } catch (e: any) { res.status(e.httpStatus || 503).json({ error: e.httpStatus ? e.message : 'Authenticator service unavailable.', code: 'MFA_ACTION_FAILED' }); }
+    } catch (e: any) { sendRouteError(res, req, e, e?.httpStatus, 'Authenticator service unavailable.', () => ({ error: e.httpStatus ? e.message : 'Authenticator service unavailable.', code: 'MFA_ACTION_FAILED' })); }
   };
 }
 mfaRouter.get('/status',endpoint(async (_req,{user,claims}) => {

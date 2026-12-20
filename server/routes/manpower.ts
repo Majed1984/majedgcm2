@@ -1,3 +1,4 @@
+import { isPublicServerError, sendRouteError, sendServerError } from "../lib/http-runtime";
 import {dispatchEligibility,requireCrewEligibility} from "../services/dispatch-eligibility";
 import { attendanceHours } from "../services/payroll-calendar";
 import { validSaudiIban } from "../services/payroll-identity";
@@ -65,9 +66,9 @@ function safeManpowerError(req: any, res: any, e: any, genericMessage: string) {
   const requestId = String(req?.requestId || req?.headers?.["x-request-id"] || crypto.randomUUID());
   console.error(`[MANPOWER_ERROR][req:${requestId}] ${genericMessage}:`, e);
   if (status >= 400 && status < 500 && e?.message) {
-    return res.status(status).json({ error: e.message, ...(e.code ? { code: e.code } : {}), ...(e.extra || {}), requestId });
+    return sendRouteError(res, req, e, status, genericMessage, () => ({ error: e.message, ...(e.code ? { code: e.code } : {}), ...(e.extra || {}), requestId }));
   }
-  return res.status(500).json({ error: genericMessage, ...(e?.code ? { code: e.code } : {}), requestId });
+  return sendServerError(res, req, e, genericMessage);
 }
 
 const MANPOWER_DOMAIN = "MANPOWER_WORKER";
@@ -83,7 +84,7 @@ function manpowerResponse(value: any): any {
 }
 router.use((_req, res, next) => {
   const json = res.json.bind(res);
-  res.json = ((value: any) => json(manpowerResponse(value))) as typeof res.json;
+  res.json = ((value: any) => json(isPublicServerError(value) ? value : manpowerResponse(value))) as typeof res.json;
   next();
 });
 
@@ -202,7 +203,7 @@ router.use(async (req, res, next) => {
     await requireManpowerWorkers(workerIds);
     next();
   } catch (error: any) {
-    if (error?.httpStatus) return res.status(error.httpStatus).json({ error: error.message, code: error.code });
+    if (error?.httpStatus) return sendRouteError(res, req, error, error?.httpStatus, "Unable to complete the request.", () => ({ error: error.message, code: error.code }));
     next(error);
   }
 });
@@ -478,7 +479,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to load dashboard statistics" });
+      sendServerError(res, req, e, "Failed to load dashboard statistics");
     }
   });
 
@@ -673,7 +674,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       }, role));
     } catch (e) {
       console.error("Failed to load action items:", e);
-      res.status(500).json({ error: "Failed to load manpower action items" });
+      sendServerError(res, req, e, "Failed to load manpower action items");
     }
   });
 
@@ -756,7 +757,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         kpis: { total, active: activeCount, bench: benchCount, mobilized: mobilizedCount },
       });
     } catch (e) {
-      res.status(500).json({ error: "Failed to fetch workers" });
+      sendServerError(res, req, e, "Failed to fetch workers");
     }
   });
 
@@ -791,7 +792,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       };
       res.json(maskEntity(enriched, role));
     } catch (e) {
-      res.status(500).json({ error: "Failed to fetch worker details" });
+      sendServerError(res, req, e, "Failed to fetch worker details");
     }
   });
 
@@ -828,7 +829,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(formatted);
     } catch (e) {
       console.error(e);
-      res.status(500).json({ error: "Failed to load worker certifications" });
+      sendServerError(res, req, e, "Failed to load worker certifications");
     }
   });
 
@@ -884,7 +885,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.status(201).json(cert);
     } catch (e) {
       console.error(e);
-      res.status(500).json({ error: "Failed to add worker certification" });
+      sendServerError(res, req, e, "Failed to add worker certification");
     }
   });
 
@@ -926,7 +927,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(updated);
     } catch (e) {
       console.error(e);
-      res.status(500).json({ error: "Failed to update certification" });
+      sendServerError(res, req, e, "Failed to update certification");
     }
   });
 
@@ -948,7 +949,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ message: "Certification deleted successfully" });
     } catch (e) {
       console.error(e);
-      res.status(500).json({ error: "Failed to delete certification" });
+      sendServerError(res, req, e, "Failed to delete certification");
     }
   });
 
@@ -1044,7 +1045,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
     } catch (e) {
       console.error(e);
-      res.status(500).json({ error: "Failed to load compliance radar" });
+      sendServerError(res, req, e, "Failed to load compliance radar");
     }
   });
 
@@ -1123,8 +1124,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.status(201).json(maskEntity(newWorker, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      if ([400,403].includes(e.httpStatus)) return res.status(e.httpStatus).json({error:e.message});
-      res.status(500).json({ error: "Failed to create worker" });
+      if ([400,403].includes(e.httpStatus)) return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({error:e.message}));
+      sendServerError(res, req, e, "Failed to create worker");
     }
   });
 
@@ -1273,8 +1274,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      if ([400,403].includes(e.httpStatus)) return res.status(e.httpStatus).json({error:e.message});
-      res.status(500).json({ error: "Failed to update worker" });
+      if ([400,403].includes(e.httpStatus)) return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({error:e.message}));
+      sendServerError(res, req, e, "Failed to update worker");
     }
   });
 
@@ -1328,7 +1329,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ items: maskEntity(records, role), total, page, pageSize });
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch requirements" });
+      sendServerError(res, req, e, "Failed to fetch requirements");
     }
   });
 
@@ -1375,7 +1376,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(maskEntity({...record,detailWindow:{limit:100,assignments,crews,attendance,activeAssignments,activeCrewWorkers}}, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch requirement details" });
+      sendServerError(res, req, e, "Failed to fetch requirement details");
     }
   });
 
@@ -1453,7 +1454,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.status(201).json(maskEntity(createdWithLines || newRequirement, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to create requirement" });
+      sendServerError(res, req, e, "Failed to create requirement");
     }
   });
 
@@ -1548,7 +1549,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to update requirement" });
+      sendServerError(res, req, e, "Failed to update requirement");
     }
   });
 
@@ -1601,7 +1602,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ items: maskEntity(records.map(record=>({...record,workerCount:record._count.workers,rosterPreviewLimit:10})), role), total, page, pageSize });
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch deployment groups" });
+      sendServerError(res, req, e, "Failed to fetch deployment groups");
     }
   });
 
@@ -1627,7 +1628,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(maskEntity({...record,rosterWindow:{page:rosterPage,pageSize:100,total:record._count.workers,assignmentPreviewLimit:100}}, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch deployment group details" });
+      sendServerError(res, req, e, "Failed to fetch deployment group details");
     }
   });
 
@@ -1677,7 +1678,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.status(201).json(maskEntity(newGroup, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to create deployment group" });
+      sendServerError(res, req, e, "Failed to create deployment group");
     }
   });
 
@@ -1705,7 +1706,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to update deployment group" });
+      sendServerError(res, req, e, "Failed to update deployment group");
     }
   });
 
@@ -1758,7 +1759,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ items: maskEntity(records, role), total, page, pageSize });
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch assignments" });
+      sendServerError(res, req, e, "Failed to fetch assignments");
     }
   });
 
@@ -1782,7 +1783,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(maskEntity(record, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch assignment details" });
+      sendServerError(res, req, e, "Failed to fetch assignment details");
     }
   });
 
@@ -1940,8 +1941,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.status(201).json(maskEntity({ message: `Successfully assigned ${worker_ids.length} workers`, assignments }, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      if (!(e.httpStatus >= 400 && e.httpStatus < 500)) return res.status(500).json({ error: "Request failed", requestId: res.getHeader("X-Request-Id") });
-      res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to create assignments", code: e.code });
+      if (!(e.httpStatus >= 400 && e.httpStatus < 500)) return sendServerError(res, req, e, "Request failed");
+      sendRouteError(res, req, e, e?.httpStatus, "Failed to create assignments", () => ({ error: e.httpStatus ? e.message : "Failed to create assignments", code: e.code }));
     }
   });
 
@@ -1996,7 +1997,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ items: maskEntity(records, role), total, page, pageSize });
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch mobilization records" });
+      sendServerError(res, req, e, "Failed to fetch mobilization records");
     }
   });
 
@@ -2092,7 +2093,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to update mobilization status" });
+      sendServerError(res, req, e, "Failed to update mobilization status");
     }
   });
 
@@ -2156,7 +2157,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ items: maskEntity(records, role), total, page, pageSize });
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch attendance" });
+      sendServerError(res, req, e, "Failed to fetch attendance");
     }
   });
 
@@ -2317,9 +2318,9 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
 
       res.status(201).json({ message: "Attendance saved successfully", count });
     } catch (e: any) {
-      if (e.httpStatus) return res.status(e.httpStatus).json({ error: e.message, code: e.code, ...e.extra });
+      if (e.httpStatus) return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, code: e.code, ...e.extra }));
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to save attendance records" });
+      sendServerError(res, req, e, "Failed to save attendance records");
     }
   });
 
@@ -2371,7 +2372,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ items: maskEntity(mapped, role), total, page, pageSize });
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      console.error(e); res.status(500).json({ error: "Failed to fetch timesheets", requestId: res.getHeader("X-Request-Id") });
+      console.error(e); sendServerError(res, req, e, "Failed to fetch timesheets");
     }
   };
 
@@ -2441,7 +2442,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(maskEntity(mapped, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch timesheet details" });
+      sendServerError(res, req, e, "Failed to fetch timesheet details");
     }
   };
 
@@ -2451,7 +2452,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
     try {
       const result=await createManpowerTimesheet({groupId:req.body.deployment_group_id,periodStart:req.body.start_date??req.body.period_start,periodEnd:req.body.end_date??req.body.period_end,workerAttendance:req.body.workers_attendance,notes:req.body.notes},getAuthenticatedActor(req));
       res.status(result.statusCode).json(maskEntity({...result.timesheet,idempotent:result.idempotent},actor.role));
-    }catch(error:any){res.status(error.httpStatus||500).json({error:error.httpStatus?error.message:'Failed to generate timesheet',code:error.code||'TIMESHEET_CREATION_FAILED'});}
+    }catch(error:any){sendRouteError(res, req, error, error?.httpStatus, 'Failed to generate timesheet', () => ({error:error.httpStatus?error.message:'Failed to generate timesheet',code:error.code||'TIMESHEET_CREATION_FAILED'}));}
   };
 
   const handleUpdateTimesheet = async (req: any, res: any) => {
@@ -2994,7 +2995,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.status(txResult.statusCode).json(maskEntity(txResult.payload, role));
     } catch (e: any) {
       if (e?.httpStatus) {
-        return res.status(e.httpStatus).json({ error: e.message, code: e.code, ...(e.extra || {}) });
+        return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, code: e.code, ...(e.extra || {}) }));
       }
       if (isUniqueConstraintViolation(e)) {
         const existing = await prisma.groupTimesheet.findUnique({
@@ -3088,7 +3089,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(maskEntity(previewData, role));
     } catch (e) {
       console.error("Error in timesheet preview generation:", e);
-      res.status(500).json({ error: "Failed to generate timesheet preview" });
+      sendServerError(res, req, e, "Failed to generate timesheet preview");
     }
   });
 
@@ -3244,7 +3245,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.send(pdfBuffer);
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to generate timesheet sign-off PDF" });
+      sendServerError(res, req, e, "Failed to generate timesheet sign-off PDF");
     }
   });
 
@@ -3295,7 +3296,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to submit requirement" });
+      sendServerError(res, req, e, "Failed to submit requirement");
     }
   });
 
@@ -3350,7 +3351,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to approve requirement" });
+      sendServerError(res, req, e, "Failed to approve requirement");
     }
   });
 
@@ -3394,7 +3395,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to reject requirement" });
+      sendServerError(res, req, e, "Failed to reject requirement");
     }
   });
 
@@ -3438,7 +3439,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(maskEntity(updated, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to cancel requirement" });
+      sendServerError(res, req, e, "Failed to cancel requirement");
     }
   });
 
@@ -3495,7 +3496,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       }, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch fulfilment details" });
+      sendServerError(res, req, e, "Failed to fetch fulfilment details");
     }
   });
 
@@ -3514,7 +3515,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ items: maskEntity(items, role) });
     } catch (e) {
       console.error(e);
-      res.status(500).json({ error: "Failed to load workers" });
+      sendServerError(res, req, e, "Failed to load workers");
     }
   });
 
@@ -3611,7 +3612,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ success: true });
     } catch (error) {
       console.error(error);
-      res.status(500).json({ error: "Failed to update mobilization" });
+      sendServerError(res, req, error, "Failed to update mobilization");
     }
   });
   router.get("/requirements/:id/mobilization", async (req, res) => {
@@ -3627,7 +3628,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ items: maskEntity(items, role) });
     } catch (e) {
       console.error(e);
-      res.status(500).json({ error: "Failed to load mobilization records" });
+      sendServerError(res, req, e, "Failed to load mobilization records");
     }
   });
 
@@ -3638,7 +3639,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
     try{
       const result=await createManpowerTimesheet({requirementId:req.params.id,groupId:req.body.deployment_group_id,periodStart:req.body.period_start,periodEnd:req.body.period_end,workerAttendance:req.body.workers_attendance,notes:req.body.notes},getAuthenticatedActor(req));
       res.status(result.statusCode).json(maskEntity({message:result.idempotent?'Existing timesheet returned':'Timesheet created successfully',timesheet:result.timesheet,idempotent:result.idempotent},actor.role));
-    }catch(error:any){res.status(error.httpStatus||500).json({error:error.httpStatus?error.message:'Failed to create timesheet',code:error.code||'TIMESHEET_CREATION_FAILED'});}
+    }catch(error:any){sendRouteError(res, req, error, error?.httpStatus, 'Failed to create timesheet', () => ({error:error.httpStatus?error.message:'Failed to create timesheet',code:error.code||'TIMESHEET_CREATION_FAILED'}));}
   });
   router.get("/requirements/:id/timesheets", async (req, res) => {
     const role = (req as any).user?.role as string;
@@ -3658,7 +3659,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ items: maskEntity(items, role) });
     } catch (e) {
       console.error(e);
-      res.status(500).json({ error: "Failed to load timesheets" });
+      sendServerError(res, req, e, "Failed to load timesheets");
     }
   });
 
@@ -3690,7 +3691,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(maskEntity(matchingWorkers, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch matching workers" });
+      sendServerError(res, req, e, "Failed to fetch matching workers");
     }
   });
 
@@ -3711,7 +3712,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(maskEntity(groups, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch linked deployment groups" });
+      sendServerError(res, req, e, "Failed to fetch linked deployment groups");
     }
   });
 
@@ -3896,7 +3897,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(results);
     } catch (error) {
       console.error(error);
-      res.status(500).json({ error: "Failed to register workers" });
+      sendServerError(res, req, error, "Failed to register workers");
     }
   });
   router.post("/requirements/:id/workers/reserve", async (req, res) => {
@@ -3943,7 +3944,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ success: true, message: `Successfully reserved ${worker_ids.length} workers` });
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to reserve workers" });
+      sendServerError(res, req, e, "Failed to reserve workers");
     }
   });
 
@@ -3983,7 +3984,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json(maskEntity(results, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to perform bulk matching" });
+      sendServerError(res, req, e, "Failed to perform bulk matching");
     }
   });
 
@@ -4030,7 +4031,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.status(201).json(maskEntity(newGroup, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to create deployment group via alias" });
+      sendServerError(res, req, e, "Failed to create deployment group via alias");
     }
   });
 
@@ -4135,9 +4136,9 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
       res.json(maskEntity({ success: true, count: outcome }, role));
     } catch (e: any) {
-      if (e.httpStatus) return res.status(e.httpStatus).json({ error: e.message, code: e.code, ...e.extra });
+      if (e.httpStatus) return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, code: e.code, ...e.extra }));
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to bulk add workers" });
+      sendServerError(res, req, e, "Failed to bulk add workers");
     }
   });
 
@@ -4193,9 +4194,9 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
       res.json({ success: true, count: outcome });
     } catch (e: any) {
-      if (e.httpStatus) return res.status(e.httpStatus).json({ error: e.message, code: e.code, ...e.extra });
+      if (e.httpStatus) return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, code: e.code, ...e.extra }));
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to bulk remove workers" });
+      sendServerError(res, req, e, "Failed to bulk remove workers");
     }
   });
 
@@ -4374,8 +4375,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ success: true, message: "Worker replaced successfully in deployment group" });
     } catch (e: any) {
       if (!e?.httpStatus && e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      if (e.httpStatus) return res.status(e.httpStatus).json({ error: e.message, code: e.code, ...e.extra });
-      res.status(500).json({ error: "Failed to replace worker" });
+      if (e.httpStatus) return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, code: e.code, ...e.extra }));
+      sendServerError(res, req, e, "Failed to replace worker");
     }
   });
 
@@ -4582,8 +4583,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         });
         res.json(maskEntity(updated,role));
       } catch (e:any) {
-        if (e.httpStatus) return res.status(e.httpStatus).json({error:e.message,code:e.code,...e.extra});
-        res.status(500).json({error:"Failed to change crew status."});
+        if (e.httpStatus) return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({error:e.message,code:e.code,...e.extra}));
+        sendServerError(res, req, e, "Failed to change crew status.");
       }
     });
   }
@@ -4634,7 +4635,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
       res.json(maskEntity(updated, role));
     } catch (e: any) {
-      if (e.httpStatus) return res.status(e.httpStatus).json({error:e.message,code:e.code});
+      if (e.httpStatus) return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({error:e.message,code:e.code}));
       if (!e?.httpStatus && e?.status !== 429 && e?.status !== 503) { console.error(e); }
       return safeManpowerError(req, res, e, "Failed to release deployment group");
     }
@@ -4693,7 +4694,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
       res.json(maskEntity(updated, role));
     } catch (e: any) {
-      if (e.httpStatus) return res.status(e.httpStatus).json({error:e.message,code:e.code});
+      if (e.httpStatus) return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({error:e.message,code:e.code}));
       if (!e?.httpStatus && e?.status !== 429 && e?.status !== 503) { console.error(e); }
       return safeManpowerError(req, res, e, "Failed to complete deployment group");
     }
@@ -4705,7 +4706,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
     try{
       const result=await createManpowerTimesheet({groupId:req.params.id,periodStart:req.body?.period_start,periodEnd:req.body?.period_end,workerAttendance:req.body?.workers_attendance,fromOutputs:true},getAuthenticatedActor(req));
       res.status(result.statusCode).json(maskEntity({timesheet:result.timesheet,payrollRecords:result.timesheet.payroll_records||[],invoiceRecords:result.timesheet.invoice_records||[],idempotent:result.idempotent},actor.role));
-    }catch(error:any){res.status(error.httpStatus||500).json({error:error.httpStatus?error.message:'Failed to generate outputs',code:error.code||'OUTPUT_GENERATION_FAILED'});}
+    }catch(error:any){sendRouteError(res, req, error, error?.httpStatus, 'Failed to generate outputs', () => ({error:error.httpStatus?error.message:'Failed to generate outputs',code:error.code||'OUTPUT_GENERATION_FAILED'}));}
   });
 
   // --- OUTPUT READY TABLES ---
@@ -4744,7 +4745,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ items: maskEntity(records, role), total, page, pageSize });
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch payroll ready records" });
+      sendServerError(res, req, e, "Failed to fetch payroll ready records");
     }
   });
 
@@ -4765,7 +4766,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
       res.json({ success: true, updatedCount: updated.count, message: `${updated.count} payroll records queued as READY for HR WPS batch creation.` });
     } catch (e) {
-      res.status(500).json({ error: "Failed to process payroll ready records" });
+      sendServerError(res, req, e, "Failed to process payroll ready records");
     }
   });
 
@@ -4816,7 +4817,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       res.json({ items: maskEntity(records, role), total, page, pageSize });
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch invoice ready records" });
+      sendServerError(res, req, e, "Failed to fetch invoice ready records");
     }
   });
 
@@ -4837,7 +4838,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
       res.json({ success: true, updatedCount: updated.count, message: `${updated.count} invoice records queued as READY for Finance ZATCA billing.` });
     } catch (e) {
-      res.status(500).json({ error: "Failed to process invoice ready records" });
+      sendServerError(res, req, e, "Failed to process invoice ready records");
     }
   });
 
@@ -5013,7 +5014,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to calculate manpower margin analytics" });
+      sendServerError(res, req, e, "Failed to calculate manpower margin analytics");
     }
   });
 
@@ -5026,7 +5027,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const result = await dispatchEligibility(prisma,"manpower",{workerId:req.params.id},new Date());
       res.json(result);
     } catch (e: any) {
-      res.status(500).json({ error: "Failed to evaluate compliance gate" });
+      sendServerError(res, req, e, "Failed to evaluate compliance gate");
     }
   });
 
@@ -5040,7 +5041,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       });
       res.json(result);
     } catch (e: any) {
-      res.status(500).json({ error: "Failed to check worker availability" });
+      sendServerError(res, req, e, "Failed to check worker availability");
     }
   });
 
@@ -5111,7 +5112,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       }
       res.json({ success: true, updatedCount: updatedIds.length, blocked });
     } catch (e: any) {
-      res.status(500).json({ error: "Failed to bulk update mobilizations" });
+      sendServerError(res, req, e, "Failed to bulk update mobilizations");
     }
   });
 

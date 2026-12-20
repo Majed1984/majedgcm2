@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import {dispatchEligibility} from "../services/dispatch-eligibility";
 import {recalculateCosts} from '../services/project-controls';
 import {projectOperation} from '../services/project-operation';
@@ -204,7 +205,7 @@ router.get("/operators", async (req, res) => {
 
     res.json(operators);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to load fleet operators", details: e.message });
+    sendServerError(res, req, e, "Failed to load fleet operators");
   }
 });
 
@@ -230,7 +231,7 @@ router.get("/inspections", async (req, res) => {
     });
     res.json(items);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to load equipment inspections", details: e.message });
+    sendServerError(res, req, e, "Failed to load equipment inspections");
   }
 });
 
@@ -324,7 +325,7 @@ router.post("/inspections", async (req, res) => {
 
     res.status(201).json(created);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to record equipment inspection", details: e.message });
+    sendServerError(res, req, e, "Failed to record equipment inspection");
   }
 });
 
@@ -486,12 +487,12 @@ router.get("/dashboard/action-items", async (req, res) => {
     });
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to load fleet action items" });
+    sendServerError(res, req, e, "Failed to load fleet action items");
   }
 });
 
@@ -756,12 +757,12 @@ router.get("/analytics", async (req, res) => {
     });
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to compute fleet analytics" });
+    sendServerError(res, req, e, "Failed to compute fleet analytics");
   }
 });
 
@@ -778,8 +779,8 @@ router.get("/compliance", async (req, res) => {
     const equipmentList = await prisma.equipment.findMany({ orderBy: { code: "asc" } });
     res.json(buildFleetComplianceAlerts(equipmentList, new Date()));
   } catch (e: any) {
-    if(e?.httpStatus)return res.status(e.httpStatus).json({error:e.message,code:e.code});
-    res.status(500).json({ error: "Failed to compute fleet KSA compliance alerts", details: e.message });
+    if(e?.httpStatus)return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({error:e.message,code:e.code}));
+    sendServerError(res, req, e, "Failed to compute fleet KSA compliance alerts");
   }
 });
 
@@ -814,8 +815,8 @@ router.get("/fuel-logs", async (req, res) => {
     }));
     res.json(sanitized);
   } catch (e: any) {
-    if(e?.httpStatus)return res.status(e.httpStatus).json({error:e.message,code:e.code});
-    res.status(500).json({ error: "Failed to load fleet fuel logs", details: e.message });
+    if(e?.httpStatus)return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({error:e.message,code:e.code}));
+    sendServerError(res, req, e, "Failed to load fleet fuel logs");
   }
 });
 
@@ -972,9 +973,9 @@ router.post("/fuel-logs", async (req, res) => {
     });
   } catch (e: any) {
     if (e?.statusCode || e?.httpStatus) {
-      return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode || e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
-    res.status(500).json({ error: "Failed to log fleet fuel consumption", details: e.message });
+    sendServerError(res, req, e, "Failed to log fleet fuel consumption");
   }
 });
 
@@ -1082,9 +1083,9 @@ router.post("/fuel-logs/:id/approve", async (req, res) => {
     res.json(result);
   } catch (e: any) {
     if (e?.statusCode || e?.httpStatus) {
-      return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode || e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
-    res.status(500).json({ error: "Failed to approve fuel log" });
+    sendServerError(res, req, e, "Failed to approve fuel log");
   }
 });
 
@@ -1194,9 +1195,9 @@ router.post(["/fuel-logs/:id/reverse","/fuel-logs/:id/reject"], async (req, res)
     res.json(maskEntity(result, role));
   } catch (e: any) {
     if (e?.statusCode || e?.httpStatus) {
-      return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode || e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
-    res.status(500).json({ error: "Failed to update fuel log", requestId: res.getHeader("X-Request-Id") });
+    sendServerError(res, req, e, "Failed to update fuel log");
   }
 });
 
@@ -1226,8 +1227,8 @@ router.delete("/fuel-logs/:id", async (req, res) => {
 
     res.json({ message: "Fuel log deleted successfully" });
   } catch (e: any) {
-    if(e?.httpStatus)return res.status(e.httpStatus).json({error:e.message,code:e.code});
-    res.status(500).json({ error: "Failed to delete fuel log", details: e.message });
+    if(e?.httpStatus)return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({error:e.message,code:e.code}));
+    sendServerError(res, req, e, "Failed to delete fuel log");
   }
 });
 
@@ -1343,12 +1344,12 @@ router.post("/", async (req, res) => {
     res.status(201).json(maskEntity(eq, role));
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to add fleet equipment" });
+    sendServerError(res, req, e, "Failed to add fleet equipment");
   }
 });
 
@@ -1416,12 +1417,12 @@ router.get("/usage", async (req, res) => {
     res.json(maskEntity(enriched, role));
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to load equipment usage" });
+    sendServerError(res, req, e, "Failed to load equipment usage");
   }
 });
 
@@ -1665,12 +1666,12 @@ router.post("/usage", async (req, res) => {
     res.status(201).json(maskEntity(usage, role));
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to log equipment usage" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to log equipment usage", () => ({ error: e.httpStatus ? e.message : "Failed to log equipment usage" }));
   }
 });
 
@@ -2089,12 +2090,12 @@ router.put("/usage/:id", async (req, res) => {
     res.json(maskEntity(result, role));
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to update fleet usage" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to update fleet usage", () => ({ error: e.httpStatus ? e.message : "Failed to update fleet usage" }));
   }
 });
 
@@ -2380,17 +2381,17 @@ router.post("/assignments", async (req, res) => {
     res.status(201).json(maskEntity(responseItem, role));
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({
         error: e.message,
         code: e.code,
         ...(e.blockingReasons ? { blockingReasons: e.blockingReasons } : {}),
         ...(e.details ? { details: e.details } : {}),
-      });
+      }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to create assignment" });
+    sendServerError(res, req, e, "Failed to create assignment");
   }
 });
 
@@ -2580,9 +2581,9 @@ router.post("/assignments/:id/transfer", async (req, res) => {
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
-    res.status(500).json({ error: "Failed to transfer fleet assignment", details: e.message });
+    sendServerError(res, req, e, "Failed to transfer fleet assignment");
   }
 });
 
@@ -2759,12 +2760,12 @@ router.put("/assignments/:id", async (req, res) => {
     res.json(maskEntity({ ...item, operatorName: item.operator?.full_name || null }, role));
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to update assignment" });
+    sendServerError(res, req, e, "Failed to update assignment");
   }
 });
 
@@ -2945,12 +2946,12 @@ router.get("/assignments/:id/dispatch-pdf", async (req, res) => {
     res.send(pdfBuffer);
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to generate dispatch gate pass PDF" });
+    sendServerError(res, req, e, "Failed to generate dispatch gate pass PDF");
   }
 });
 
@@ -3010,12 +3011,12 @@ router.get("/maintenance", async (req, res) => {
     res.json(maskEntity(formatted, role));
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to load maintenance records" });
+    sendServerError(res, req, e, "Failed to load maintenance records");
   }
 });
 
@@ -3082,12 +3083,12 @@ router.get("/maintenance/stats", async (req, res) => {
     );
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to load maintenance stats" });
+    sendServerError(res, req, e, "Failed to load maintenance stats");
   }
 });
 
@@ -3249,12 +3250,12 @@ router.get("/maintenance/schedules", async (req, res) => {
     res.json(schedules);
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to generate PM schedules" });
+    sendServerError(res, req, e, "Failed to generate PM schedules");
   }
 });
 
@@ -3357,12 +3358,12 @@ router.post("/maintenance", async (req, res) => {
     res.status(201).json(maskEntity(record, role));
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to create maintenance work order" });
+    sendServerError(res, req, e, "Failed to create maintenance work order");
   }
 });
 
@@ -3490,12 +3491,12 @@ router.put("/maintenance/:id", async (req, res) => {
     res.json(maskEntity(updated, role));
   } catch (e: any) {
     if (e?.statusCode || e?.httpStatus) {
-      return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode || e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to update maintenance record" });
+    sendServerError(res, req, e, "Failed to update maintenance record");
   }
 });
 
@@ -3558,12 +3559,12 @@ router.delete("/maintenance/:id", async (req, res) => {
     res.json({ message: "Maintenance record deleted successfully" });
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to delete maintenance record" });
+    sendServerError(res, req, e, "Failed to delete maintenance record");
   }
 });
 
@@ -3597,7 +3598,7 @@ router.get("/timesheets", async (req, res) => {
 
     res.json(maskEntity(items, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to load consolidated plant timesheets", details: e.message });
+    sendServerError(res, req, e, "Failed to load consolidated plant timesheets");
   }
 });
 
@@ -3639,9 +3640,9 @@ router.post("/timesheets/generate", async (req, res) => {
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
     if (e?.statusCode || e?.httpStatus) {
-      return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode || e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
-    res.status(500).json({ error: "Failed to generate consolidated plant timesheet", details: e.message });
+    sendServerError(res, req, e, "Failed to generate consolidated plant timesheet");
   }
 });
 
@@ -3679,9 +3680,9 @@ router.put("/timesheets/:id", async (req, res) => {
     res.json(maskEntity(result, role));
   } catch (e: any) {
     if (e?.statusCode || e?.httpStatus) {
-      return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode || e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
-    res.status(500).json({ error: "Failed to process consolidated plant timesheet", details: e.message });
+    sendServerError(res, req, e, "Failed to process consolidated plant timesheet");
   }
 });
 
@@ -3698,7 +3699,7 @@ router.get("/pm-plans", async (req, res) => {
     });
     res.json(maskEntity(plans, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to load PM plans", details: e.message });
+    sendServerError(res, req, e, "Failed to load PM plans");
   }
 });
 
@@ -3756,7 +3757,7 @@ router.post("/pm-plans", async (req, res) => {
     await logAudit("CREATE", "EquipmentPmPlan", created.id, `Created PM plan ${created.code} (${created.name})`, user || role);
     res.status(201).json(maskEntity(created, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to create PM plan", details: e.message });
+    sendServerError(res, req, e, "Failed to create PM plan");
   }
 });
 
@@ -3773,7 +3774,7 @@ router.delete("/pm-plans/:id", async (req, res) => {
     await logAudit("DELETE", "EquipmentPmPlan", existing.id, `Deleted PM plan ${existing.code}`, user || role);
     res.json({ message: "PM plan deleted successfully" });
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to delete PM plan", details: e.message });
+    sendServerError(res, req, e, "Failed to delete PM plan");
   }
 });
 
@@ -3794,7 +3795,7 @@ router.get("/maintenance/:id/parts", async (req, res) => {
     });
     res.json(maskEntity(issues, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to load workshop spare part issues", details: e.message });
+    sendServerError(res, req, e, "Failed to load workshop spare part issues");
   }
 });
 
@@ -3832,9 +3833,9 @@ router.post("/maintenance/:id/parts", async (req, res) => {
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
     if (e?.statusCode || e?.httpStatus) {
-      return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode || e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
-    res.status(500).json({ error: "Failed to issue spare parts to work order", details: e.message });
+    sendServerError(res, req, e, "Failed to issue spare parts to work order");
   }
 });
 
@@ -3856,7 +3857,7 @@ router.get("/depreciation", async (req, res) => {
     });
     res.json(maskEntity(runs, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to load fleet depreciation runs", details: e.message });
+    sendServerError(res, req, e, "Failed to load fleet depreciation runs");
   }
 });
 
@@ -3886,9 +3887,9 @@ router.post("/depreciation/run", async (req, res) => {
     res.status(201).json(maskEntity(summary, role));
   } catch (e: any) {
     if (e?.statusCode || e?.httpStatus) {
-      return res.status(e.statusCode || e.httpStatus).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode || e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
-    res.status(500).json({ error: "Failed to execute monthly fleet depreciation run", details: e.message });
+    sendServerError(res, req, e, "Failed to execute monthly fleet depreciation run");
   }
 });
 
@@ -4007,12 +4008,12 @@ router.put("/:id", async (req, res) => {
     res.json(maskEntity(updated, role));
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(500).json({ error: "Failed to update fleet equipment" });
+    sendServerError(res, req, e, "Failed to update fleet equipment");
   }
 });
 
@@ -4078,12 +4079,12 @@ router.delete("/:id", async (req, res) => {
     res.json({ message: "Equipment asset deleted successfully" });
   } catch (e: any) {
     if (e?.statusCode) {
-      return res.status(e.statusCode).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      return sendRouteError(res, req, e, e?.statusCode, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
     }
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    res.status(e.httpStatus||500).json({ error: e.httpStatus?e.message:"Failed to delete fleet equipment" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to delete fleet equipment", () => ({ error: e.httpStatus?e.message:"Failed to delete fleet equipment" }));
   }
 });
 

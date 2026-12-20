@@ -1,3 +1,4 @@
+import { sendServerError } from "../lib/http-runtime";
 import {workspaceIndicators} from "../services/workspace-indicators";
 import { readableDocuments } from "../services/document-access";
 import { format } from "date-fns";
@@ -1079,7 +1080,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
 
     } catch (e) {
       console.error(e);
-      res.status(500).json({ error: "Failed to fetch dashboard charts" });
+      sendServerError(res, req, e, "Failed to fetch dashboard charts");
     }
   });
 
@@ -1184,7 +1185,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       });
     } catch (e) {
       console.error(e)
-      res.status(500).json({ error: "Failed to fetch dashboard stats" });
+      sendServerError(res, req, e, "Failed to fetch dashboard stats");
     }
   });
 
@@ -1590,7 +1591,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
 
     } catch (e) {
       console.error(e)
-      res.status(500).json({ error: "Failed to fetch dashboard summary" });
+      sendServerError(res, req, e, "Failed to fetch dashboard summary");
     }
   });
 
@@ -2294,7 +2295,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
 
     } catch (e: any) {
       console.error("Dashboard /my error:", e);
-      res.status(500).json({ error: "Failed to fetch user dashboard data", details: e?.message });
+      sendServerError(res, req, e, "Failed to fetch user dashboard data");
     }
   });
 
@@ -2342,7 +2343,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       });
     } catch (e: any) {
       console.error("Dashboard /approvals-center error:", e);
-      res.status(500).json({ error: "Failed to load Approvals Center" });
+      sendServerError(res, req, e, "Failed to load Approvals Center");
     }
   });
 
@@ -2485,7 +2486,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       });
     } catch (e: any) {
       console.error("Dashboard /approvals-audit error:", e);
-      res.status(500).json({ error: "Failed to load approval audit trail" });
+      sendServerError(res, req, e, "Failed to load approval audit trail");
     }
   });
 
@@ -2570,7 +2571,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       });
     } catch (e: any) {
       console.error("Dashboard /approvals-sla/escalate error:", e);
-      res.status(500).json({ error: "Failed to escalate overdue approvals" });
+      sendServerError(res, req, e, "Failed to escalate overdue approvals");
     }
   });
 
@@ -2598,7 +2599,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
         totalPending: actionRequiredCount,
       });
     } catch (e: any) {
-      res.status(500).json({ error: "Failed to count pending approvals" });
+      sendServerError(res, req, e, "Failed to count pending approvals");
     }
   });
 
@@ -2658,7 +2659,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       });
     } catch (e) {
       console.error(e)
-      res.status(500).json({ error: "Failed to fetch task queue" });
+      sendServerError(res, req, e, "Failed to fetch task queue");
     }
   });
 
@@ -2751,7 +2752,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       res.json(alerts);
     } catch (e) {
       console.error(e)
-      res.status(500).json({ error: "Failed to fetch alerts" });
+      sendServerError(res, req, e, "Failed to fetch alerts");
     }
   });
 

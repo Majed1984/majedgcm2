@@ -1,3 +1,4 @@
+// An integer overflow forces a SQLite statement failure. Prisma maps RAISE(ABORT) to a P2003 conflict.
 import { paymentIdentity } from "./services/payroll-identity";
 import "./test-env-setup";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
@@ -790,7 +791,7 @@ registerPayrollAtomicitySuite({
       workerB,
       installJournalInsertFailureTrigger: async () => {
         await db.$executeRawUnsafe(
-          `CREATE TRIGGER IF NOT EXISTS test_fail_jv_insert BEFORE INSERT ON "JournalEntry" BEGIN SELECT RAISE(ABORT, 'INJECTED_JOURNAL_INSERT_FAILURE'); END;`
+          `CREATE TRIGGER IF NOT EXISTS test_fail_jv_insert BEFORE INSERT ON "JournalEntry" BEGIN SELECT abs(-9223372036854775808) /* INJECTED_JOURNAL_INSERT_FAILURE */; END;`
         );
       },
       removeJournalInsertFailureTrigger: async () => {
@@ -798,7 +799,7 @@ registerPayrollAtomicitySuite({
       },
       installAccountUpdateFailureTrigger: async () => {
         await db.$executeRawUnsafe(
-          `CREATE TRIGGER IF NOT EXISTS test_fail_account_update BEFORE UPDATE ON "Account" BEGIN SELECT RAISE(ABORT, 'INJECTED_ACCOUNT_BALANCE_FAILURE'); END;`
+          `CREATE TRIGGER IF NOT EXISTS test_fail_account_update BEFORE UPDATE ON "Account" BEGIN SELECT abs(-9223372036854775808) /* INJECTED_ACCOUNT_BALANCE_FAILURE */; END;`
         );
       },
       removeAccountUpdateFailureTrigger: async () => {
@@ -806,7 +807,7 @@ registerPayrollAtomicitySuite({
       },
       installAuditInsertFailureTrigger: async () => {
         await db.$executeRawUnsafe(
-          `CREATE TRIGGER IF NOT EXISTS test_fail_audit_insert BEFORE INSERT ON "AuditLog" BEGIN SELECT RAISE(ABORT, 'INJECTED_AUDIT_INSERT_FAILURE'); END;`
+          `CREATE TRIGGER IF NOT EXISTS test_fail_audit_insert BEFORE INSERT ON "AuditLog" BEGIN SELECT abs(-9223372036854775808) /* INJECTED_AUDIT_INSERT_FAILURE */; END;`
         );
       },
       removeAuditInsertFailureTrigger: async () => {
