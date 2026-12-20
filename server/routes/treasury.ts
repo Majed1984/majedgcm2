@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import express from "express";
 import {
   prisma,
@@ -109,7 +110,7 @@ router.get("/banks", async (req, res) => {
     });
     res.json(maskEntity(banks, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list bank accounts", message: e.message });
+    sendServerError(res, req, e, "Failed to list bank accounts");
   }
 });
 
@@ -187,7 +188,7 @@ router.post("/banks", async (req, res) => {
 
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message || "Failed to create bank account", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.statusCode || e?.httpStatus, "Failed to create bank account", () => ({ error: e.message || "Failed to create bank account", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -204,7 +205,7 @@ router.get("/reconciliations", async (req, res) => {
     });
     res.json(maskEntity(items, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list bank reconciliations", message: e.message });
+    sendServerError(res, req, e, "Failed to list bank reconciliations");
   }
 });
 
@@ -278,7 +279,7 @@ router.post("/reconciliations", async (req, res) => {
     });
     res.status(201).json(maskEntity(recon, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to create bank reconciliation" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to create bank reconciliation", () => ({ error: e.message || "Failed to create bank reconciliation" }));
   }
 });
 
@@ -342,7 +343,7 @@ router.put("/reconciliations/:id/match-line", async (req, res) => {
       return result;
     });
     res.json(updated);
-  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message }); }
+  } catch (e: any) { sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message })); }
 });
 
 // Explicit Finance-approved bank charges/interest are separate from reconciliation finalization.
@@ -380,7 +381,7 @@ router.post("/reconciliations/:id/adjustments", async (req, res) => {
       return {journalEntry,idempotent:false};
     });
     res.json(maskEntity(result,actor.role));
-  } catch (error: any) {res.status(error.httpStatus || 500).json({error:error.message});}
+  } catch (error: any) {sendRouteError(res, req, error, error?.httpStatus, "Unable to complete the request.", () => ({error:error.message}));}
 });
 
 router.post("/reconciliations/:id/finalize", async (req, res) => {
@@ -406,7 +407,7 @@ router.post("/reconciliations/:id/finalize", async (req, res) => {
       return { reconciliation, journalEntry: null };
     });
     res.json(maskEntity(result, role));
-  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message }); }
+  } catch (e: any) { sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message })); }
 });
 
 async function validateActiveBankAccount(tx: any, bankAccountId: string) {
@@ -443,7 +444,7 @@ router.get("/pdcs", async (req, res) => {
     });
     res.json(maskEntity(pdcs, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list PDCs", message: e.message });
+    sendServerError(res, req, e, "Failed to list PDCs");
   }
 });
 
@@ -536,7 +537,7 @@ router.post("/pdcs", async (req, res) => {
 
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to register PDC", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to register PDC", () => ({ error: e.message || "Failed to register PDC", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -690,7 +691,7 @@ router.put("/pdcs/:id/transition", async (req, res) => {
 
     res.json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to transition PDC", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to transition PDC", () => ({ error: e.message || "Failed to transition PDC", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -707,7 +708,7 @@ router.get("/cod", async (req, res) => {
     });
     res.json(maskEntity(items, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list COD shipments", message: e.message });
+    sendServerError(res, req, e, "Failed to list COD shipments");
   }
 });
 
@@ -741,7 +742,7 @@ router.post("/cod", async (req, res) => {
     await logAudit("CREATE", "CodShipment", created.id, `Registered COD Shipment ${created.code} (${created.courierName}, SAR ${amt.toFixed(2)})`, actor || role);
     res.status(201).json(maskEntity(created, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to create COD shipment", message: e.message });
+    sendServerError(res, req, e, "Failed to create COD shipment");
   }
 });
 
@@ -799,7 +800,7 @@ router.put("/cod/:id/collect", async (req, res) => {
 
     res.json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to collect COD shipment", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to collect COD shipment", () => ({ error: e.message || "Failed to collect COD shipment", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -880,7 +881,7 @@ router.put("/cod/:id/settle", async (req, res) => {
 
     res.json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to settle COD shipment", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to settle COD shipment", () => ({ error: e.message || "Failed to settle COD shipment", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -894,7 +895,7 @@ router.get("/adjustments", async (req, res) => {
     const items = await prisma.financialAdjustment.findMany({ orderBy: { createdAt: "desc" } });
     res.json(maskEntity(items, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list financial adjustments", message: e.message });
+    sendServerError(res, req, e, "Failed to list financial adjustments");
   }
 });
 
@@ -946,7 +947,7 @@ router.post("/adjustments/:id/:decision",async(req,res)=>{
       return {adjustment,journalEntry};
     });
     res.json(maskEntity(result,actor.role));
-  } catch(e:any){res.status(e.httpStatus||500).json({error:e.httpStatus?e.message:"Refund review failed."});}
+  } catch(e:any){sendRouteError(res, req, e, e?.httpStatus, "Refund review failed.", () => ({error:e.httpStatus?e.message:"Refund review failed."}));}
 });
 
 router.post("/adjustments", async (req, res) => {
@@ -1039,7 +1040,7 @@ router.post("/adjustments", async (req, res) => {
 
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to post financial adjustment", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to post financial adjustment", () => ({ error: e.message || "Failed to post financial adjustment", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -1054,7 +1055,7 @@ router.get("/currencies", async (req, res) => {
     const settlements = await prisma.fxSettlement.findMany({ orderBy: { createdAt: "desc" }, take: 50 });
     res.json(maskEntity({ rates, settlements }, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to load multi-currency data", message: e.message });
+    sendServerError(res, req, e, "Failed to load multi-currency data");
   }
 });
 
@@ -1089,7 +1090,7 @@ router.post("/currencies", async (req, res) => {
     await logAudit("UPDATE", "CurrencyRate", saved.id, `Updated FX Rate 1 ${saved.currencyCode} = ${saved.rateToSar} SAR`, actor || role);
     res.status(201).json(saved);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to save currency rate", message: e.message });
+    sendServerError(res, req, e, "Failed to save currency rate");
   }
 });
 
@@ -1169,7 +1170,7 @@ router.post("/fx/settle", async (req, res) => {
 
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to post FX settlement", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to post FX settlement", () => ({ error: e.message || "Failed to post FX settlement", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -1189,7 +1190,7 @@ router.get("/fiscal-years", async (req, res) => {
     });
     res.json(maskEntity(years, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list fiscal years", message: e.message });
+    sendServerError(res, req, e, "Failed to list fiscal years");
   }
 });
 
@@ -1237,7 +1238,7 @@ router.post("/fiscal-years", async (req, res) => {
     await logAudit("CREATE", "FiscalYear", fy.id, `Initialized ${fy.code} with 12 monthly accounting periods`, actor || role);
     res.status(201).json(fy);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to create fiscal year", message: e.message });
+    sendServerError(res, req, e, "Failed to create fiscal year");
   }
 });
 
@@ -1272,7 +1273,7 @@ router.post("/periods/:id/unlock-request", async (req, res) => {
     await logAudit("UPDATE", "AccountingPeriod", updated.id, `Requested unlock of Accounting Period ${updated.name}; reason: ${reason}`, actor || role);
     res.json(updated);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to request accounting period unlock", message: e.message });
+    sendServerError(res, req, e, "Failed to request accounting period unlock");
   }
 });
 
@@ -1336,7 +1337,7 @@ router.put("/periods/:id/lock", async (req, res) => {
     await logAudit("UPDATE", "AccountingPeriod", updated.id, `Locked Accounting Period ${updated.name}`, actor || role);
     res.json(updated);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to update accounting period lock", message: e.message });
+    sendServerError(res, req, e, "Failed to update accounting period lock");
   }
 });
 
@@ -1362,7 +1363,7 @@ router.post("/fiscal-years/:id/close-request", async (req, res) => {
     await logAudit("UPDATE", "FiscalYear", updated.id, `Requested close of Fiscal Year ${updated.code}; reason: ${reason}`, actor || role);
     res.json(updated);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to request fiscal year close", message: e.message });
+    sendServerError(res, req, e, "Failed to request fiscal year close");
   }
 });
 
@@ -1525,7 +1526,7 @@ router.post("/fiscal-years/:id/close", async (req, res) => {
 
     res.json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to close fiscal year", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to close fiscal year", () => ({ error: e.message || "Failed to close fiscal year", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -1558,7 +1559,7 @@ router.post("/budgets", async (req, res) => {
     await logAudit("UPDATE", "GlBudget", budget.id, `Set ${budget.fiscalYear.code} budget for ${budget.account.code} to SAR ${amt.toFixed(2)}`, actor || role);
     res.status(201).json(maskEntity(budget, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to save GL budget", message: e.message });
+    sendServerError(res, req, e, "Failed to save GL budget");
   }
 });
 
@@ -1638,7 +1639,7 @@ router.get("/budgets/variance", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to calculate Budget vs. Actual", message: e.message });
+    sendServerError(res, req, e, "Failed to calculate Budget vs. Actual");
   }
 });
 
@@ -1652,7 +1653,7 @@ router.get("/tax-codes", async (req, res) => {
     const codes = await prisma.taxCode.findMany({ orderBy: { code: "asc" } });
     res.json(codes);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list tax codes", message: e.message });
+    sendServerError(res, req, e, "Failed to list tax codes");
   }
 });
 
@@ -1693,7 +1694,7 @@ router.post("/tax-codes", async (req, res) => {
     await logAudit("UPDATE", "TaxCode", saved.id, `Configured Tax Code ${saved.code} (${saved.taxType} ${(saved.rate * 100).toFixed(2)}%)`, actor || role);
     res.status(201).json(saved);
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to save tax code", message: e.message });
+    sendServerError(res, req, e, "Failed to save tax code");
   }
 });
 
@@ -1704,7 +1705,7 @@ router.get("/contract-billing", async (req, res) => {
     const items = await prisma.contractBillingLedger.findMany({ orderBy: { createdAt: "desc" } });
     res.json(maskEntity(items, role));
   } catch (e: any) {
-    res.status(500).json({ error: "Failed to list contract billing ledger", message: e.message });
+    sendServerError(res, req, e, "Failed to list contract billing ledger");
   }
 });
 
@@ -1812,7 +1813,7 @@ router.post("/contract-billing", async (req, res) => {
 
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to post contract billing entry", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to post contract billing entry", () => ({ error: e.message || "Failed to post contract billing entry", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 

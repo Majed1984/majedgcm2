@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
-import type { RequestHandler, ErrorRequestHandler } from 'express';
+import type { Request, Response, RequestHandler, ErrorRequestHandler } from 'express';
 
 const context = new AsyncLocalStorage<{ requestId: string }>();
 export const requestContext = () => context.getStore();
@@ -71,6 +71,7 @@ export function createHttpRuntime(options: { preview?:boolean; production?: bool
   };
   const errorHandler: ErrorRequestHandler = (error, _req, res, next) => {
     if (res.headersSent) return next(error);
+    if (databaseConflict(error)) return sendServerError(res, _req, error, "Request failed");
     const requestId = requestContext()?.requestId || String(res.getHeader('X-Request-ID') || '');
     const status = [400, 401, 403, 404, 409, 413, 422, 429, 503].includes(error?.httpStatus) ? error.httpStatus : error?.type === 'entity.too.large' ? 413 : error instanceof SyntaxError && 'body' in error ? 400 : 500;
     const code = status === 500 ? 'INTERNAL_ERROR' : status === 403 ? 'ACCESS_DENIED' : 'REQUEST_REJECTED';
@@ -78,4 +79,45 @@ export function createHttpRuntime(options: { preview?:boolean; production?: bool
     res.status(status).json({ error: status >= 500 ? 'Unable to complete the request.' : status === 403 ? 'Access denied.' : 'Request could not be accepted.', code, requestId });
   };
   return { middleware, metrics, errorHandler };
+}
+
+// Only this module can mark an immutable response as safe for the API boundary.
+const publicErrors = new WeakSet<object>();
+export function isPublicServerError(body: unknown): boolean {
+  return typeof body === 'object' && body !== null && publicErrors.has(body);
+}
+
+function databaseConflict(err: unknown) {
+  const code = (err as {code?:unknown} | null)?.code;
+  if (typeof code !== 'string') return;
+  if (['P2001','P2025','P2018'].includes(code)) return {status:404,error:'The requested record was not found.'};
+  if (code === 'P2002') return {status:409,error:'A record with these values already exists.'};
+  if (['P2003','P2004','P2014','P2015','P2017'].includes(code))
+    return {status:409,error:'This change conflicts with related records.'};
+  if (code === 'P2034') return {status:409,error:'Another update conflicted with this request. Please retry.'};
+}
+
+export function sendServerError(res: Response, req: Request, err: unknown, publicMessage: string) {
+  const supplied = requestContext()?.requestId ?? res.getHeader('X-Request-ID') ?? req?.headers?.['x-request-id'];
+  const requestId = typeof supplied === 'string' && /^[A-Za-z0-9_.-]{8,80}$/.test(supplied) ? supplied : randomUUID();
+  console.error('[http_error]', {requestId, method:req?.method, route:req?.route?.path}, err);
+  const conflict = databaseConflict(err);
+  const body = Object.freeze({error:conflict?.error ?? publicMessage, requestId});
+  publicErrors.add(body);
+  res.setHeader('X-Request-ID',requestId);
+  res.removeHeader('Content-Disposition');
+  res.removeHeader('Content-Length');
+  return res.status(conflict?.status ?? 500).type('application/json').json(body);
+}
+
+// Only explicit validation/business failures may construct a client-specific payload.
+// Never evaluate the callback for a database exception or an unknown/server failure.
+export function sendRouteError(res: Response, req: Request, err: unknown, status: unknown,
+  publicMessage: string, clientBody: () => unknown) {
+  const code = (err as {code?:unknown} | null)?.code;
+  if (typeof status === 'number' && Number.isInteger(status) && status >= 400 && status < 500 &&
+      !(typeof code === 'string' && /^P\d{4}$/.test(code))) {
+    return res.status(status).json(clientBody());
+  }
+  return sendServerError(res,req,err,publicMessage);
 }

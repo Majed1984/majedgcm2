@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import { mfaRouter } from "./mfa";
 import { loginStep, validateMfaSession } from "../services/mfa";
 import express from "express";
@@ -283,11 +284,11 @@ router.post("/bootstrap-admin", bootstrapLimiter, async (req, res) => {
     return res.status(201).json(result);
   } catch (err: any) {
     if (err instanceof AdminProvisioningError) {
-      return res.status(err.httpStatus).json({
+      return sendRouteError(res, req, err, err?.httpStatus, "Unable to complete the request.", () => ({
         error: err.message,
         code: err.code,
         ...(err.details ? { errors: err.details } : {}),
-      });
+      }));
     }
     console.error("Bootstrap admin failed:", err instanceof Error ? err.message : "Unexpected error");
     return res.status(500).json({ error: "Failed to provision initial administrator.", code: "BOOTSTRAP_FAILED" });
@@ -452,7 +453,7 @@ router.post("/login", loginLimiter, async (req, res) => {
       res.json(loginResult);
     } catch (e: any) {
       console.error(e);
-      res.status(500).json({ error: "Login failed" });
+      sendServerError(res, req, e, "Login failed");
     }
   });
 

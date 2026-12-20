@@ -1,3 +1,4 @@
+import { sendRouteError } from "../lib/http-runtime";
 import {assertUnclaimedManpowerWork} from '../services/manpower-timesheets';
 import {lockProject, projectFault} from '../services/project-controls';
 import { effectiveProjectTimeWhere } from "../services/project-time-state";
@@ -6,7 +7,7 @@ import express from 'express';
 import { prisma, hasPermission, withSerializableTransaction, generateCode, logAudit, formatAuditUser } from '../utils';
 export const projectPersonnelRouter = express.Router();
 const fault = (message: string, httpStatus = 400) => Object.assign(new Error(message), { httpStatus });
-const fail = (res: express.Response, error: any) => res.status(error.httpStatus || (error.code === 'P2002' ? 409 : 500)).json({ error: error.httpStatus ? error.message : error.code === 'P2002' ? 'Time or assignment already recorded; refresh before retrying.' : 'Unable to process project personnel.' });
+const fail = (res: express.Response, error: any) => sendRouteError(res, res.req, error, error?.httpStatus || (error?.code === 'P2002' ? 409 : 500), 'Unable to process project personnel.', () => ({ error: error.httpStatus ? error.message : error.code === 'P2002' ? 'Time or assignment already recorded; refresh before retrying.' : 'Unable to process project personnel.' }));
 const personFields = { id: true, code: true, full_name: true, trade: true, personnelDomain: true, status: true };
 const classified = { personnelDomain: { in: ['COMPANY_EMPLOYEE', 'MANPOWER_WORKER'] }, status: { in: ['ACTIVE', 'Active'] } };
 const projectScope = (id: string) => ({ AND: [

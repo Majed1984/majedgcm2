@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import { sickPay } from "../services/payroll-calendar";
 import { getSystemSettings } from "../utils";
 import { pagedList, listSearch } from "../lib/paged-list";
@@ -163,13 +164,13 @@ router.get("/employees", async (req, res) => {
     const search = listSearch(req);
     const paged: any = await pagedList(req, res, prisma.worker, { where: { ...companyScope, ...(search ? { OR: [{ code: { contains: search } }, { full_name: { contains: search } }, { email: { contains: search } }] } : {}) } }, "code", true);
     if (Array.isArray(paged)) {
-      return res.json(paged.map((e: any) => toEmployeeDto(e, canViewSalaries)));
+      return res.json(paged.map((employee: any) => toEmployeeDto(employee, canViewSalaries)));
     }
     if (paged && Array.isArray(paged.items)) {
-      return res.json({ ...paged, items: paged.items.map((e: any) => toEmployeeDto(e, canViewSalaries)) });
+      return res.json({ ...paged, items: paged.items.map((employee: any) => toEmployeeDto(employee, canViewSalaries)) });
     }
     res.json(paged);
-  } catch { res.status(500).json({ error: "Failed to list company employees" }); }
+  } catch (err) { sendServerError(res, req, err, "Failed to list company employees"); }
 });
 router.post("/employees", async (req, res) => {
   const actor = (req as any).user;
@@ -187,7 +188,7 @@ router.post("/employees", async (req, res) => {
       return created;
     });
     res.status(201).json(toEmployeeDto(employee, !shouldMask(actor.role, "payroll_salaries")));
-  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message || "Failed to register employee" }); }
+  } catch (e: any) { sendRouteError(res, req, e, e?.httpStatus, "Failed to register employee", () => ({ error: e.message || "Failed to register employee" })); }
 });
 router.patch("/employees/:id", async (req, res) => {
   const actor = (req as any).user;
@@ -253,7 +254,7 @@ router.patch("/employees/:id", async (req, res) => {
       return ibanApprovalPending ? { ...changed, ibanApprovalPending: true } : changed;
     });
     res.json({ ...toEmployeeDto(updated, !shouldMask(actor.role, "payroll_salaries")), ibanApprovalPending: !!(updated as any).ibanApprovalPending });
-  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message || "Failed to update employee" }); }
+  } catch (e: any) { sendRouteError(res, req, e, e?.httpStatus, "Failed to update employee", () => ({ error: e.message || "Failed to update employee" })); }
 });
 
 router.post(["/employees/:id/iban-approval", "/workers/:id/iban-approval"], async (req, res) => {
@@ -338,7 +339,7 @@ router.post(["/employees/:id/iban-approval", "/workers/:id/iban-approval"], asyn
     });
     res.json(toEmployeeDto(result, !shouldMask(actor.role, "payroll_salaries")));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to review IBAN change", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to review IBAN change", () => ({ error: e.httpStatus ? e.message : "Failed to review IBAN change", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 router.delete("/employees/:id", async (req, res) => {
@@ -362,14 +363,14 @@ router.delete("/employees/:id", async (req, res) => {
     });
     if (result.account) revokeUserSession(result.account.id, result.account.email);
     res.json({ archived: true, employee: result.employee });
-  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message || "Failed to archive employee" }); }
+  } catch (e: any) { sendRouteError(res, req, e, e?.httpStatus, "Failed to archive employee", () => ({ error: e.message || "Failed to archive employee" })); }
 });
 router.get("/personnel-review", async (req, res) => {
   if (!hasPermission((req as any).user.role, "hr", "manage")) return res.status(403).json({ error: "Access denied" });
   try {
     const search=listSearch(req);
     res.json(await pagedList(req,res,prisma.worker,{ where: { personnelDomain:null, ...(search ? { OR:[{code:{contains:search}},{full_name:{contains:search}},{email:{contains:search}}] } : {}) } },"code",true));
-  } catch { res.status(500).json({ error: "Failed to load personnel classification review" }); }
+  } catch (err) { sendServerError(res, req, err, "Failed to load personnel classification review"); }
 });
 router.post("/personnel-review/:id/classify", async (req, res) => {
   const actor = (req as any).user;
@@ -402,7 +403,7 @@ router.post("/personnel-review/:id/classify", async (req, res) => {
       return tx.worker.findUnique({ where: { id: worker.id } });
     });
     res.json(reviewed);
-  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.message || "Failed to classify personnel" }); }
+  } catch (e: any) { sendRouteError(res, req, e, e?.httpStatus, "Failed to classify personnel", () => ({ error: e.message || "Failed to classify personnel" })); }
 });
 
 router.get("/workers", async (req, res) => {
@@ -417,7 +418,7 @@ router.get("/workers", async (req, res) => {
       orderBy: { code: "asc" },
     },"code",true));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : "Failed to list HR workers" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to list HR workers", () => ({ error: e.httpStatus ? e.message : "Failed to list HR workers" }));
   }
 });
 
@@ -518,7 +519,7 @@ router.get("/portal/me", async (req, res) => {
     };
     res.json(inspectingOtherWorker ? maskEntity(dossierPayload, user.role) : dossierPayload);
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: "Failed to load Employee Portal dossier", message: e.message });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to load Employee Portal dossier", () => ({ error: "Failed to load Employee Portal dossier", message: e.message }));
   }
 });
 
@@ -614,7 +615,7 @@ router.post("/portal/provision-account", async (req, res) => {
       notification: notificationResult,
     });
   } catch (e: any) {
-    res.status(e.httpStatus || e.statusCode || 400).json({ error: e.message || "Failed to provision employee portal account" });
+    sendRouteError(res, req, e, e?.httpStatus || e?.statusCode, "Failed to provision employee portal account", () => ({ error: e.message || "Failed to provision employee portal account" }));
   }
 });
 
@@ -639,7 +640,7 @@ router.post("/portal/revoke-account", async (req, res) => {
     revokeUserSession(revoked.id, revoked.email);
     res.json({ revoked: true });
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.message || "Failed to revoke portal account" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to revoke portal account", () => ({ error: e.message || "Failed to revoke portal account" }));
   }
 });
 
@@ -656,7 +657,7 @@ router.get("/email-conflicts", async (req, res) => {
       conflicts: report.conflicts,
     });
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: "Failed to check email identity conflicts", message: e.message });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to check email identity conflicts", () => ({ error: "Failed to check email identity conflicts", message: e.message }));
   }
 });
 
@@ -683,7 +684,7 @@ router.get("/leaves", async (req, res) => {
     });
     res.json(maskEntity(leaves, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: "Failed to list leave requests", message: e.message });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to list leave requests", () => ({ error: "Failed to list leave requests", message: e.message }));
   }
 });
 
@@ -764,7 +765,7 @@ router.post("/leaves", async (req, res) => {
 
     res.status(201).json(maskEntity(leave, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.httpStatus && e.httpStatus < 500 ? e.message : "Failed to submit leave request" });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to submit leave request", () => ({ error: e.httpStatus && e.httpStatus < 500 ? e.message : "Failed to submit leave request" }));
   }
 });
 
@@ -956,7 +957,7 @@ router.put("/leaves/:id/review", async (req, res) => {
 
     res.json(maskEntity(updated, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: e.httpStatus < 500 ? e.message : "Failed to review leave request", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to review leave request", () => ({ error: e.httpStatus < 500 ? e.message : "Failed to review leave request", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -976,7 +977,7 @@ router.get("/loans", async (req, res) => {
     });
     res.json(maskEntity(loans, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: "Failed to list worker loans", message: e.message });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to list worker loans", () => ({ error: "Failed to list worker loans", message: e.message }));
   }
 });
 
@@ -1092,7 +1093,7 @@ router.post("/loans", async (req, res) => {
 
     res.status(201).json(maskEntity(result, role));
   } catch (e: any) {
-    res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message || "Failed to issue worker loan/advance", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.statusCode || e?.httpStatus, "Failed to issue worker loan/advance", () => ({ error: e.message || "Failed to issue worker loan/advance", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -1212,7 +1213,7 @@ router.put("/loans/:id", async (req, res) => {
 
     res.json(maskEntity(updated, role));
   } catch (e: any) {
-    res.status(e.statusCode || e.httpStatus || 500).json({ error: e.message || "Failed to update worker loan", ...(e.code ? { code: e.code } : {}) });
+    sendRouteError(res, req, e, e?.statusCode || e?.httpStatus, "Failed to update worker loan", () => ({ error: e.message || "Failed to update worker loan", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -1229,7 +1230,7 @@ router.get("/adjustments", async (req, res) => {
     });
     res.json(maskEntity(items, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: "Failed to list payroll adjustments", message: e.message });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to list payroll adjustments", () => ({ error: "Failed to list payroll adjustments", message: e.message }));
   }
 });
 
@@ -1268,7 +1269,7 @@ router.post("/adjustments", async (req, res) => {
     await logAudit("CREATE", "PayrollAdjustment", created.id, `Logged ${type} adjustment ${created.code} of SAR ${amt.toFixed(2)} for ${created.worker.full_name}: ${created.reason}`, user || role);
     res.status(201).json(maskEntity(created, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: "Failed to log payroll adjustment", message: e.message });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to log payroll adjustment", () => ({ error: "Failed to log payroll adjustment", message: e.message }));
   }
 });
 
@@ -1288,7 +1289,7 @@ router.get("/contracts", async (req, res) => {
     });
     res.json(maskEntity(contracts, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: "Failed to list employment contracts", message: e.message });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to list employment contracts", () => ({ error: "Failed to list employment contracts", message: e.message }));
   }
 });
 
@@ -1336,7 +1337,7 @@ router.post("/contracts", async (req, res) => {
     });
     res.status(201).json(maskEntity(created, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: "Failed to create employment contract", message: e.message });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to create employment contract", () => ({ error: "Failed to create employment contract", message: e.message }));
   }
 });
 
@@ -1364,7 +1365,7 @@ router.get("/eosb/:workerId", async (req, res) => {
 
     res.json(maskEntity({ worker: { id: worker.id, code: worker.code, full_name: worker.full_name, employmentType: worker.employmentType, hireDate: worker.hireDate || worker.createdAt }, eosb }, role));
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: "Failed to calculate EOSB", message: e.message });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to calculate EOSB", () => ({ error: "Failed to calculate EOSB", message: e.message }));
   }
 });
 
@@ -1470,7 +1471,7 @@ router.get("/gosi-report", async (req, res) => {
       )
     );
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: "Failed to generate GOSI statutory report", message: e.message });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to generate GOSI statutory report", () => ({ error: "Failed to generate GOSI statutory report", message: e.message }));
   }
 });
 
@@ -1548,7 +1549,7 @@ router.get("/gosi-report/csv", async (req, res) => {
     );
     res.send(csvContent);
   } catch (e: any) {
-    res.status(e.httpStatus || 500).json({ error: "Failed to export GOSI CSV", message: e.message });
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to export GOSI CSV", () => ({ error: "Failed to export GOSI CSV", message: e.message }));
   }
 });
 
@@ -1570,7 +1571,7 @@ router.post('/adjustments/:id/resolve', async (req, res) => {
       return tx.payrollAdjustment.findUniqueOrThrow({ where: { id: adjustment.id } });
     });
     res.json(maskEntity(result, actor.role));
-  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : 'Unable to resolve adjustment.' }); }
+  } catch (e: any) { sendRouteError(res, req, e, e?.httpStatus, 'Unable to resolve adjustment.', () => ({ error: e.httpStatus ? e.message : 'Unable to resolve adjustment.' })); }
 });
 
 router.post('/contracts/:id/close', async (req, res) => {
@@ -1592,7 +1593,7 @@ router.post('/contracts/:id/close', async (req, res) => {
       return tx.employeeContract.findUniqueOrThrow({ where: { id: contract.id } });
     });
     res.json(maskEntity(result, actor.role));
-  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : 'Unable to close contract.' }); }
+  } catch (e: any) { sendRouteError(res, req, e, e?.httpStatus, 'Unable to close contract.', () => ({ error: e.httpStatus ? e.message : 'Unable to close contract.' })); }
 });
 
 router.post('/contracts/:id/apply-compensation', async (req, res) => {
@@ -1617,7 +1618,7 @@ router.post('/contracts/:id/apply-compensation', async (req, res) => {
       return { contractId: contract.id, workerId: employee.id, ...data };
     });
     res.json(maskEntity(result, actor.role));
-  } catch (e: any) { res.status(e.httpStatus || 500).json({ error: e.httpStatus ? e.message : 'Unable to reconcile compensation.' }); }
+  } catch (e: any) { sendRouteError(res, req, e, e?.httpStatus, 'Unable to reconcile compensation.', () => ({ error: e.httpStatus ? e.message : 'Unable to reconcile compensation.' })); }
 });
 
 export default router;

@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import {projectOperation} from '../services/project-operation';
 import { recalculateCosts } from '../services/project-controls';
 import { AccountingAutomationService } from '../services/accounting-automation.service';
@@ -267,7 +268,7 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
       res.json(maskEntity(item, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to create material item." });
+      sendServerError(res, req, e, "Failed to create material item.");
     }
   });
 
@@ -385,8 +386,8 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
         unitCost: isRestricted ? "Restricted" : updated.unitCost,
       });
     } catch (e: any) {
-      if(e?.httpStatus)return res.status(e.httpStatus).json({error:e.message,code:e.code});
-      res.status(500).json({ error: "Failed to update material item.", details: e.message });
+      if(e?.httpStatus)return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({error:e.message,code:e.code}));
+      sendServerError(res, req, e, "Failed to update material item.");
     }
   });
 
@@ -550,10 +551,10 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
       res.status(201).json(maskEntity(result, role));
     } catch (e: any) {
       if (e?.httpStatus) {
-        return res.status(e.httpStatus).json({ error: e.message, code: e.code });
+        return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, code: e.code }));
       }
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to record stock issuance.", details: e.message });
+      sendServerError(res, req, e, "Failed to record stock issuance.");
     }
   });
 
@@ -709,10 +710,10 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
       res.status(201).json(maskEntity(result, role));
     } catch (e: any) {
       if (e?.httpStatus) {
-        return res.status(e.httpStatus).json({ error: e.message, code: e.code });
+        return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, code: e.code }));
       }
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to record movement.", details: e.message });
+      sendServerError(res, req, e, "Failed to record movement.");
     }
   });
 

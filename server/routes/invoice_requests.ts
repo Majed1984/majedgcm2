@@ -1,3 +1,4 @@
+import { sendServerError } from "../lib/http-runtime";
 import { releaseRejectedClaim } from '../services/project-claims';
 import {assertProjectClaimApproval, createProjectClaim} from '../services/project-claims';
 import {lockProject, projectFault, projectError} from '../services/project-controls';
@@ -227,7 +228,7 @@ const router = express.Router();
     } catch(e: any) {
       if (e?.httpStatus || e?.statusCode) return projectError(res, e);
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to update IR" });
+      sendServerError(res, req, e, "Failed to update IR");
     }
   });
 
@@ -374,7 +375,7 @@ const router = express.Router();
     } catch (e: any) {
     if(e?.httpStatus)return projectError(res,e);
       console.error("Failed to approve billing request:", e);
-      res.status(500).json({ error: "Failed to approve billing request" });
+      sendServerError(res, req, e, "Failed to approve billing request");
     }
   });
 
@@ -417,7 +418,7 @@ const router = express.Router();
     } catch (e: any) {
     if(e?.httpStatus)return projectError(res,e);
       console.error("Failed to reject billing request:", e);
-      res.status(500).json({ error: "Failed to reject billing request" });
+      sendServerError(res, req, e, "Failed to reject billing request");
     }
   });
 

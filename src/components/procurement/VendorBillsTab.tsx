@@ -1,3 +1,4 @@
+import { apiError } from "../../lib/apiError";
 import React, { useState, useEffect } from "react";
 import axios from "axios";
 import { 
@@ -157,7 +158,7 @@ export default function VendorBillsTab({ pos, currentRole }: VendorBillsTabProps
         await fetchBills();
       }
     } catch (err: any) {
-      setError(err.response?.data?.error || err.response?.data?.details || "Failed to process vendor bill.");
+      setError(apiError(err.response?.data, "Failed to process vendor bill."));
     } finally {
       setSubmitting(false);
     }

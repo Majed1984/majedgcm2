@@ -1,3 +1,4 @@
+import {isPublicServerError} from "./http-runtime";
 import type {RequestHandler} from 'express';
 import {cookieCsrf} from '../utils';
 
@@ -13,6 +14,6 @@ export const apiBoundary: RequestHandler = (req,res,next) => {
     return send(JSON.stringify({error:'Service temporarily unavailable',code:'SERVICE_UNAVAILABLE'}));
   };
   res.send = body => res.statusCode >= 500 ? safe() : send(body);
-  res.json = body => res.statusCode >= 500 ? safe() : json(body);
+  res.json = body => res.statusCode < 500 ? json(body) : isPublicServerError(body) ? send(JSON.stringify(body)) : safe();
   cookieCsrf(req,res,next);
 };

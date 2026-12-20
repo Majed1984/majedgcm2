@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import {catalogueError} from "../services/quotation-catalogue";
 import { reserveGeminiRequest } from "../services/gemini-budget";
 import { classificationError, enquiryCategorySchema, projectDisciplineSchema } from "../../src/lib/enquiryClassification";
@@ -139,7 +140,7 @@ const router = express.Router();
       res.json(maskEntity(rfq, role));
     } catch(e) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to create RFQ" });
+      sendServerError(res, req, e, "Failed to create RFQ");
     }
   });
 
@@ -205,7 +206,7 @@ const router = express.Router();
       }
       res.json(maskEntity(rfq, role));
     } catch(e) {
-      res.status(500).json({ error: "Failed to review RFQ" });
+      sendServerError(res, req, e, "Failed to review RFQ");
     }
   });
 
@@ -245,7 +246,7 @@ const router = express.Router();
       );
       res.json(maskEntity(rfq, role));
     } catch(e) {
-      res.status(500).json({ error: "Failed to assign RFQ" });
+      sendServerError(res, req, e, "Failed to assign RFQ");
     }
   });
 
@@ -275,7 +276,7 @@ const router = express.Router();
       );
       res.json(maskEntity(rfq, role));
     } catch(e) {
-      res.status(500).json({ error: "Failed to start sourcing" });
+      sendServerError(res, req, e, "Failed to start sourcing");
     }
   });
 
@@ -348,13 +349,13 @@ const router = express.Router();
       }
       res.json(maskEntity(proposal, role));
     } catch(e: any) {
-      if(e.catalogueIssue) return res.status(400).json(e.catalogueIssue);
+      if(e.catalogueIssue) return sendRouteError(res, req, e, 400, "Invalid catalogue selection", () => e.catalogueIssue);
       // Concurrent race against partial unique index Proposal_rfqId_unique_nonnull_idx -> return existing idempotently
       if (e?.code === "P2002") {
         const existing = await prisma.proposal.findFirst({ where: { rfqId: req.params.id }, orderBy: { createdAt: "asc" } });
         if (existing) return res.json(maskEntity(existing, role));
       }
-      res.status(500).json({ error: "Failed to create proposal" });
+      sendServerError(res, req, e, "Failed to create proposal");
     }
   });
 
@@ -371,7 +372,7 @@ const router = express.Router();
       res.json(messages);
     } catch(e) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to load messages" });
+      sendServerError(res, req, e, "Failed to load messages");
     }
   });
 
@@ -408,7 +409,7 @@ const router = express.Router();
       res.json(message);
     } catch(e) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to send message" });
+      sendServerError(res, req, e, "Failed to send message");
     }
   });
 
@@ -486,8 +487,8 @@ const router = express.Router();
       });
       res.json(maskEntity(updated, role));
     } catch(e:any) {
-      if (e.httpStatus) return res.status(e.httpStatus).json({error:e.message,code:e.code,field:e.field});
-      res.status(500).json({ error: "Failed to update RFQ" });
+      if (e.httpStatus) return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({error:e.message,code:e.code,field:e.field}));
+      sendServerError(res, req, e, "Failed to update RFQ");
     }
   });
 
@@ -529,7 +530,7 @@ const router = express.Router();
       res.json({ success: true });
     } catch (e) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to delete RFQ" });
+      sendServerError(res, req, e, "Failed to delete RFQ");
     }
   });
 
@@ -570,7 +571,7 @@ const router = express.Router();
       const bids = await listRfqVendorBids(req.params.id);
       res.json(maskEntity(bids, role));
     } catch (e: any) {
-      res.status(e.httpStatus || 500).json({ error: e.message || "Failed to load vendor bids", code: e.code });
+      sendRouteError(res, req, e, e?.httpStatus, "Failed to load vendor bids", () => ({ error: e.message || "Failed to load vendor bids", code: e.code }));
     }
   });
 
@@ -584,7 +585,7 @@ const router = express.Router();
       const bid = await createRfqVendorBid(req.params.id, req.body, user, role);
       res.status(201).json(maskEntity(bid, role));
     } catch (e: any) {
-      res.status(e.httpStatus || 500).json({ error: e.message || "Failed to record vendor bid", code: e.code });
+      sendRouteError(res, req, e, e?.httpStatus, "Failed to record vendor bid", () => ({ error: e.message || "Failed to record vendor bid", code: e.code }));
     }
   });
 
@@ -598,7 +599,7 @@ const router = express.Router();
       const selected = await selectRfqVendorBid(req.params.id, req.params.bidId, user, role);
       res.json(maskEntity(selected, role));
     } catch (e: any) {
-      res.status(e.httpStatus || 500).json({ error: e.message || "Failed to select winning vendor bid", code: e.code });
+      sendRouteError(res, req, e, e?.httpStatus, "Failed to select winning vendor bid", () => ({ error: e.message || "Failed to select winning vendor bid", code: e.code }));
     }
   });
 
@@ -612,7 +613,7 @@ const router = express.Router();
       const header = await buildQuoteFromSelectedBids(req.params.id, req.body, user, role);
       res.status(201).json(maskEntity(header, role));
     } catch (e: any) {
-      res.status(e.httpStatus || 500).json({ error: e.message || "Failed to build BoQ quote from selected bids", code: e.code });
+      sendRouteError(res, req, e, e?.httpStatus, "Failed to build BoQ quote from selected bids", () => ({ error: e.message || "Failed to build BoQ quote from selected bids", code: e.code }));
     }
   });
   
@@ -761,7 +762,7 @@ Generate your response in standard JSON format matching this schema:
       if (e?.status === 429) { res.status(429).json({ error: "AI Quota Exceeded. Please try again later or check your API key." }); } else if (e?.status === 503 || String(e).includes("Timeout") || String(e).includes("fetch failed") || e?.code === "UND_ERR_HEADERS_TIMEOUT") {
         res.status(503).json({ error: "AI model is currently experiencing high demand. Please try again later." });
       } else {
-        res.status(500).json({ error: "Failed to analyze RFQ with AI", details: String(e), stack: e?.stack });
+        sendServerError(res, req, e, "Failed to analyze RFQ with AI");
       }
     }
   });
@@ -787,7 +788,7 @@ Generate your response in standard JSON format matching this schema:
       res.json(maskEntity(transaction, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to fetch RFQ transaction" });
+      sendServerError(res, req, e, "Failed to fetch RFQ transaction");
     }
   });
 
@@ -847,7 +848,7 @@ Generate your response in standard JSON format matching this schema:
       res.status(201).json(maskEntity(newTransaction, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to create RFQ transaction" });
+      sendServerError(res, req, e, "Failed to create RFQ transaction");
     }
   });
 

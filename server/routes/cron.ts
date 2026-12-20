@@ -1,3 +1,4 @@
+import { sendServerError } from "../lib/http-runtime";
 import { getCronHealth } from "../services/cron-health";
 import { handleZatcaQueueSync } from "../services/zatca-queue";
 import {postgresConnection} from "../lib/postgres-connection";
@@ -144,22 +145,12 @@ router.post("/daily-backup", async (req: Request, res: Response) => {
           code: `NOTIF-BAK-FAIL-${Date.now().toString().slice(-6)}`,
           role: "System Admin",
           title: "CRITICAL: Offsite Cloud Backup Failed",
-          message: `Daily database backup ${path.basename(finalArchive)} failed to upload to cloud storage: ${errorMsg}. Local copy retained.`,
+          message: `Daily database backup ${path.basename(finalArchive)} failed to upload to cloud storage. Local copy retained.`,
           isRead: false,
         }
       });
       console.error("[CRON ALERT] Production backup cloud upload failed:", errorMsg);
-      return res.status(500).json({
-        success: false,
-        timestamp: new Date().toISOString(),
-        task: "daily-backup",
-        error: `Durable cloud backup failed: ${errorMsg}`,
-        details: {
-          archive: path.basename(finalArchive),
-          sizeMb,
-          cloudSync: cloudSyncResult,
-        }
-      });
+      return sendServerError(res, req, cloudSyncResult, "Durable cloud backup failed");
     }
 
     // Failed mandatory off-site transfer retains earlier local recovery points.
@@ -389,7 +380,7 @@ router.get("/status", async (req: Request, res: Response) => {
   try {
     return res.status(200).json(await getCronHealth());
   } catch (err: any) {
-    return res.status(500).json({ error: "Failed to retrieve cron status" });
+    return sendServerError(res, req, err, "Failed to retrieve cron status");
   }
 });
 

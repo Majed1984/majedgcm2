@@ -1,9 +1,10 @@
+import { sendRouteError } from "../lib/http-runtime";
 import express from 'express';import crypto from 'node:crypto';
 import{prisma,hasPermission,withSerializableTransaction,logAudit,formatAuditUser}from'../utils';
 import{pagedList,listSearch}from'../lib/paged-list';import{isSaudiWorker}from'../services/saudi-payroll-engine';
 export const payrollPoliciesRouter=express.Router();
 const fail=(message:string,status=400)=>Object.assign(new Error(message),{httpStatus:status});
-const handle=(res:express.Response,e:any)=>res.status(e.httpStatus||(['P2002','P2034'].includes(e.code)?409:500)).json({error:e.httpStatus?e.message:'Policy could not be saved. Refresh before retrying.'});
+const handle=(res:express.Response,e:any)=>sendRouteError(res, res.req, e, e?.httpStatus||(['P2002','P2034'].includes(e?.code)?409:500), 'Policy could not be saved. Refresh before retrying.', () => ({error:e.httpStatus?e.message:'Policy could not be saved. Refresh before retrying.'}));
 const date=(raw:any)=>{if(typeof raw!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(raw)||!Number.isFinite(new Date(raw).getTime())||new Date(raw).toISOString().slice(0,10)!==raw)throw fail('Valid policy dates are required.');return new Date(raw+'T00:00:00Z');};
 function input(body:any){
  const cohort=body.cohort,wageBasis=body.wageBasis,effectiveFrom=date(body.effectiveFrom),effectiveTo=new Date(date(body.effectiveTo).getTime()+86400000);

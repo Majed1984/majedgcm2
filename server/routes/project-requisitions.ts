@@ -1,3 +1,4 @@
+import { sendRouteError } from "../lib/http-runtime";
 import {projectOperation} from '../services/project-operation';
 import { recordReceipt, proposeResourceChange, reviewResourceChange, resolveSiteIssue, closeResourceRequest } from "../services/resource-governance";
 import { pagedList } from "../lib/paged-list";
@@ -10,7 +11,7 @@ import {dispatchEligibility} from "../services/dispatch-eligibility";
 export const projectRequisitionsRouter = express.Router();
 export const fleetRequisitionsRouter = express.Router();
 const err = (message: string, httpStatus = 400) => Object.assign(new Error(message), { httpStatus });
-const fail = (res: express.Response, e: any) => res.status(e.httpStatus || (isUniqueConstraintViolation(e) ? 409 : 500)).json({ error: e.httpStatus ? e.message : isUniqueConstraintViolation(e) ? "Request or asset was claimed concurrently; refresh and retry." : "Unable to process project requisition" });
+const fail = (res: express.Response, e: any) => sendRouteError(res, res.req, e, e?.httpStatus || (isUniqueConstraintViolation(e) ? 409 : 500), "Unable to process project requisition", () => ({ error: e.httpStatus ? e.message : isUniqueConstraintViolation(e) ? "Request or asset was claimed concurrently; refresh and retry." : "Unable to process project requisition" }));
 const include = { manpower: { include: { lines: true } }, material: { include: { items: true, purchaseOrders: { select: { id: true, code: true, status: true, items: { select: { requisitionItemId: true, receivedQuantity: true } } } } } }, dispatches: { include: { assignment: { include: { equipment: true, usages: { select: { id: true, status: true, cost: true, hoursUsed: true, date: true } } } }, commitment: true } } };
 function parseDetails(raw: unknown) {
   try { const parsed = JSON.parse(String(raw)); if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.items)) throw new Error('bad'); return parsed; }

@@ -1,3 +1,4 @@
+import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -30,7 +31,7 @@ const router = express.Router();
       return res.send(pdfBuffer);
     } catch (e: any) {
       console.error("Failed to generate contract PDF:", e);
-      return res.status(500).json({ error: "Failed to generate contract PDF", details: e.message });
+      return sendServerError(res, req, e, "Failed to generate contract PDF");
     }
   });
 
@@ -193,10 +194,10 @@ const router = express.Router();
         return res.status(409).json({ error: msg, code: "CONFLICT" });
       }
       if (e?.httpStatus) {
-        return res.status(e.httpStatus).json({ error: e.message, code: e.code });
+        return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, code: e.code }));
       }
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
-      res.status(500).json({ error: "Failed to create Contract" });
+      sendServerError(res, req, e, "Failed to create Contract");
     }
   });
 
@@ -357,10 +358,10 @@ const router = express.Router();
       res.json(maskEntity(contract, role));
     } catch(e: any) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
-      if (e?.httpStatus) return res.status(e.httpStatus).json({error:e.message});
+      if (e?.httpStatus) return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({error:e.message}));
       if (e?.code === "P2025" || isUniqueConstraintViolation(e))
         return res.status(409).json({error:"Contract or proposal changed. Refresh and retry."});
-      res.status(500).json({ error: "Failed to update Contract" });
+      sendServerError(res, req, e, "Failed to update Contract");
     }
   });
 
@@ -379,7 +380,7 @@ const router = express.Router();
       });
       res.json(sanitizeAuditLogsForRole(logs, role));
     } catch(e) {
-      res.status(500).json({ error: "Failed to fetch contract approval history" });
+      sendServerError(res, req, e, "Failed to fetch contract approval history");
     }
   });
 
@@ -415,7 +416,7 @@ const router = express.Router();
       });
       res.json(maskEntity(scopeRoutes, role));
     } catch (e) {
-      res.status(500).json({ error: "Failed to fetch scope routes" });
+      sendServerError(res, req, e, "Failed to fetch scope routes");
     }
   });
 
@@ -494,7 +495,7 @@ const router = express.Router();
       );
       res.status(201).json(maskEntity(result.scopeRoute, role));
     } catch (e) {
-      res.status(500).json({ error: "Failed to create scope route" });
+      sendServerError(res, req, e, "Failed to create scope route");
     }
   });
 
@@ -661,7 +662,7 @@ const router = express.Router();
       });
     } catch (e: any) {
       console.error("Auto-partition error:", e);
-      return res.status(500).json({ error: "Failed to auto-partition contract scopes", details: e.message });
+      return sendServerError(res, req, e, "Failed to auto-partition contract scopes");
     }
   });
 
@@ -702,7 +703,7 @@ const router = express.Router();
       );
       res.json({ success: true });
     } catch (e) {
-      res.status(500).json({ error: "Failed to delete scope route" });
+      sendServerError(res, req, e, "Failed to delete scope route");
     }
   });
 
