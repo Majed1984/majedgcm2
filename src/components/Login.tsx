@@ -1,9 +1,9 @@
 import AuthenticatorFlow from "./AuthenticatorFlow";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import axios from "axios";
-import { ShieldCheck, Loader2, KeyRound, UserCheck, Globe, AlertTriangle, Lock, Terminal } from "lucide-react";
+import { ShieldCheck, Loader2, KeyRound, UserCheck, Globe, AlertTriangle, Lock, Terminal, Eye, EyeOff, Check } from "lucide-react";
 import { useLanguage, translateTerm } from "../lib/i18n";
-import { validateCanonicalEmail } from "../lib/emailValidation";
+import { normalizeEmail, validateCanonicalEmail } from "../lib/emailValidation";
 
 const DEMO_ACCOUNTS = [
   { label: "Admin", email: "admin@gcm.com", role: "Admin" },
@@ -19,6 +19,8 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
   const [mfaStep,setMfaStep] = useState<any>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const passwordInputRef = useRef<HTMLInputElement>(null);
   const [setupToken, setSetupToken] = useState("");
   const [setupName, setSetupName] = useState("System Administrator");
   const [setupEmail, setSetupEmail] = useState("");
@@ -50,7 +52,8 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
         );
       })
       .catch(() => {
-        // Default to standard login form if setup check is unavailable
+        if (!active) return;
+        setDemoAccountsEnabled(false);
       });
     return () => {
       active = false;
@@ -61,12 +64,21 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
     e.preventDefault();
     setError("");
     const emailCheck = validateCanonicalEmail(email);
-    if (!emailCheck.valid || !password) {
+    if (!emailCheck.valid) {
       setError(
         isRtl
-          ? "يرجى إدخال بريد إلكتروني صحيح وكلمة مرور صالحة."
-          : "Please enter a valid email address and password."
+          ? "يرجى إدخال بريد إلكتروني صحيح."
+          : "Please enter a valid email address."
       );
+      return;
+    }
+    if (!password) {
+      setError(
+        isRtl
+          ? "يرجى إدخال كلمة المرور لتسجيل الدخول."
+          : "Please enter your password to sign in."
+      );
+      passwordInputRef.current?.focus();
       return;
     }
     setLoading(true);
@@ -75,7 +87,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
         email: email.trim(),
         password,
       });
-      if (res.data.mfaRequired) setMfaStep(res.data); else onLogin(res.data.token, res.data.user, previewMode);
+      if (res.data.mfaRequired) setMfaStep(res.data); else onLogin(res.data.token, res.data.user, allowIframeFallback);
     } catch (err: any) {
       const serverMsg = typeof err.response?.data?.error === "string" ? err.response.data.error : "";
       const serverCode = err.response?.data?.code;
@@ -170,7 +182,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
       setSetupToken("");
       setSetupPassword("");
       setSetupConfirmPassword("");
-      if (res.data.mfaRequired) setMfaStep(res.data); else onLogin(res.data.token, res.data.user, previewMode);
+      if (res.data.mfaRequired) setMfaStep(res.data); else onLogin(res.data.token, res.data.user, allowIframeFallback);
     } catch (err: any) {
       const code = err.response?.data?.code;
       if (err.response?.status === 409) {
@@ -220,14 +232,19 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
   const selectDemoAccount = (acc: typeof DEMO_ACCOUNTS[0]) => {
     setEmail(acc.email);
     setPassword("");
+    setShowPassword(false);
     setError("");
+    requestAnimationFrame(() => passwordInputRef.current?.focus());
   };
 
+  const normalizedInputEmail = email ? normalizeEmail(email) : "";
+  const selectedDemoAccount = DEMO_ACCOUNTS.find((acc) => acc.email === normalizedInputEmail) || null;
+  const allowIframeFallback = previewMode || (!isProdBundle && demoAccountsEnabled);
   const showAuthorizedBootstrapForm = needsInitialAdmin && browserBootstrapEnabled;
   const showBootstrapDisabledNotice = needsInitialAdmin && !browserBootstrapEnabled;
   const showDemoQuickPicker = demoAccountsEnabled && !previewMode && !needsInitialAdmin;
 
-  if (mfaStep) return <div className="min-h-screen bg-brand-bg p-6 flex items-center justify-center" dir={isRtl ? "rtl" : "ltr"}><AuthenticatorFlow token={mfaStep.mfaToken} enrollment={mfaStep.enrollmentRequired} onComplete={(token, user) => onLogin(token, user, previewMode)} onCancel={()=>setMfaStep(null)} /></div>;
+  if (mfaStep) return <div className="min-h-screen bg-brand-bg p-6 flex items-center justify-center" dir={isRtl ? "rtl" : "ltr"}><AuthenticatorFlow token={mfaStep.mfaToken} enrollment={mfaStep.enrollmentRequired} onComplete={(token, user) => onLogin(token, user, allowIframeFallback)} onCancel={()=>setMfaStep(null)} /></div>;
 
   return (
     <div
@@ -236,7 +253,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
     >
       <div className="bg-white p-6 sm:p-8 rounded-2xl shadow-sm w-full max-w-[520px] border border-brand-border relative animate-fade-in">
         {/* Top Corner Language Toggle */}
-        <div className={`absolute top-5 ${isRtl ? "left-5" : "right-5"}`}>
+        <div className={`absolute top-4 sm:top-5 ${isRtl ? "left-4 sm:left-5" : "right-4 sm:right-5"}`}>
           <button
             type="button"
             data-testid="login-language-toggle"
@@ -249,7 +266,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
           </button>
         </div>
 
-        <div className="flex flex-col items-center mb-6 pt-2">
+        <div className="flex flex-col items-center mb-6 pt-8 sm:pt-2">
           <div className="w-11 h-11 bg-brand-purple rounded-xl flex items-center justify-center mb-3 shadow-xs">
             <ShieldCheck size={22} className="text-white" />
           </div>
@@ -317,10 +334,11 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
               </p>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label htmlFor="bootstrap-setup-token" className="block text-xs font-semibold text-slate-700 mb-1.5">
                 {isRtl ? "رمز الإعداد المصرح به (Setup Credential)" : "Operator Setup Credential"}
               </label>
               <input
+                id="bootstrap-setup-token"
                 type="password"
                 name="setupToken"
                 data-testid="bootstrap-setup-token"
@@ -333,10 +351,11 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label htmlFor="bootstrap-name" className="block text-xs font-semibold text-slate-700 mb-1.5">
                 {isRtl ? "الاسم الكامل" : "Full Name"}
               </label>
               <input
+                id="bootstrap-name"
                 type="text"
                 name="name"
                 data-testid="bootstrap-name"
@@ -347,14 +366,16 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label htmlFor="bootstrap-email" className="block text-xs font-semibold text-slate-700 mb-1.5">
                 {isRtl ? "البريد الإلكتروني للمدير" : "Administrator Email"}
               </label>
               <input
+                id="bootstrap-email"
                 type="email"
                 name="email"
                 data-testid="bootstrap-email"
                 required
+                autoComplete="email"
                 value={setupEmail}
                 onChange={(e) => setSetupEmail(e.target.value)}
                 className="w-full h-10 px-3.5 text-sm border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple bg-white transition-all"
@@ -362,12 +383,13 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label htmlFor="bootstrap-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
                 {isRtl
                   ? "كلمة المرور (12 حرفاً على الأقل: كبير، صغير، رقم، رمز)"
                   : "Strong Password (12+ chars: upper, lower, digit, symbol)"}
               </label>
               <input
+                id="bootstrap-password"
                 type="password"
                 name="password"
                 data-testid="bootstrap-password"
@@ -380,10 +402,11 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
               />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+              <label htmlFor="bootstrap-confirm-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
                 {isRtl ? "تأكيد كلمة المرور" : "Confirm Password"}
               </label>
               <input
+                id="bootstrap-confirm-password"
                 type="password"
                 name="confirmPassword"
                 data-testid="bootstrap-confirm-password"
@@ -447,48 +470,86 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
 
             {/* Demo Credentials Quick Picker (local development only) */}
             {showDemoQuickPicker && (
-              <div className="mb-5 p-3.5 bg-slate-50/90 rounded-xl border border-brand-border">
-                <div className="flex items-center justify-between mb-2.5 gap-2">
-                  <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5 whitespace-nowrap">
-                    <KeyRound size={13} className="text-brand-purple shrink-0" />
-                    {isRtl ? "حسابات تجريبية سريعة (انقر للتعبئة)" : "Quick Demo Accounts (Click to Fill)"}
-                  </span>
-                  <span className="text-[11px] font-mono text-slate-600 bg-white px-2 py-0.5 rounded-md border border-brand-border whitespace-nowrap shrink-0">
-                    {isRtl ? "أدخل كلمة المرور المخصصة لهذا الحساب" : "Enter the configured account password"}
-                  </span>
+              <div
+                data-testid="quick-demo-accounts-panel"
+                className="mb-5 p-3.5 bg-slate-50/90 rounded-xl border border-brand-border overflow-hidden"
+              >
+                <div className="mb-2.5 space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-800 flex items-center gap-1.5 min-w-0">
+                      <KeyRound size={13} className="text-brand-purple shrink-0" />
+                      <span>{isRtl ? "حسابات تجريبية سريعة (انقر للتعبئة)" : "Quick Demo Accounts (Click to Fill)"}</span>
+                    </span>
+                    <span className="text-[10px] font-medium text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded border border-indigo-200/80 shrink-0">
+                      {isRtl ? "بيئة التطوير فقط" : "Local Dev Only"}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 leading-snug">
+                    {selectedDemoAccount ? (
+                      <>
+                        {isRtl ? "تم اختيار " : "Selected "}
+                        <span dir="ltr" className="font-mono font-medium text-slate-800 inline-block">
+                          {selectedDemoAccount.email}
+                        </span>
+                        {isRtl
+                          ? " — أدخل كلمة المرور المخصصة لهذا الحساب أدناه لتسجيل الدخول."
+                          : " — enter the configured account password below to sign in."}
+                      </>
+                    ) : isRtl ? (
+                      "انقر على أي حساب لتعبئة البريد الإلكتروني، ثم أدخل كلمة المرور المخصصة لهذا الحساب."
+                    ) : (
+                      "Click an account to fill its email, then enter the configured account password below."
+                    )}
+                  </p>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {DEMO_ACCOUNTS.map((acc) => (
-                    <button
-                      key={acc.email}
-                      type="button"
-                      onClick={() => selectDemoAccount(acc)}
-                      className={`text-start px-3 py-2 rounded-lg text-xs border transition-all cursor-pointer ${
-                        email === acc.email
-                          ? "bg-brand-purple text-white border-brand-purple shadow-2xs"
-                          : "bg-white text-slate-700 border-brand-border hover:border-indigo-300 hover:bg-indigo-50/40"
-                      }`}
-                    >
-                      <div className="font-semibold leading-snug">
-                        {isRtl ? translateTerm(acc.label, language) : acc.label}
-                      </div>
-                      <div className={`text-[11px] mt-0.5 font-mono ${email === acc.email ? "text-indigo-100" : "text-slate-500"}`}>
-                        {acc.email}
-                      </div>
-                    </button>
-                  ))}
+                  {DEMO_ACCOUNTS.map((acc) => {
+                    const isSelected = normalizedInputEmail === acc.email;
+                    return (
+                      <button
+                        key={acc.email}
+                        type="button"
+                        data-testid={`demo-account-${acc.email.split("@")[0]}`}
+                        aria-pressed={isSelected}
+                        onClick={() => selectDemoAccount(acc)}
+                        className={`min-w-0 text-start px-3 py-2 rounded-lg text-xs border transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/30 ${
+                          isSelected
+                            ? "bg-brand-purple text-white border-brand-purple shadow-2xs"
+                            : "bg-white text-slate-700 border-brand-border hover:border-indigo-300 hover:bg-indigo-50/40"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-1.5 min-w-0">
+                          <span className="font-semibold leading-snug truncate">
+                            {isRtl ? translateTerm(acc.label, language) : acc.label}
+                          </span>
+                          {isSelected && <Check size={13} className="shrink-0 text-indigo-100" aria-hidden="true" />}
+                        </div>
+                        <div
+                          dir="ltr"
+                          className={`text-[11px] mt-0.5 font-mono truncate text-start ${isSelected ? "text-indigo-100" : "text-slate-500"}`}
+                        >
+                          {acc.email}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             )}
 
             <form onSubmit={handleSubmit} noValidate data-testid="standard-login-form" className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                <label htmlFor="login-email" className="block text-xs font-semibold text-slate-700 mb-1.5">
                   {isRtl ? "البريد الإلكتروني" : "Email Address"}
                 </label>
                 <input
+                  id="login-email"
+                  name="email"
                   type="email"
                   required
+                  autoComplete="email"
+                  autoCapitalize="none"
+                  spellCheck={false}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full h-10 px-3.5 text-sm border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple bg-white transition-all"
@@ -496,17 +557,40 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                <label htmlFor="login-password" className="block text-xs font-semibold text-slate-700 mb-1.5">
                   {isRtl ? "كلمة المرور" : "Password"}
                 </label>
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full h-10 px-3.5 text-sm border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple bg-white transition-all"
-                  placeholder={isRtl ? "أدخل كلمة المرور" : "Enter your password"}
-                />
+                <div className="relative">
+                  <input
+                    ref={passwordInputRef}
+                    id="login-password"
+                    name="password"
+                    type={showPassword ? "text" : "password"}
+                    required
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className={`w-full h-10 text-sm border border-brand-border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-brand-purple bg-white transition-all ${
+                      isRtl ? "pr-3.5 pl-10" : "pl-3.5 pr-10"
+                    }`}
+                    placeholder={isRtl ? "أدخل كلمة المرور" : "Enter your password"}
+                  />
+                  <button
+                    type="button"
+                    data-testid="toggle-password-visibility"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={
+                      showPassword
+                        ? isRtl ? "إخفاء كلمة المرور" : "Hide password"
+                        : isRtl ? "إظهار كلمة المرور" : "Show password"
+                    }
+                    className={`absolute top-1/2 -translate-y-1/2 p-1.5 text-slate-400 hover:text-slate-600 transition-colors cursor-pointer ${
+                      isRtl ? "left-2" : "right-2"
+                    }`}
+                  >
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
               </div>
               <button
                 type="submit"
