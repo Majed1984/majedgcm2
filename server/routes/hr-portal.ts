@@ -17,9 +17,13 @@ import {
   withSerializableTransaction,
   ROLES,
   revokeUserSession,
+  parsePagination,
+  paginationPrismaArgs,
+  applyPaginationHeaders,
 } from "../utils";
 import { normalizeRole } from "../../src/lib/erp-engines";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
+import { postJournalEntry } from "../services/journal-posting";
 import { postingBank } from "../services/posting-bank";
 import { validSaudiIban } from "../services/payroll-identity";
 import {
@@ -1057,27 +1061,18 @@ router.post("/loans", async (req, res) => {
       }
       let journalEntry = null;
       if (loanAcc && cashAcc) {
-        journalEntry = await tx.journalEntry.create({
-          data: {
-            code: jvCode,
-            entryDate,
-            description: `Employee ${loan.loanType} ${loan.code} issued to ${worker.full_name}`,
-            referenceType: "WORKER_LOAN",
-            referenceId: loan.id,
-            status: "POSTED",
-            totalDebit: principal,
-            totalCredit: principal,
-            lines: {
-              create: [
-                { accountId: loanAcc.id, debit: principal, credit: 0, description: `Debit Employee Loans Receivable (1250) for ${loan.code}` },
-                { accountId: cashAcc.id, debit: 0, credit: principal, description: `Credit Cash & Bank (${cashAcc.code}) for ${loan.code}` },
-              ],
-            },
-          },
-          include: { lines: { include: { account: true } } },
+        journalEntry = await postJournalEntry(tx, {
+          code: jvCode,
+          entryDate,
+          description: `Employee ${loan.loanType} ${loan.code} issued to ${worker.full_name}`,
+          referenceType: "WORKER_LOAN",
+          referenceId: loan.id,
+          lines: [
+            { accountId: loanAcc.id, debit: principal, credit: 0, description: `Debit Employee Loans Receivable (1250) for ${loan.code}` },
+            { accountId: cashAcc.id, debit: 0, credit: principal, description: `Credit Cash & Bank (${cashAcc.code}) for ${loan.code}` },
+          ],
+          actor: user || role,
         });
-        await tx.account.update({ where: { id: loanAcc.id }, data: { balance: { increment: principal } } });
-        await tx.account.update({ where: { id: cashAcc.id }, data: { balance: { decrement: principal } } });
       }
 
       if (bank) {
@@ -1173,26 +1168,18 @@ router.put("/loans/:id", async (req, res) => {
         }
         if (loanAcc && cashAcc) {
           const jvCode = await AccountingAutomationService.generateJvCode("JV-LOAN-SET", tx);
-          journalEntry = await tx.journalEntry.create({
-            data: {
-              code: jvCode,
-              entryDate,
-              description: `Early loan settlement for ${loan.code} (${loan.worker.full_name})`,
-              referenceType: "WORKER_LOAN_SETTLEMENT",
-              referenceId: loan.id,
-              status: "POSTED",
-              totalDebit: settleAmt,
-              totalCredit: settleAmt,
-              lines: {
-                create: [
-                  { accountId: cashAcc.id, debit: settleAmt, credit: 0, description: `Cash receipt (${cashAcc.code}) for loan settlement ${loan.code}` },
-                  { accountId: loanAcc.id, debit: 0, credit: settleAmt, description: `Clear Employee Loans Receivable (1250) ${loan.code}` },
-                ],
-              },
-            },
+          journalEntry = await postJournalEntry(tx, {
+            code: jvCode,
+            entryDate,
+            description: `Early loan settlement for ${loan.code} (${loan.worker.full_name})`,
+            referenceType: "WORKER_LOAN_SETTLEMENT",
+            referenceId: loan.id,
+            lines: [
+              { accountId: cashAcc.id, debit: settleAmt, credit: 0, description: `Cash receipt (${cashAcc.code}) for loan settlement ${loan.code}` },
+              { accountId: loanAcc.id, debit: 0, credit: settleAmt, description: `Clear Employee Loans Receivable (1250) ${loan.code}` },
+            ],
+            actor: user || role,
           });
-          await tx.account.update({ where: { id: cashAcc.id }, data: { balance: { increment: settleAmt } } });
-          await tx.account.update({ where: { id: loanAcc.id }, data: { balance: { decrement: settleAmt } } });
         }
         if (bank) {
           await tx.bankAccount.update({ where: { id: bank.id }, data: { currentBalance: { increment: settleAmt } } });
@@ -1388,22 +1375,32 @@ router.get("/gosi-report", async (req, res) => {
           ? { personnelDomain: "MANPOWER_WORKER", employmentType: "EMPLOYEE", sponsorshipType: "OWN_SPONSORSHIP" }
           : { ...companyScope };
 
-    const workers = await prisma.worker.findMany({
-      where: { ...gosiScopeWhere, status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] } },
-      orderBy: { code: "asc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 200, maxLimit: 500 });
+    const workerWhere = { ...gosiScopeWhere, status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] } };
+    const manpowerWhere = {
+      personnelDomain: "MANPOWER_WORKER",
+      employmentType: "EMPLOYEE",
+      sponsorshipType: "OWN_SPONSORSHIP",
+      status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] },
+    };
 
-    const manpowerGosiEmployees =
+    const [rawWorkers, totalActiveWorkers, manpowerGosiEmployees, manpowerGosiCount] = await Promise.all([
+      prisma.worker.findMany({
+        where: workerWhere,
+        orderBy: [{ code: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.worker.count({ where: workerWhere }),
       scopeParam === "company"
-        ? await prisma.worker.findMany({
-            where: {
-              personnelDomain: "MANPOWER_WORKER",
-              employmentType: "EMPLOYEE",
-              sponsorshipType: "OWN_SPONSORSHIP",
-              status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] },
-            },
+        ? prisma.worker.findMany({
+            where: manpowerWhere,
+            orderBy: [{ code: "asc" }, { id: "asc" }],
+            take: 500,
           })
-        : [];
+        : Promise.resolve([]),
+      scopeParam === "company" ? prisma.worker.count({ where: manpowerWhere }) : Promise.resolve(0),
+    ]);
+    const { items: workers, nextCursor } = applyPaginationHeaders(res, rawWorkers, pagination.limit, totalActiveWorkers);
     let manpowerTotalPayableToGosi = 0;
     for (const mw of manpowerGosiEmployees) {
       const mBasic = Number(mw.base_salary || 0) > 0 ? Number(mw.base_salary) : roundHalala(Number(mw.hourly_rate || 0) * 176);
@@ -1455,16 +1452,17 @@ router.get("/gosi-report", async (req, res) => {
             personnelDomain: scopeParam === "all" ? "ALL_EMPLOYEES" : scopeParam === "manpower" ? "MANPOWER_WORKER" : COMPANY_EMPLOYEE,
             unclassifiedPersonnelCount,
             classificationReviewRequired: unclassifiedPersonnelCount > 0,
-            totalActiveWorkers: workers.length,
+            totalActiveWorkers,
             saudiCount,
             expatCount,
             freelancerCount,
             totalEmployeeGosi,
             totalEmployerGosi,
             totalPayableToGosi: roundHalala(totalEmployeeGosi + totalEmployerGosi),
-            manpowerGosiEmployeeCount: manpowerGosiEmployees.length,
+            manpowerGosiEmployeeCount: manpowerGosiCount,
             manpowerTotalPayableToGosi,
           },
+          nextCursor,
           rows,
         },
         role
@@ -1500,10 +1498,17 @@ router.get("/gosi-report/csv", async (req, res) => {
           ? { personnelDomain: "MANPOWER_WORKER", employmentType: "EMPLOYEE", sponsorshipType: "OWN_SPONSORSHIP" }
           : { ...companyScope };
 
-    const workers = await prisma.worker.findMany({
-      where: { ...gosiScopeWhere, status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] } },
-      orderBy: { code: "asc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 500, maxLimit: 5000 });
+    const workerWhere = { ...gosiScopeWhere, status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] } };
+    const [rawWorkers, totalWorkers] = await Promise.all([
+      prisma.worker.findMany({
+        where: workerWhere,
+        orderBy: [{ code: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.worker.count({ where: workerWhere }),
+    ]);
+    const { items: workers } = applyPaginationHeaders(res, rawWorkers, pagination.limit, totalWorkers);
 
     const csvEscape = (v: unknown) => {
       const s = String(v ?? "");

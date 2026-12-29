@@ -93,7 +93,7 @@ async function main() {
 
   // Configure SQLite WAL mode & busy timeout for safety
   try {
-    await prisma.$queryRawUnsafe('PRAGMA busy_timeout = 15000;');
+    await prisma.$queryRawUnsafe('PRAGMA busy_timeout = 30000;');
     await prisma.$queryRawUnsafe('PRAGMA journal_mode = WAL;');
     await prisma.$queryRawUnsafe('PRAGMA synchronous = NORMAL;');
   } catch (e) {

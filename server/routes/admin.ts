@@ -11,7 +11,7 @@ import fs from "fs";
 import path from "path";
 import { execFileSync } from "child_process";
 import { isEphemeralPreviewMode } from "../init-env";
-import { prisma, hasPermission, logAudit, getSystemSettings, updateSystemSettings, revokeUserSession, restoreUserSession, ROLES } from "../utils";
+import { prisma, hasPermission, logAudit, getSystemSettings, updateSystemSettings, revokeUserSession, restoreUserSession, ROLES, parsePagination, paginationPrismaArgs, applyPaginationHeaders } from "../utils";
 import { zatcaProvider, decodeZatcaTlvQrCode } from "../lib/zatcaProvider";
 import {
   EmailIdentityError,
@@ -59,11 +59,17 @@ router.get("/users", async (req, res) => {
     if (!hasPermission(role, "admin", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const users = await prisma.user.findMany({
-      select: { id: true, email: true, name: true, role: true, isActive: true, createdAt: true },
-      orderBy: { createdAt: 'desc' }
-    });
-    res.json(users);
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rows, total] = await Promise.all([
+      prisma.user.findMany({
+        select: { id: true, email: true, name: true, role: true, isActive: true, createdAt: true },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.user.count(),
+    ]);
+    const { items } = applyPaginationHeaders(res, rows, pagination.limit, total);
+    res.json(items);
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to fetch users");
   }
@@ -292,8 +298,13 @@ router.get("/numbering", async (req, res) => {
     if (!hasPermission(role, "admin", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const sequences = await prisma.numberingSequence.findMany();
-    res.json(sequences);
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const rows = await prisma.numberingSequence.findMany({
+      orderBy: [{ id: "asc" }],
+      ...paginationPrismaArgs(pagination),
+    });
+    const { items } = applyPaginationHeaders(res, rows, pagination.limit);
+    res.json(items);
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to fetch numbering sequences");
   }

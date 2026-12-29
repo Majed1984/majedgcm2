@@ -12,9 +12,23 @@ import {
   getSystemSettings,
   withSerializableTransaction,
   isSameActor,
+  parsePagination,
+  paginationPrismaArgs,
+  applyPaginationHeaders,
 } from "../utils";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
+import { postJournalEntry } from "../services/journal-posting";
 import { recomputeSalesOrderProcurementStatus } from "../modules/commercial/material-trading.service";
+import {
+  validateStrictBody,
+  WarehouseCreateSchema,
+  InventoryReplenishSchema,
+  StockTransferCreateSchema,
+  StockAdjustmentCreateSchema,
+  StockAdjustmentApproveSchema,
+  CycleCountCreateSchema,
+  CycleCountReconcileSchema,
+} from "../validation/group4-schemas";
 
 const router = express.Router();
 
@@ -28,12 +42,18 @@ router.get("/warehouses", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const warehouses = await prisma.warehouse.findMany({
-      include: {
-        stocks: { include: { material: true } },
-      },
-      orderBy: [{ isDefault: "desc" }, { code: "asc" }],
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawWarehouses, total] = await Promise.all([
+      prisma.warehouse.findMany({
+        include: {
+          stocks: { include: { material: true } },
+        },
+        orderBy: [{ isDefault: "desc" }, { code: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.warehouse.count(),
+    ]);
+    const { items: warehouses } = applyPaginationHeaders(res, rawWarehouses, pagination.limit, total);
 
     const enriched = warehouses.map((wh) => {
       const totalSkus = wh.stocks.length;
@@ -58,10 +78,9 @@ router.post("/warehouses", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const { code, name, location, managerName, isDefault } = req.body;
-    if (!name || !String(name).trim()) {
-      return res.status(400).json({ error: "Warehouse name is required." });
-    }
+    const parsedBody = validateStrictBody(WarehouseCreateSchema, req, res);
+    if (!parsedBody) return;
+    const { code, name, location, managerName, isDefault } = parsedBody;
 
     const whCode = code ? String(code).trim().toUpperCase() : await generateCode("Warehouse", "materials");
     const created = await prisma.warehouse.create({
@@ -96,10 +115,9 @@ router.post("/replenish", async (req, res) => {
       return res.status(403).json({ error: "Access denied: Cannot raise stock replenishment orders." });
     }
 
-    const { materialId, quantity, supplierName, projectId } = req.body;
-    if (!materialId) {
-      return res.status(400).json({ error: "materialId is required." });
-    }
+    const parsedBody = validateStrictBody(InventoryReplenishSchema, req, res);
+    if (!parsedBody) return;
+    const { materialId, quantity, supplierName, projectId } = parsedBody;
     const result = await withSerializableTransaction(async tx => {
     const prisma = tx;
     const mat = await prisma.material.findUnique({ where: { id: String(materialId) } });
@@ -183,13 +201,25 @@ router.get("/stock", async (req, res) => {
     }
 
     const warehouseId = req.query.warehouseId ? String(req.query.warehouseId) : null;
-    const [materials, stocks] = await Promise.all([
-      prisma.material.findMany({ orderBy: { code: "asc" } }),
-      prisma.warehouseStock.findMany({
-        where: warehouseId ? { warehouseId } : undefined,
-        include: { warehouse: true },
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawMaterials, totalMaterials] = await Promise.all([
+      prisma.material.findMany({
+        orderBy: [{ code: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
       }),
+      prisma.material.count(),
     ]);
+    const { items: materials, nextCursor } = applyPaginationHeaders(res, rawMaterials, pagination.limit, totalMaterials);
+    const materialIds = materials.map((m) => m.id);
+    const stocks = materialIds.length > 0
+      ? await prisma.warehouseStock.findMany({
+          where: {
+            materialId: { in: materialIds },
+            ...(warehouseId ? { warehouseId } : {}),
+          },
+          include: { warehouse: true },
+        })
+      : [];
 
     const byMaterial = new Map<string,typeof stocks>();
     for (const stock of stocks) {
@@ -239,8 +269,9 @@ router.get("/stock", async (req, res) => {
       maskEntity(
         {
           items: rows,
+          nextCursor,
           summary: {
-            totalSkus: rows.length,
+            totalSkus: totalMaterials,
             productSkus: rows.filter((r) => r.itemType === "PRODUCT").length,
             serviceSkus: rows.filter((r) => r.itemType === "SERVICE").length,
             lowStockCount,
@@ -264,10 +295,16 @@ router.get("/transfers", async (req, res) => {
     if (!hasPermission(role, "materials", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const transfers = await prisma.stockTransfer.findMany({
-      include: { material: true, fromWarehouse: true, toWarehouse: true },
-      orderBy: { createdAt: "desc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawTransfers, total] = await Promise.all([
+      prisma.stockTransfer.findMany({
+        include: { material: true, fromWarehouse: true, toWarehouse: true },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.stockTransfer.count(),
+    ]);
+    const { items: transfers } = applyPaginationHeaders(res, rawTransfers, pagination.limit, total);
     res.json(maskEntity(transfers, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to list stock transfers");
@@ -282,11 +319,10 @@ router.post("/transfers", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const { materialId, fromWarehouseId, toWarehouseId, quantity, batchNumber, serialNumber, notes, salesOrderId } = req.body;
-    const qty = Number(quantity || 0);
-    if (!materialId || !fromWarehouseId || !toWarehouseId || qty <= 0) {
-      return res.status(400).json({ error: "materialId, fromWarehouseId, toWarehouseId, and positive quantity are required." });
-    }
+    const parsedBody = validateStrictBody(StockTransferCreateSchema, req, res);
+    if (!parsedBody) return;
+    const { materialId, fromWarehouseId, toWarehouseId, quantity, batchNumber, serialNumber, notes, salesOrderId } = parsedBody;
+    const qty = quantity;
     if (fromWarehouseId === toWarehouseId) {
       return res.status(400).json({ error: "Source and destination warehouses must be different." });
     }
@@ -468,10 +504,16 @@ router.get("/adjustments", async (req, res) => {
     if (!hasPermission(role, "materials", "view") && !hasPermission(role, "finance", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const adjustments = await prisma.stockAdjustment.findMany({
-      include: { material: true, warehouse: true },
-      orderBy: { createdAt: "desc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawAdjustments, total] = await Promise.all([
+      prisma.stockAdjustment.findMany({
+        include: { material: true, warehouse: true },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.stockAdjustment.count(),
+    ]);
+    const { items: adjustments } = applyPaginationHeaders(res, rawAdjustments, pagination.limit, total);
     res.json(maskEntity(adjustments, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to list stock adjustments");
@@ -486,21 +528,17 @@ router.post("/adjustments", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const { materialId, warehouseId, adjustmentType, quantityDelta, reason, unitCost: customUnitCost } = req.body;
-    const allowedTypes = ["DAMAGED", "LOST", "CORRECTION", "OPENING_BALANCE"];
-    const type = String(adjustmentType || "CORRECTION").trim().toUpperCase();
-    const delta = Number(quantityDelta || 0);
+    const parsedBody = validateStrictBody(StockAdjustmentCreateSchema, req, res);
+    if (!parsedBody) return;
+    const { materialId, warehouseId, adjustmentType, quantityDelta, reason, unitCost: customUnitCost } = parsedBody;
+    const type = adjustmentType || "CORRECTION";
+    const delta = quantityDelta;
 
-    if (!materialId || !allowedTypes.includes(type) || !Number.isFinite(delta) || delta === 0 || !String(reason || "").trim()) {
-      return res.status(400).json({
-        error: `materialId, valid adjustmentType (${allowedTypes.join(", ")}), non-zero quantityDelta, and reason are required.`,
-      });
-    }
     if ((type === "DAMAGED" || type === "LOST") && delta > 0) {
       return res.status(400).json({ error: `Adjustment type ${type} must have a negative quantityDelta.` });
     }
 
-    const entryDate = req.body?.entryDate ? new Date(req.body.entryDate) : new Date();
+    const entryDate = parsedBody.entryDate ? new Date(parsedBody.entryDate) : new Date();
     if (Number.isNaN(entryDate.getTime())) {
       return res.status(400).json({ error: "Invalid entryDate provided." });
     }
@@ -539,7 +577,7 @@ router.post("/adjustments", async (req, res) => {
       }
 
       const oldCost = existingWs?.avgUnitCost ?? material.unitCost;
-      const hasCustomUnitCost = customUnitCost !== undefined && customUnitCost !== null && customUnitCost !== "";
+      const hasCustomUnitCost = customUnitCost !== undefined && customUnitCost !== null;
       if (hasCustomUnitCost && (!Number.isFinite(Number(customUnitCost)) || Number(customUnitCost) < 0))
         throw Object.assign(new Error("Invalid unit cost."), { httpStatus: 400 });
 
@@ -625,45 +663,23 @@ router.post("/adjustments", async (req, res) => {
         }
         if (invAcc && offsetAcc) {
           const isIncrease = delta > 0;
-          journalEntry = await tx.journalEntry.create({
-            data: {
-              code: jvCode,
-              entryDate,
-              description: `Inventory Stock Adjustment ${adjCode} (${type}): ${reason}`,
-              referenceType: "STOCK_ADJUSTMENT",
-              referenceId: adjCode,
-              status: "POSTED",
-              totalDebit: totalValue,
-              totalCredit: totalValue,
-              lines: {
-                create: isIncrease
-                  ? [
-                      { accountId: invAcc.id, debit: totalValue, credit: 0, description: `Debit Inventory (1300) for ${adjCode}` },
-                      { accountId: offsetAcc.id, debit: 0, credit: totalValue, description: `Credit ${offsetAcc.name} (${offsetAcc.code}) for ${adjCode}` },
-                    ]
-                  : [
-                      { accountId: offsetAcc.id, debit: totalValue, credit: 0, description: `Debit Inventory Write-off (${offsetAcc.code}) for ${adjCode}` },
-                      { accountId: invAcc.id, debit: 0, credit: totalValue, description: `Credit Inventory (1300) for ${adjCode}` },
-                    ],
-              },
-            },
-            include: { lines: { include: { account: true } } },
+          journalEntry = await postJournalEntry(tx, {
+            code: jvCode,
+            entryDate,
+            description: `Inventory Stock Adjustment ${adjCode} (${type}): ${reason}`,
+            referenceType: "STOCK_ADJUSTMENT",
+            referenceId: adjCode,
+            lines: isIncrease
+              ? [
+                  { accountId: invAcc.id, debit: totalValue, credit: 0, description: `Debit Inventory (1300) for ${adjCode}` },
+                  { accountId: offsetAcc.id, debit: 0, credit: totalValue, description: `Credit ${offsetAcc.name} (${offsetAcc.code}) for ${adjCode}` },
+                ]
+              : [
+                  { accountId: offsetAcc.id, debit: totalValue, credit: 0, description: `Debit Inventory Write-off (${offsetAcc.code}) for ${adjCode}` },
+                  { accountId: invAcc.id, debit: 0, credit: totalValue, description: `Credit Inventory (1300) for ${adjCode}` },
+                ],
+            actor: user || role,
           });
-
-          const offsetIsDebit = ["ASSET", "EXPENSE"].includes(offsetAcc.type);
-          if (isIncrease) {
-            await tx.account.update({ where: { id: invAcc.id }, data: { balance: { increment: totalValue } } });
-            await tx.account.update({
-              where: { id: offsetAcc.id },
-              data: { balance: offsetIsDebit ? { decrement: totalValue } : { increment: totalValue } },
-            });
-          } else {
-            await tx.account.update({ where: { id: invAcc.id }, data: { balance: { decrement: totalValue } } });
-            await tx.account.update({
-              where: { id: offsetAcc.id },
-              data: { balance: offsetIsDebit ? { increment: totalValue } : { decrement: totalValue } },
-            });
-          }
         }
       }
 
@@ -718,6 +734,7 @@ router.post("/adjustments/:id/approve", async (req, res) => {
     if (!hasPermission(role, "finance", "approve")) {
       return res.status(403).json({ error: "Finance approval permission required to approve stock adjustments.", code: "STOCK_ADJUSTMENT_FINANCE_APPROVAL_REQUIRED" });
     }
+    if (!validateStrictBody(StockAdjustmentApproveSchema, req, res)) return;
 
     const result = await withSerializableTransaction(async (tx) => {
       const adj = await tx.stockAdjustment.findUnique({
@@ -763,30 +780,17 @@ router.post("/adjustments/:id/approve", async (req, res) => {
         const offsetAcc = await tx.account.findUnique({ where: { code: adj.adjustmentType === "OPENING_BALANCE" ? "3010" : "5010" } });
         if (invAcc && offsetAcc) {
           const jvCode = await AccountingAutomationService.generateJvCode("JV-ADJ", tx);
-          journalEntry = await tx.journalEntry.create({
-            data: {
-              code: jvCode,
-              entryDate,
-              description: `Approved Inventory Stock Adjustment ${adj.code} (${adj.adjustmentType}): ${adj.reason}`,
-              referenceType: "STOCK_ADJUSTMENT",
-              referenceId: adj.code,
-              status: "POSTED",
-              totalDebit: adj.totalValue,
-              totalCredit: adj.totalValue,
-              lines: {
-                create: [
-                  { accountId: invAcc.id, debit: adj.totalValue, credit: 0, description: `Debit Inventory (1300) for ${adj.code}` },
-                  { accountId: offsetAcc.id, debit: 0, credit: adj.totalValue, description: `Credit ${offsetAcc.name} (${offsetAcc.code}) for ${adj.code}` },
-                ],
-              },
-            },
-            include: { lines: { include: { account: true } } },
-          });
-          await tx.account.update({ where: { id: invAcc.id }, data: { balance: { increment: adj.totalValue } } });
-          const offsetIsDebit = ["ASSET", "EXPENSE"].includes(offsetAcc.type);
-          await tx.account.update({
-            where: { id: offsetAcc.id },
-            data: { balance: offsetIsDebit ? { decrement: adj.totalValue } : { increment: adj.totalValue } },
+          journalEntry = await postJournalEntry(tx, {
+            code: jvCode,
+            entryDate,
+            description: `Approved Inventory Stock Adjustment ${adj.code} (${adj.adjustmentType}): ${adj.reason}`,
+            referenceType: "STOCK_ADJUSTMENT",
+            referenceId: adj.code,
+            lines: [
+              { accountId: invAcc.id, debit: adj.totalValue, credit: 0, description: `Debit Inventory (1300) for ${adj.code}` },
+              { accountId: offsetAcc.id, debit: 0, credit: adj.totalValue, description: `Credit ${offsetAcc.name} (${offsetAcc.code}) for ${adj.code}` },
+            ],
+            actor: user || role,
           });
         }
       }
@@ -836,10 +840,16 @@ router.get("/cycle-counts", async (req, res) => {
     if (!hasPermission(role, "materials", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const counts = await prisma.cycleCount.findMany({
-      include: { warehouse: true, items: { include: { material: true } } },
-      orderBy: { createdAt: "desc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawCounts, total] = await Promise.all([
+      prisma.cycleCount.findMany({
+        include: { warehouse: true, items: { include: { material: true } } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.cycleCount.count(),
+    ]);
+    const { items: counts } = applyPaginationHeaders(res, rawCounts, pagination.limit, total);
     res.json(maskEntity(counts, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to list cycle counts");
@@ -854,10 +864,9 @@ router.post("/cycle-counts", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const { warehouseId, notes, items } = req.body;
-    if (!warehouseId || !Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({ error: "warehouseId and counted items[] are required." });
-    }
+    const parsedBody = validateStrictBody(CycleCountCreateSchema, req, res);
+    if (!parsedBody) return;
+    const { warehouseId, notes, items } = parsedBody;
 
     const code = await generateCode("CycleCount", "materials");
     const count = await withSerializableTransaction(async (tx) => {
@@ -911,7 +920,9 @@ router.post("/cycle-counts/:id/reconcile", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const entryDate = req.body?.entryDate ? new Date(req.body.entryDate) : new Date();
+    const parsedBody = validateStrictBody(CycleCountReconcileSchema, req, res);
+    if (!parsedBody) return;
+    const entryDate = parsedBody.entryDate ? new Date(parsedBody.entryDate) : new Date();
     if (Number.isNaN(entryDate.getTime())) {
       return res.status(400).json({ error: "Invalid entryDate provided." });
     }
@@ -1011,31 +1022,23 @@ router.post("/cycle-counts/:id/reconcile", async (req, res) => {
         if (invAcc && expAcc) {
           const absVal = Math.abs(netVarianceValue);
           const isGain = netVarianceValue > 0;
-          await tx.journalEntry.create({
-            data: {
-              code: jvCode,
-              entryDate,
-              description: `Cycle Count ${cc.code} Inventory Reconciliation Variance (${cc.warehouse.code})`,
-              referenceType: "CYCLE_COUNT",
-              referenceId: cc.id,
-              status: "POSTED",
-              totalDebit: absVal,
-              totalCredit: absVal,
-              lines: {
-                create: isGain
-                  ? [
-                      { accountId: invAcc.id, debit: absVal, credit: 0, description: `Debit Inventory (1300) gain for ${cc.code}` },
-                      { accountId: expAcc.id, debit: 0, credit: absVal, description: `Credit COGS Variance (5010) for ${cc.code}` },
-                    ]
-                  : [
-                      { accountId: expAcc.id, debit: absVal, credit: 0, description: `Debit Inventory Shrinkage (5010) for ${cc.code}` },
-                      { accountId: invAcc.id, debit: 0, credit: absVal, description: `Credit Inventory (1300) for ${cc.code}` },
-                    ],
-              },
-            },
+          await postJournalEntry(tx, {
+            code: jvCode,
+            entryDate,
+            description: `Cycle Count ${cc.code} Inventory Reconciliation Variance (${cc.warehouse.code})`,
+            referenceType: "CYCLE_COUNT",
+            referenceId: cc.id,
+            lines: isGain
+              ? [
+                  { accountId: invAcc.id, debit: absVal, credit: 0, description: `Debit Inventory (1300) gain for ${cc.code}` },
+                  { accountId: expAcc.id, debit: 0, credit: absVal, description: `Credit COGS Variance (5010) for ${cc.code}` },
+                ]
+              : [
+                  { accountId: expAcc.id, debit: absVal, credit: 0, description: `Debit Inventory Shrinkage (5010) for ${cc.code}` },
+                  { accountId: invAcc.id, debit: 0, credit: absVal, description: `Credit Inventory (1300) for ${cc.code}` },
+                ],
+            actor: user || role,
           });
-          await tx.account.update({ where: { id: invAcc.id }, data: { balance: isGain ? { increment: absVal } : { decrement: absVal } } });
-          await tx.account.update({ where: { id: expAcc.id }, data: { balance: isGain ? { decrement: absVal } : { increment: absVal } } });
         }
       }
 

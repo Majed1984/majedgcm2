@@ -27,6 +27,8 @@ const ExecutiveDashboard = React.lazy(() => import("./components/ExecutiveDashbo
 const ClientsList = React.lazy(() => import("./components/ClientsList"));
 const ClientDetail = React.lazy(() => import("./components/ClientDetail"));
 const ClientForm = React.lazy(() => import("./components/ClientForm"));
+const VendorApplicationForm = React.lazy(() => import("./components/VendorApplicationForm"));
+const SubcontractorApplicationForm = React.lazy(() => import("./components/SubcontractorApplicationForm"));
 const TransactionDetail = React.lazy(() => import("./components/TransactionDetail"));
 const TransactionsList = React.lazy(() => import("./components/TransactionsList"));
 const TransactionNew = React.lazy(() => import("./components/TransactionNew"));
@@ -1049,6 +1051,10 @@ export default function App() {
             {/* CRM & Clients Module */}
             <Route path="clients" element={<ProtectedRoute module="crm" role={role}><ClientsList /></ProtectedRoute>} />
             <Route path="clients/new" element={<ProtectedRoute module="crm" action="create" role={role}><ClientForm /></ProtectedRoute>} />
+            <Route path="clients/vendors/new" element={<ProtectedRoute module="crm" action="create" role={role}><VendorApplicationForm /></ProtectedRoute>} />
+            <Route path="clients/vendors/:id/edit" element={<ProtectedRoute module="crm" action="edit" role={role}><VendorApplicationForm isEdit /></ProtectedRoute>} />
+            <Route path="clients/subcontractors/new" element={<ProtectedRoute module="crm" action="create" role={role}><SubcontractorApplicationForm /></ProtectedRoute>} />
+            <Route path="clients/subcontractors/:id/edit" element={<ProtectedRoute module="crm" action="edit" role={role}><SubcontractorApplicationForm isEdit /></ProtectedRoute>} />
             <Route path="clients/:id" element={<ProtectedRoute module="crm" role={role}><ClientDetail /></ProtectedRoute>} />
             <Route path="clients/:id/edit" element={<ProtectedRoute module="crm" action="edit" role={role}><ClientForm isEdit /></ProtectedRoute>} />
             

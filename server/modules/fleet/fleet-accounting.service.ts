@@ -1,5 +1,6 @@
 import { logAudit, roundHalala } from "../../utils";
 import { AccountingAutomationService } from "../../services/accounting-automation.service";
+import { postJournalEntry } from "../../services/journal-posting";
 
 /**
  * SOCPA Fleet General Ledger Posting Engine (Wave F4)
@@ -153,47 +154,37 @@ async function postTwoLineFleetJournal(
 
   const jvCode = await AccountingAutomationService.generateJvCode(params.jvPrefix, tx);
 
-  const entry = await tx.journalEntry.create({
-    data: {
+  let entry: any;
+  try {
+    entry = await postJournalEntry(tx, {
       code: jvCode,
       entryDate: params.entryDate,
       description: params.description,
       referenceType: params.referenceType,
       referenceId: params.referenceId,
-      status: "POSTED",
-      totalDebit: amount,
-      totalCredit: amount,
-      lines: {
-        create: [
-          {
-            accountId: debitAccount.id,
-            debit: amount,
-            credit: 0,
-            description: params.debitLineDesc,
-          },
-          {
-            accountId: creditAccount.id,
-            debit: 0,
-            credit: amount,
-            description: params.creditLineDesc,
-          },
-        ],
-      },
-    },
-    include: { lines: { include: { account: true } } },
-  });
-
-  await applyAccountDelta(tx, debitAccount, amount, 0);
-  await applyAccountDelta(tx, creditAccount, 0, amount);
-
-  await logAudit(
-    "CREATE",
-    "JournalEntry",
-    entry.id,
-    `Posted Fleet GL ${entry.code} (${params.referenceType}): SAR ${amount.toFixed(2)} (Dr ${debitAccount.code} / Cr ${creditAccount.code})`,
-    params.actor,
-    tx
-  );
+      lines: [
+        {
+          accountId: debitAccount.id,
+          debit: amount,
+          credit: 0,
+          description: params.debitLineDesc,
+        },
+        {
+          accountId: creditAccount.id,
+          debit: 0,
+          credit: amount,
+          description: params.creditLineDesc,
+        },
+      ],
+      actor: params.actor,
+      auditDetails: `Posted Fleet GL ${jvCode} (${params.referenceType}): SAR ${amount.toFixed(2)} (Dr ${debitAccount.code} / Cr ${creditAccount.code})`,
+    });
+  } catch (err: any) {
+    if (err?.httpStatus && !err.statusCode) {
+      err.statusCode = err.httpStatus;
+    }
+    throw err;
+  }
 
   return entry;
 }

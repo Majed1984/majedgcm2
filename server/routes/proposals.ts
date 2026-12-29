@@ -2,7 +2,7 @@ import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, notifyApproverRoles, ai, Type, isSameActor, formatAuditUser, withSerializableTransaction } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, notifyApproverRoles, ai, Type, isSameActor, formatAuditUser, withSerializableTransaction, parsePagination, paginationPrismaArgs, applyPaginationHeaders } from "../utils";
 import { APPROVAL_ROUTING_MATRIX, resolveProposalPendingApproval } from "../../src/lib/approvalRouting";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generateProposalHtml } from "../lib/templates/proposalPdfTemplate";
@@ -242,11 +242,14 @@ export async function validateProposalAwardForContract(
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const versions = await prisma.proposalVersion.findMany({
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const rows = await prisma.proposalVersion.findMany({
         where: { proposalId: req.params.id },
-        orderBy: { revisionNumber: 'desc' }
+        orderBy: [{ revisionNumber: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
       });
-      res.json(versions);
+      const { items } = applyPaginationHeaders(res, rows, pagination.limit);
+      res.json(items);
     } catch(e: any) {
       if (e?.status !== 429 && e?.status !== 503) { /* db query omitted */ }
       sendServerError(res, req, e, "Failed to fetch versions");

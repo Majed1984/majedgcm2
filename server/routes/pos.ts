@@ -13,8 +13,13 @@ import {
   getSystemSettings,
   withSerializableTransaction,
   escapeHtml,
+  parsePagination,
+  paginationPrismaArgs,
+  applyPaginationHeaders,
+  parseBoundedDateRange,
 } from "../utils";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
+import { postJournalEntry } from "../services/journal-posting";
 import { zatcaProvider, ZATCA_GENESIS_PIH } from "../lib/zatcaProvider";
 
 const router = express.Router();
@@ -226,37 +231,22 @@ router.post("/sessions/:id/close", async (req, res) => {
           const absVar = roundHalala(Math.abs(cashVariance));
           const varJvCode = await AccountingAutomationService.generateJvCode("JV-POS-VAR", tx);
           const isShortage = cashVariance < 0;
-          varianceJv = await tx.journalEntry.create({
-            data: {
-              code: varJvCode,
-              entryDate: closeDate,
-              description: `POS Session ${session.code} Cash ${isShortage ? "Shortage" : "Overage"} (Expected ${session.expectedCash.toFixed(2)}, Counted ${countedCash.toFixed(2)})`,
-              referenceType: "POS_CASH_VARIANCE",
-              referenceId: session.id,
-              status: "POSTED",
-              totalDebit: absVar,
-              totalCredit: absVar,
-              lines: {
-                create: isShortage
-                  ? [
-                      { accountId: overShortAcc.id, debit: absVar, credit: 0, description: `Cash shortage expense for ${session.code}` },
-                      { accountId: cashAcc.id, debit: 0, credit: absVar, description: `Cash drawer shortage adjustment for ${session.code}` },
-                    ]
-                  : [
-                      { accountId: cashAcc.id, debit: absVar, credit: 0, description: `Cash drawer overage for ${session.code}` },
-                      { accountId: overShortAcc.id, debit: 0, credit: absVar, description: `Cash overage credit for ${session.code}` },
-                    ],
-              },
-            },
-            include: { lines: { include: { account: true } } },
-          });
-          await tx.account.update({
-            where: { id: cashAcc.id },
-            data: { balance: isShortage ? { decrement: absVar } : { increment: absVar } },
-          });
-          await tx.account.update({
-            where: { id: overShortAcc.id },
-            data: { balance: isShortage ? { increment: absVar } : { decrement: absVar } },
+          varianceJv = await postJournalEntry(tx, {
+            code: varJvCode,
+            entryDate: closeDate,
+            description: `POS Session ${session.code} Cash ${isShortage ? "Shortage" : "Overage"} (Expected ${session.expectedCash.toFixed(2)}, Counted ${countedCash.toFixed(2)})`,
+            referenceType: "POS_CASH_VARIANCE",
+            referenceId: session.id,
+            lines: isShortage
+              ? [
+                  { accountId: overShortAcc.id, debit: absVar, credit: 0, description: `Cash shortage expense for ${session.code}` },
+                  { accountId: cashAcc.id, debit: 0, credit: absVar, description: `Cash drawer shortage adjustment for ${session.code}` },
+                ]
+              : [
+                  { accountId: cashAcc.id, debit: absVar, credit: 0, description: `Cash drawer overage for ${session.code}` },
+                  { accountId: overShortAcc.id, debit: 0, credit: absVar, description: `Cash overage credit for ${session.code}` },
+                ],
+            actor: user || role,
           });
         }
       }
@@ -584,55 +574,35 @@ router.post("/sales", async (req, res) => {
             ? [{ accountId: clearingAcc.id, debit: nonCashCollected, credit: 0, description: `Debit POS Card/Mada/Transfer Clearing (1025) for ${saleCode}` }]
             : []),
         ];
-        salesJv = await tx.journalEntry.create({
-          data: {
-            code: saleJvCode,
-            entryDate,
-            description: `POS Retail Sale ${saleCode} (${invCode}) — ${customerName || client.name}`,
-            referenceType: "POS_SALE",
-            referenceId: saleCode,
-            status: "POSTED",
-            totalDebit: grossTotal,
-            totalCredit: grossTotal,
-            lines: {
-              create: [
-                ...debitLines,
-                ...(subtotal > 0 ? [{ accountId: revAcc.id, debit: 0, credit: subtotal, description: `Credit Retail Sales Revenue (4010) for ${saleCode}` }] : []),
-                ...(vatTotal > 0 ? [{ accountId: vatAcc.id, debit: 0, credit: vatTotal, description: `Credit ZATCA B2C VAT Output (2050) for ${saleCode}` }] : []),
-              ],
-            },
-          },
-          include: { lines: { include: { account: true } } },
+        salesJv = await postJournalEntry(tx, {
+          code: saleJvCode,
+          entryDate,
+          description: `POS Retail Sale ${saleCode} (${invCode}) — ${customerName || client.name}`,
+          referenceType: "POS_SALE",
+          referenceId: saleCode,
+          lines: [
+            ...debitLines,
+            ...(subtotal > 0 ? [{ accountId: revAcc.id, debit: 0, credit: subtotal, description: `Credit Retail Sales Revenue (4010) for ${saleCode}` }] : []),
+            ...(vatTotal > 0 ? [{ accountId: vatAcc.id, debit: 0, credit: vatTotal, description: `Credit ZATCA B2C VAT Output (2050) for ${saleCode}` }] : []),
+          ],
+          actor: (req as any).user || role,
         });
-        if (netCashCollected > 0) await tx.account.update({ where: { id: cashAcc.id }, data: { balance: { increment: netCashCollected } } });
-        if (nonCashCollected > 0) await tx.account.update({ where: { id: clearingAcc.id }, data: { balance: { increment: nonCashCollected } } });
-        if (subtotal > 0) await tx.account.update({ where: { id: revAcc.id }, data: { balance: { increment: subtotal } } });
-        if (vatTotal > 0) await tx.account.update({ where: { id: vatAcc.id }, data: { balance: { increment: vatTotal } } });
       }
 
       let cogsJv = null;
       if (totalCogs > 0 && cogsAcc && invAcc) {
-        cogsJv = await tx.journalEntry.create({
-          data: {
-            code: cogsJvCode,
-            entryDate,
-            description: `POS Inventory COGS for ${saleCode}`,
-            referenceType: "POS_COGS",
-            referenceId: saleCode,
-            status: "POSTED",
-            totalDebit: totalCogs,
-            totalCredit: totalCogs,
-            lines: {
-              create: [
-                { accountId: cogsAcc.id, debit: totalCogs, credit: 0, description: `Debit COGS (5010) for ${saleCode}` },
-                { accountId: invAcc.id, debit: 0, credit: totalCogs, description: `Credit Inventory (1300) for ${saleCode}` },
-              ],
-            },
-          },
-          include: { lines: { include: { account: true } } },
+        cogsJv = await postJournalEntry(tx, {
+          code: cogsJvCode,
+          entryDate,
+          description: `POS Inventory COGS for ${saleCode}`,
+          referenceType: "POS_COGS",
+          referenceId: saleCode,
+          lines: [
+            { accountId: cogsAcc.id, debit: totalCogs, credit: 0, description: `Debit COGS (5010) for ${saleCode}` },
+            { accountId: invAcc.id, debit: 0, credit: totalCogs, description: `Credit Inventory (1300) for ${saleCode}` },
+          ],
+          actor: (req as any).user || role,
         });
-        await tx.account.update({ where: { id: cogsAcc.id }, data: { balance: { increment: totalCogs } } });
-        await tx.account.update({ where: { id: invAcc.id }, data: { balance: { decrement: totalCogs } } });
       }
 
       const cardCollected = roundHalala(cleanPayments.filter((p) => ["CARD", "MADA", "APPLE_PAY"].includes(p.paymentMethod)).reduce((s, p) => s + p.amount, 0));
@@ -940,54 +910,35 @@ router.post("/sales/:id/refund", async (req, res) => {
       }
       let refundJv = null;
       if (cashAcc && revAcc && vatAcc && refundGross > 0) {
-        refundJv = await tx.journalEntry.create({
-          data: {
-            code: revJvCode,
-            entryDate,
-            description: `POS Refund / Return ${cnCode} for ${sale.code}: ${reason}`,
-            referenceType: "POS_REFUND",
-            referenceId: cnCode,
-            status: "POSTED",
-            totalDebit: refundGross,
-            totalCredit: refundGross,
-            lines: {
-              create: [
-                ...(refundNet > 0 ? [{ accountId: revAcc.id, debit: refundNet, credit: 0, description: `Debit Revenue reversal (4010) for ${cnCode}` }] : []),
-                ...(refundVat > 0 ? [{ accountId: vatAcc.id, debit: refundVat, credit: 0, description: `Debit VAT Output reversal (2050) for ${cnCode}` }] : []),
-                ...(cashRefundFromDrawer ? [{ accountId: cashAcc.id, debit: 0, credit: cashRefundFromDrawer, description: `Cash refund for ${cnCode}` }] : []),
-                ...(clearingRefund ? [{ accountId: clearing!.id, debit: 0, credit: clearingRefund, description: `Clearing refund for ${cnCode}` }] : []),
-              ],
-            },
-          },
-          include: { lines: { include: { account: true } } },
+        refundJv = await postJournalEntry(tx, {
+          code: revJvCode,
+          entryDate,
+          description: `POS Refund / Return ${cnCode} for ${sale.code}: ${reason}`,
+          referenceType: "POS_REFUND",
+          referenceId: cnCode,
+          lines: [
+            ...(refundNet > 0 ? [{ accountId: revAcc.id, debit: refundNet, credit: 0, description: `Debit Revenue reversal (4010) for ${cnCode}` }] : []),
+            ...(refundVat > 0 ? [{ accountId: vatAcc.id, debit: refundVat, credit: 0, description: `Debit VAT Output reversal (2050) for ${cnCode}` }] : []),
+            ...(cashRefundFromDrawer ? [{ accountId: cashAcc.id, debit: 0, credit: cashRefundFromDrawer, description: `Cash refund for ${cnCode}` }] : []),
+            ...(clearingRefund ? [{ accountId: clearing!.id, debit: 0, credit: clearingRefund, description: `Clearing refund for ${cnCode}` }] : []),
+          ],
+          actor: user || role,
         });
-        if (cashRefundFromDrawer) await tx.account.update({ where: { id: cashAcc.id }, data: { balance: { decrement: cashRefundFromDrawer } } });
-        if (clearingRefund) await tx.account.update({ where: { id: clearing!.id }, data: { balance: { decrement: clearingRefund } } });
-        if (refundNet > 0) await tx.account.update({ where: { id: revAcc.id }, data: { balance: { decrement: refundNet } } });
-        if (refundVat > 0) await tx.account.update({ where: { id: vatAcc.id }, data: { balance: { decrement: refundVat } } });
       }
 
       if (refundCogs > 0 && cogsAcc && invAcc) {
-        await tx.journalEntry.create({
-          data: {
-            code: cogsRevCode,
-            entryDate,
-            description: `POS Return Restock Inventory Reversal for ${cnCode}`,
-            referenceType: "POS_RESTOCK",
-            referenceId: cnCode,
-            status: "POSTED",
-            totalDebit: refundCogs,
-            totalCredit: refundCogs,
-            lines: {
-              create: [
-                { accountId: invAcc.id, debit: refundCogs, credit: 0, description: `Debit Inventory restock (1300) for ${cnCode}` },
-                { accountId: cogsAcc.id, debit: 0, credit: refundCogs, description: `Credit COGS reversal (5010) for ${cnCode}` },
-              ],
-            },
-          },
+        await postJournalEntry(tx, {
+          code: cogsRevCode,
+          entryDate,
+          description: `POS Return Restock Inventory Reversal for ${cnCode}`,
+          referenceType: "POS_RESTOCK",
+          referenceId: cnCode,
+          lines: [
+            { accountId: invAcc.id, debit: refundCogs, credit: 0, description: `Debit Inventory restock (1300) for ${cnCode}` },
+            { accountId: cogsAcc.id, debit: 0, credit: refundCogs, description: `Credit COGS reversal (5010) for ${cnCode}` },
+          ],
+          actor: user || role,
         });
-        await tx.account.update({ where: { id: invAcc.id }, data: { balance: { increment: refundCogs } } });
-        await tx.account.update({ where: { id: cogsAcc.id }, data: { balance: { decrement: refundCogs } } });
       }
 
       const updatedSale = await tx.posSale.update({
@@ -1208,28 +1159,35 @@ router.get("/b2c-queue", async (req, res) => {
     if (!hasPermission(role, "finance", "view") && !hasPermission(role, "admin", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const [pending, reported, rejected] = await Promise.all([
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [pendingRows, pendingTotal, reported, rejectedRows, rejectedTotal] = await Promise.all([
       prisma.posSale.findMany({
         where: { zatcaReportingState: { in: ["PENDING", "QUEUED_RETRY"] } },
         include: { invoice: { select: { id: true, code: true, icv: true } } },
-        orderBy: { createdAt: "asc" },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
       }),
+      prisma.posSale.count({ where: { zatcaReportingState: { in: ["PENDING", "QUEUED_RETRY"] } } }),
       prisma.posSale.count({ where: { zatcaReportingState: "REPORTED" } }),
       prisma.posSale.findMany({
         where: { zatcaReportingState: "REJECTED" },
         include: { invoice: { select: { id: true, code: true, icv: true } } },
-        orderBy: { updatedAt: "desc" },
+        orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+        take: pagination.limit,
       }),
+      prisma.posSale.count({ where: { zatcaReportingState: "REJECTED" } }),
     ]);
 
+    const { items: pending, nextCursor } = applyPaginationHeaders(res, pendingRows, pagination.limit, pendingTotal);
     res.json({
       summary: {
-        pendingOrRetryCount: pending.length,
+        pendingOrRetryCount: pendingTotal,
         reportedCount: reported,
-        rejectedCount: rejected.length,
+        rejectedCount: rejectedTotal,
       },
       pending,
-      rejected,
+      rejected: rejectedRows,
+      nextCursor,
     });
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to load B2C reporting queue");
@@ -1394,18 +1352,21 @@ router.get("/reports/daily", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const startDate = req.query.startDate ? new Date(String(req.query.startDate)) : null;
-    const endDate = req.query.endDate ? new Date(String(req.query.endDate)) : null;
-    if (endDate && !Number.isNaN(endDate.getTime())) endDate.setHours(23, 59, 59, 999);
+    const range = parseBoundedDateRange(req.query as Record<string, any>, { maxDays: 366 });
+    if (range.error) {
+      return res.status(400).json({ error: range.error });
+    }
+    const { startDate, endDate } = range;
 
     const dateFilter: any = {};
-    if (startDate && !Number.isNaN(startDate.getTime())) dateFilter.gte = startDate;
-    if (endDate && !Number.isNaN(endDate.getTime())) dateFilter.lte = endDate;
+    if (startDate) dateFilter.gte = startDate;
+    if (endDate) dateFilter.lte = endDate;
 
     const sales = await prisma.posSale.findMany({
       where: Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : undefined,
       include: { payments: true },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 5000,
     });
 
     const byDate: Record<string, { date: string; transactions: number; grossSales: number; refunds: number; netSales: number; vatCollected: number; cogs: number }> = {};

@@ -14,4 +14,5 @@ prisma/dev.db*
 prisma/schema.pg-deploy-*.prisma
 prisma/.schema.pg-client-*.prisma
 server/generated/.prisma-postgres-gen.lock
+server/generated/prisma-postgres/
 verification-artifacts/

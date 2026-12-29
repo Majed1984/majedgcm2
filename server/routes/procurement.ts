@@ -4,7 +4,18 @@ import {projectOperation} from '../services/project-operation';
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, PurchaseOrderUpdateSchema, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, notifyApproverRoles, ai, Type, roundHalala, withSerializableTransaction, isSameActor } from "../utils";
+import { prisma, generateCode, hasPermission, PurchaseOrderUpdateSchema, formatZodValidationError, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, notifyApproverRoles, ai, Type, roundHalala, withSerializableTransaction, isSameActor, parsePagination, paginationPrismaArgs, applyPaginationHeaders } from "../utils";
+import {
+  validateStrictBody,
+  SupplierCreateSchema,
+  PurchaseOrderCreateSchema,
+  PurchaseOrderStrictUpdateSchema,
+  GrnCreateSchema,
+  VerifyThreeWayMatchSchema,
+  VendorInvoiceApproveByPoSchema,
+  VendorInvoiceApproveRootSchema,
+  VendorBillReasonSchema,
+} from "../validation/group4-schemas";
 import { APPROVAL_ROUTING_MATRIX, HIGH_VALUE_PO_SOD_THRESHOLD } from "../../src/lib/approvalRouting";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generatePurchaseOrderHtml } from "../lib/templates/purchaseOrderPdfTemplate";
@@ -52,7 +63,8 @@ const router = express.Router();
     if (!hasPermission(role, "procurement", "view")) {
       return res.status(403).json({ error: "Access denied: Role cannot view purchase orders." });
     }
-    const items = await prisma.purchaseOrder.findMany({
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const rows = await prisma.purchaseOrder.findMany({
       include: {
         items: true,
         vendor: { select: { id: true, code: true, name: true, vatNumber: true } },
@@ -61,8 +73,10 @@ const router = express.Router();
         },
         rfq: { select: { id: true, code: true, title: true } },
       },
-      orderBy: { createdAt: "desc" }
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...paginationPrismaArgs(pagination),
     });
+    const { items } = applyPaginationHeaders(res, rows, pagination.limit);
     const projectIds = items.map(p => p.projectId).filter(Boolean) as string[];
     const projects = projectIds.length > 0 
       ? await prisma.project.findMany({ where: { id: { in: projectIds } } })
@@ -83,27 +97,60 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const [suppliers, allPos] = await Promise.all([
-        prisma.client.findMany({
-          where: { type: "VENDOR" },
-          orderBy: { createdAt: "desc" }
-        }),
-        prisma.purchaseOrder.findMany({
-          where: { status: { not: "REJECTED" } },
-          select: { id: true, vendorId: true, supplierName: true, totalAmount: true },
-        }),
-      ]);
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const supplierRows = await prisma.client.findMany({
+        where: { type: "VENDOR" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      });
+      const { items: suppliers } = applyPaginationHeaders(res, supplierRows, pagination.limit);
+      const supplierIds = suppliers.map((s) => s.id);
+      const [groupedByVendorId, unlinkedPos] = supplierIds.length > 0
+        ? await Promise.all([
+            prisma.purchaseOrder.groupBy({
+              by: ["vendorId"],
+              where: { status: { not: "REJECTED" }, vendorId: { in: supplierIds } },
+              _count: { id: true },
+              _sum: { totalAmount: true },
+            }),
+            prisma.purchaseOrder.groupBy({
+              by: ["supplierName"],
+              where: { status: { not: "REJECTED" }, vendorId: null },
+              _count: { id: true },
+              _sum: { totalAmount: true },
+            }),
+          ])
+        : [[], []];
+
+      const vendorStats = new Map<string, { count: number; sum: number }>();
+      for (const row of groupedByVendorId) {
+        if (row.vendorId) {
+          vendorStats.set(row.vendorId, {
+            count: row._count.id,
+            sum: Number(row._sum.totalAmount || 0),
+          });
+        }
+      }
+      const unlinkedStats = new Map<string, { count: number; sum: number }>();
+      for (const row of unlinkedPos) {
+        const key = String(row.supplierName || "").trim().toLowerCase();
+        if (!key) continue;
+        const prev = unlinkedStats.get(key) || { count: 0, sum: 0 };
+        unlinkedStats.set(key, {
+          count: prev.count + row._count.id,
+          sum: prev.sum + Number(row._sum.totalAmount || 0),
+        });
+      }
+
       const maskCosts = shouldMask(role, "procurement_costs");
       const enriched = suppliers.map((s) => {
-        const matchedPos = allPos.filter(
-          (po) =>
-            po.vendorId === s.id ||
-            (!po.vendorId && po.supplierName?.trim().toLowerCase() === s.name.trim().toLowerCase())
-        );
-        const totalCommitted = Math.round((matchedPos.reduce((acc, p) => acc + Number(p.totalAmount || 0), 0) + Number.EPSILON) * 100) / 100;
+        const direct = vendorStats.get(s.id) || { count: 0, sum: 0 };
+        const byName = unlinkedStats.get(s.name.trim().toLowerCase()) || { count: 0, sum: 0 };
+        const poCount = direct.count + byName.count;
+        const totalCommitted = Math.round((direct.sum + byName.sum + Number.EPSILON) * 100) / 100;
         return {
           ...s,
-          poCount: matchedPos.length,
+          poCount,
           totalCommitted: maskCosts ? "Restricted" : totalCommitted,
         };
       });
@@ -119,8 +166,10 @@ const router = express.Router();
     if (!hasPermission(role, "procurement", "create")) {
       return res.status(403).json({ error: "Access denied" });
     }
+    const body = validateStrictBody(SupplierCreateSchema, req, res);
+    if (!body) return;
     try {
-      const { name, code, email, phone, vatNumber, taxNumber, crNumber } = req.body;
+      const { name, code, email, phone, vatNumber, taxNumber, crNumber } = body;
       if (!name || !String(name).trim()) {
         return res.status(400).json({ error: "Supplier name is required." });
       }
@@ -151,10 +200,12 @@ const router = express.Router();
     if (!hasPermission(role, "procurement", "create")) {
       return res.status(403).json({ error: "Access denied: Role cannot issue purchase orders." });
     }
+    const body = validateStrictBody(PurchaseOrderCreateSchema, req, res);
+    if (!body) return;
     try {
-      const supplierName = String(req.body.supplierName || req.body.supplier || "").trim() || "General Vendor";
-      const { projectId, items, requisitionId } = req.body;
-      const requestedVendorId = req.body.vendorId || req.body.supplierId || null;
+      const supplierName = String(body.supplierName || body.supplier || "").trim() || "General Vendor";
+      const { projectId, items, requisitionId } = body;
+      const requestedVendorId = body.vendorId || body.supplierId || null;
       let resolvedVendorId: string | null = null;
       if (requestedVendorId) {
         const v = await prisma.client.findUnique({ where: { id: String(requestedVendorId) }, select: { id: true } });
@@ -188,10 +239,10 @@ const router = express.Router();
       }
 
       const generatedCode = await generateCode("PO", "procurement");
-      const code = req.body.code ? String(req.body.code).trim() : generatedCode;
+      const code = body.code ? String(body.code).trim() : generatedCode;
 
       const allowedDeliveryModes = ["WAREHOUSE_STOCK", "DIRECT_SITE", "BACK_TO_BACK_SALES", "DROP_SHIP"];
-      const rawDeliveryMode = String(req.body.deliveryMode || "WAREHOUSE_STOCK").trim().toUpperCase();
+      const rawDeliveryMode = String(body.deliveryMode || "WAREHOUSE_STOCK").trim().toUpperCase();
       const normalizedDeliveryMode = allowedDeliveryModes.includes(rawDeliveryMode)
         ? rawDeliveryMode
         : "WAREHOUSE_STOCK";
@@ -221,8 +272,8 @@ const router = express.Router();
             projectId: projectId || null,
             requisitionId: requisitionId || null,
             createdById: user.id,
-            salesOrderId: req.body.salesOrderId || null,
-            rfqId: req.body.rfqId || null,
+            salesOrderId: body.salesOrderId || null,
+            rfqId: body.rfqId || null,
             vendorId: resolvedVendorId,
             supplierName,
             deliveryMode: normalizedDeliveryMode,
@@ -306,9 +357,9 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied: Role cannot update purchase orders." });
     }
     
-    const validation = PurchaseOrderUpdateSchema.safeParse(req.body);
+    const validation = PurchaseOrderStrictUpdateSchema.safeParse(req.body ?? {});
     if (!validation.success) {
-      return res.status(400).json({ error: "Invalid fields", details: validation.error.issues });
+      return res.status(400).json(formatZodValidationError(validation.error));
     }
 
     try {
@@ -391,6 +442,8 @@ const router = express.Router();
     if (!hasPermission(role, "procurement", "create") && !hasPermission(role, "procurement", "edit")) {
       return res.status(403).json({ error: "Access denied: Role cannot record goods receipts." });
     }
+    const body = validateStrictBody(GrnCreateSchema, req, res);
+    if (!body) return;
     try {
       const result = await withSerializableTransaction(async tx => {
         const poId = req.params.id;
@@ -398,9 +451,8 @@ const router = express.Router();
         const po = await tx.purchaseOrder.findUnique({ where: { id: poId }, include: { items: true } });
         const fail = (message: string, code: string, httpStatus = 400): never => { throw Object.assign(new Error(message), { code, httpStatus }); };
         if (!po) fail("Purchase Order not found", "PO_NOT_FOUND", 404);
-        const body = req.body;
         // Normalize every supported input shape before validation. Never guess an unknown line.
-        const raw = Array.isArray(body.items) ? body.items : body.itemReceipts && typeof body.itemReceipts === "object"
+        const raw: Array<{ itemId?: string | null; poItemId?: string | null; id?: string | null; receivedQuantity?: number }> = Array.isArray(body.items) ? body.items : body.itemReceipts && typeof body.itemReceipts === "object"
           ? Object.entries(body.itemReceipts).map(([itemId, receivedQuantity]) => ({ itemId, receivedQuantity }))
           : body.receivedQty !== undefined && po.items.length === 1 ? [{ itemId: po.items[0].id, receivedQuantity: body.receivedQty }] : [];
         const quantities = new Map<string, number>();
@@ -629,6 +681,8 @@ const router = express.Router();
       if (!hasPermission(role, "procurement", "view")) {
         return res.status(403).json({ error: "Access denied" });
       }
+      const body = validateStrictBody(VerifyThreeWayMatchSchema, req, res);
+      if (!body) return;
 
       const po = await prisma.purchaseOrder.findUnique({
         where: { id: req.params.id },
@@ -657,13 +711,13 @@ const router = express.Router();
         }
       }
 
-      const rawItems = Array.isArray(req.body.items) && req.body.items.length > 0
-        ? req.body.items.map((it: any) => {
+      const rawItems = Array.isArray(body.items) && body.items.length > 0
+        ? body.items.map((it: any) => {
             const matchedPoItem = po.items.find(
               (pi: any) =>
                 (it.poItemId && pi.id === it.poItemId) ||
                 (it.description && pi.description?.toLowerCase().trim() === it.description.toLowerCase().trim())
-            ) || (req.body.items.length === 1 && po.items.length === 1 ? po.items[0] : null);
+            ) || (body.items!.length === 1 && po.items.length === 1 ? po.items[0] : null);
             return {
               poItemId: it.poItemId || matchedPoItem?.id || "UNKNOWN_PO_ITEM",
               quantityBilled: it.quantityBilled !== undefined ? Number(it.quantityBilled) : Number(it.quantity),
@@ -708,16 +762,28 @@ const router = express.Router();
         return res.status(403).json({ error: "Access denied: Procurement or Finance approval authority required to approve vendor invoices." });
       }
 
-      const invoiceNumber = req.body.invoiceNumber || req.body.vendorBillNo || `VINV-${Date.now().toString().slice(-6)}`;
+      const body = validateStrictBody(VendorInvoiceApproveByPoSchema, req, res);
+      if (!body) return;
+
+      const invoiceNumber = body.invoiceNumber || body.vendorBillNo || `VINV-${Date.now().toString().slice(-6)}`;
       const simulateGlFailure =
-        req.headers["x-simulate-gl-failure"] === "true" || req.body?.simulateGlFailure === true;
+        req.headers["x-simulate-gl-failure"] === "true" || body.simulateGlFailure === true;
+
+      const rawBillItems = body.items || body.billItems;
+      const normalizedBillItems = rawBillItems?.map((it) => ({
+        poItemId: it.poItemId || undefined,
+        description: it.description || undefined,
+        quantityBilled: it.quantityBilled,
+        quantity: it.quantity,
+        unitPrice: Number(it.unitPrice),
+      }));
 
       const { vendorBill, matchResult, journalEntry } =
         await ThreeWayMatchingService.processAndPostVendorBill({
           poId: req.params.id,
           vendorBillNo: invoiceNumber,
-          supplierName: req.body.supplierName,
-          billItems: req.body.items || req.body.billItems,
+          supplierName: body.supplierName || undefined,
+          billItems: normalizedBillItems,
           user,
           role,
           requireStrictApproval: true,
@@ -776,21 +842,33 @@ const router = express.Router();
         return res.status(403).json({ error: "Access denied: Procurement or Finance approval authority required to approve vendor invoices." });
       }
 
-      const { poId, invoiceNumber, vendorBillNo, items, billItems, supplierName } = req.body;
+      const body = validateStrictBody(VendorInvoiceApproveRootSchema, req, res);
+      if (!body) return;
+
+      const { poId, invoiceNumber, vendorBillNo, items, billItems, supplierName } = body;
       if (!poId) {
         return res.status(400).json({ error: "poId is required to perform 3-way matching." });
       }
 
       const invNum = invoiceNumber || vendorBillNo || `VINV-${Date.now().toString().slice(-6)}`;
       const simulateGlFailure =
-        req.headers["x-simulate-gl-failure"] === "true" || req.body?.simulateGlFailure === true;
+        req.headers["x-simulate-gl-failure"] === "true" || body.simulateGlFailure === true;
+
+      const rawBillItems = items || billItems;
+      const normalizedBillItems = rawBillItems?.map((it) => ({
+        poItemId: it.poItemId || undefined,
+        description: it.description || undefined,
+        quantityBilled: it.quantityBilled,
+        quantity: it.quantity,
+        unitPrice: Number(it.unitPrice),
+      }));
 
       const { vendorBill, matchResult, journalEntry } =
         await ThreeWayMatchingService.processAndPostVendorBill({
           poId,
           vendorBillNo: invNum,
-          supplierName,
-          billItems: items || billItems,
+          supplierName: supplierName || undefined,
+          billItems: normalizedBillItems,
           user,
           role,
           requireStrictApproval: true,
@@ -848,9 +926,11 @@ const router = express.Router();
       if (!hasPermission(role, "finance", "approve")) {
         return res.status(403).json({ error: "Access denied: finance:approve permission is required to override-approve vendor bills." });
       }
+      const body = validateStrictBody(VendorBillReasonSchema, req, res);
+      if (!body) return;
       const result = await ThreeWayMatchingService.approveOverrideVendorBill({
         billId: req.params.id,
-        reason: req.body?.reason,
+        reason: body.reason || undefined,
         user,
         role,
       });
@@ -875,9 +955,11 @@ const router = express.Router();
       if (!hasPermission(role, "procurement", "edit") && !hasPermission(role, "finance", "edit") && !hasPermission(role, "finance", "approve")) {
         return res.status(403).json({ error: "Access denied: Insufficient permission to cancel vendor bills." });
       }
+      const body = validateStrictBody(VendorBillReasonSchema, req, res);
+      if (!body) return;
       const cancelled = await ThreeWayMatchingService.cancelVendorBill({
         billId: req.params.id,
-        reason: req.body?.reason,
+        reason: body.reason || undefined,
         user,
         role,
       });

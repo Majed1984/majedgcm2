@@ -8,8 +8,12 @@ import {
   logAudit,
   roundHalala,
   withSerializableTransaction,
+  parsePagination,
+  paginationPrismaArgs,
+  applyPaginationHeaders,
 } from "../utils";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
+import { postJournalEntry } from "../services/journal-posting";
 import { postingBank } from "../services/posting-bank";
 
 const router = express.Router();
@@ -57,41 +61,21 @@ async function postBalancedGlInTx(params: {
   }
 
   const jvCode = await AccountingAutomationService.generateJvCode(jvPrefix, tx);
-  const jv = await tx.journalEntry.create({
-    data: {
-      code: jvCode,
-      entryDate,
-      description,
-      referenceType,
-      referenceId,
-      status: "POSTED",
-      totalDebit,
-      totalCredit,
-      lines: {
-        create: resolvedLines.map((l) => ({
-          accountId: l.account.id,
-          debit: l.debit,
-          credit: l.credit,
-          description: l.description,
-        })),
-      },
-    },
-    include: { lines: { include: { account: true } } },
+  return postJournalEntry(tx, {
+    code: jvCode,
+    entryDate,
+    description,
+    referenceType,
+    referenceId,
+    lines: resolvedLines.map((l) => ({
+      accountId: l.account.id,
+      debit: l.debit,
+      credit: l.credit,
+      description: l.description,
+    })),
+    actor,
+    auditDetails: `${jvCode}: ${description} (SAR ${totalDebit.toFixed(2)})`,
   });
-
-  for (const l of resolvedLines) {
-    const isDebitNormal = l.account.type === "ASSET" || l.account.type === "EXPENSE";
-    const delta = roundHalala(isDebitNormal ? l.debit - l.credit : l.credit - l.debit);
-    if (delta !== 0) {
-      await tx.account.update({
-        where: { id: l.account.id },
-        data: { balance: delta > 0 ? { increment: delta } : { decrement: Math.abs(delta) } },
-      });
-    }
-  }
-
-  await logAudit("CREATE", "JournalEntry", jv.id, `${jv.code}: ${description} (SAR ${totalDebit.toFixed(2)})`, actor, tx);
-  return jv;
 }
 
 // ============================================================================
@@ -101,13 +85,19 @@ router.get("/banks", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
     if (!hasPermission(role, "finance", "view")) return res.status(403).json({ error: "Access denied" });
-    const banks = await prisma.bankAccount.findMany({
-      include: {
-        glAccount: { select: { id: true, code: true, name: true, balance: true } },
-        _count: { select: { payments: true, vendorBills: true, pdcs: true, reconciliations: true } },
-      },
-      orderBy: { createdAt: "asc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawBanks, total] = await Promise.all([
+      prisma.bankAccount.findMany({
+        include: {
+          glAccount: { select: { id: true, code: true, name: true, balance: true } },
+          _count: { select: { payments: true, vendorBills: true, pdcs: true, reconciliations: true } },
+        },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.bankAccount.count(),
+    ]);
+    const { items: banks } = applyPaginationHeaders(res, rawBanks, pagination.limit, total);
     res.json(maskEntity(banks, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to list bank accounts");
@@ -196,13 +186,19 @@ router.get("/reconciliations", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
     if (!hasPermission(role, "finance", "view")) return res.status(403).json({ error: "Access denied" });
-    const items = await prisma.bankReconciliation.findMany({
-      include: {
-        bankAccount: { select: { id: true, code: true, bankName: true, accountName: true, currentBalance: true } },
-        lines: { orderBy: { transactionDate: "asc" } },
-      },
-      orderBy: { createdAt: "desc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawItems, total] = await Promise.all([
+      prisma.bankReconciliation.findMany({
+        include: {
+          bankAccount: { select: { id: true, code: true, bankName: true, accountName: true, currentBalance: true } },
+          lines: { orderBy: { transactionDate: "asc" } },
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.bankReconciliation.count(),
+    ]);
+    const { items } = applyPaginationHeaders(res, rawItems, pagination.limit, total);
     res.json(maskEntity(items, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to list bank reconciliations");
@@ -438,10 +434,16 @@ router.get("/pdcs", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
     if (!hasPermission(role, "finance", "view")) return res.status(403).json({ error: "Access denied" });
-    const pdcs = await prisma.postDatedCheque.findMany({
-      include: { bankAccount: { select: { id: true, code: true, bankName: true, accountName: true } } },
-      orderBy: { maturityDate: "asc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawPdcs, total] = await Promise.all([
+      prisma.postDatedCheque.findMany({
+        include: { bankAccount: { select: { id: true, code: true, bankName: true, accountName: true } } },
+        orderBy: [{ maturityDate: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.postDatedCheque.count(),
+    ]);
+    const { items: pdcs } = applyPaginationHeaders(res, rawPdcs, pagination.limit, total);
     res.json(maskEntity(pdcs, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to list PDCs");
@@ -702,10 +704,16 @@ router.get("/cod", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
     if (!hasPermission(role, "finance", "view")) return res.status(403).json({ error: "Access denied" });
-    const items = await prisma.codShipment.findMany({
-      include: { bankAccount: { select: { id: true, code: true, bankName: true, accountName: true } } },
-      orderBy: { createdAt: "desc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawItems, total] = await Promise.all([
+      prisma.codShipment.findMany({
+        include: { bankAccount: { select: { id: true, code: true, bankName: true, accountName: true } } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.codShipment.count(),
+    ]);
+    const { items } = applyPaginationHeaders(res, rawItems, pagination.limit, total);
     res.json(maskEntity(items, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to list COD shipments");
@@ -892,7 +900,15 @@ router.get("/adjustments", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
     if (!hasPermission(role, "finance", "view")) return res.status(403).json({ error: "Access denied" });
-    const items = await prisma.financialAdjustment.findMany({ orderBy: { createdAt: "desc" } });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawItems, total] = await Promise.all([
+      prisma.financialAdjustment.findMany({
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.financialAdjustment.count(),
+    ]);
+    const { items } = applyPaginationHeaders(res, rawItems, pagination.limit, total);
     res.json(maskEntity(items, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to list financial adjustments");
@@ -1181,13 +1197,19 @@ router.get("/fiscal-years", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
     if (!hasPermission(role, "finance", "view")) return res.status(403).json({ error: "Access denied" });
-    const years = await prisma.fiscalYear.findMany({
-      include: {
-        periods: { orderBy: { periodNumber: "asc" } },
-        budgets: { include: { account: { select: { id: true, code: true, name: true, type: true } } } },
-      },
-      orderBy: { startDate: "desc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawYears, total] = await Promise.all([
+      prisma.fiscalYear.findMany({
+        include: {
+          periods: { orderBy: { periodNumber: "asc" } },
+          budgets: { include: { account: { select: { id: true, code: true, name: true, type: true } } } },
+        },
+        orderBy: [{ startDate: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.fiscalYear.count(),
+    ]);
+    const { items: years } = applyPaginationHeaders(res, rawYears, pagination.limit, total);
     res.json(maskEntity(years, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to list fiscal years");
@@ -1465,42 +1487,22 @@ router.post("/fiscal-years/:id/close", async (req, res) => {
           closingLines.push({ account: reAcc, debit: Math.abs(netIncome), credit: 0, description: `Transfer ${fy.code} Net Loss to Retained Earnings` });
         }
 
-        const totalDr = roundHalala(closingLines.reduce((s, l) => s + l.debit, 0));
-        const totalCr = roundHalala(closingLines.reduce((s, l) => s + l.credit, 0));
         const jvCode = await AccountingAutomationService.generateJvCode("JV-CLOSE", tx);
 
-        closingJv = await tx.journalEntry.create({
-          data: {
-            code: jvCode,
-            entryDate: fy.endDate,
-            description: `SOCPA Fiscal Year-End Closing Entry for ${fy.code} (Net Income: SAR ${netIncome.toFixed(2)})`,
-            referenceType: "FISCAL_CLOSE",
-            referenceId: fy.id,
-            status: "POSTED",
-            totalDebit: totalDr,
-            totalCredit: totalCr,
-            lines: {
-              create: closingLines.map((l) => ({
-                accountId: l.account.id,
-                debit: l.debit,
-                credit: l.credit,
-                description: l.description,
-              })),
-            },
-          },
-          include: { lines: { include: { account: true } } },
+        closingJv = await postJournalEntry(tx, {
+          code: jvCode,
+          entryDate: fy.endDate,
+          description: `SOCPA Fiscal Year-End Closing Entry for ${fy.code} (Net Income: SAR ${netIncome.toFixed(2)})`,
+          referenceType: "FISCAL_CLOSE",
+          referenceId: fy.id,
+          lines: closingLines.map((l) => ({
+            accountId: l.account.id,
+            debit: l.debit,
+            credit: l.credit,
+            description: l.description,
+          })),
+          actor: actor || role,
         });
-
-        for (const l of closingLines) {
-          const isDebitNormal = l.account.type === "ASSET" || l.account.type === "EXPENSE";
-          const delta = roundHalala(isDebitNormal ? l.debit - l.credit : l.credit - l.debit);
-          if (delta !== 0) {
-            await tx.account.update({
-              where: { id: l.account.id },
-              data: { balance: delta > 0 ? { increment: delta } : { decrement: Math.abs(delta) } },
-            });
-          }
-        }
       }
 
       // Lock all 12 periods and close Fiscal Year
@@ -1580,28 +1582,35 @@ router.get("/budgets/variance", async (req, res) => {
     const budgets = await prisma.glBudget.findMany({
       where: { fiscalYearId: fy.id },
       include: {
-        account: {
-          include: {
-            lines: {
-              where: {
-                journalEntry: {
-                  status: { in: ["POSTED", "REVERSED"] },
-                  referenceType: { not: "FISCAL_CLOSE" },
-                  entryDate: { gte: fy.startDate, lte: fy.endDate },
-                },
-              },
+        account: { select: { id: true, code: true, name: true, type: true } },
+      },
+      orderBy: [{ account: { code: "asc" } }, { id: "asc" }],
+      take: 1000,
+    });
+
+    const accountIds = budgets.map((b) => b.accountId);
+    const groupedLines = accountIds.length > 0
+      ? await prisma.journalEntryLine.groupBy({
+          by: ["accountId"],
+          where: {
+            accountId: { in: accountIds },
+            journalEntry: {
+              status: { in: ["POSTED", "REVERSED"] },
+              referenceType: { not: "FISCAL_CLOSE" },
+              entryDate: { gte: fy.startDate, lte: fy.endDate },
             },
           },
-        },
-      },
-      orderBy: { account: { code: "asc" } },
-    });
+          _sum: { debit: true, credit: true },
+        })
+      : [];
+    const sumsByAccount = new Map(groupedLines.map((g) => [g.accountId, g._sum]));
 
     let totalBudgeted = 0;
     let totalActual = 0;
     const rows = budgets.map((b) => {
-      const sumDr = roundHalala(b.account.lines.reduce((s, l) => s + Number(l.debit || 0), 0));
-      const sumCr = roundHalala(b.account.lines.reduce((s, l) => s + Number(l.credit || 0), 0));
+      const sums = sumsByAccount.get(b.accountId);
+      const sumDr = roundHalala(Number(sums?.debit || 0));
+      const sumCr = roundHalala(Number(sums?.credit || 0));
       const actual = b.account.type === "REVENUE" ? roundHalala(sumCr - sumDr) : roundHalala(sumDr - sumCr);
       const budgeted = roundHalala(b.annualAmount);
       const variance = roundHalala(budgeted - actual);
@@ -1650,7 +1659,15 @@ router.get("/tax-codes", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
     if (!hasPermission(role, "finance", "view")) return res.status(403).json({ error: "Access denied" });
-    const codes = await prisma.taxCode.findMany({ orderBy: { code: "asc" } });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawCodes, total] = await Promise.all([
+      prisma.taxCode.findMany({
+        orderBy: [{ code: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.taxCode.count(),
+    ]);
+    const { items: codes } = applyPaginationHeaders(res, rawCodes, pagination.limit, total);
     res.json(codes);
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to list tax codes");
@@ -1702,7 +1719,15 @@ router.get("/contract-billing", async (req, res) => {
   try {
     const role = (req as any).user?.role as string;
     if (!hasPermission(role, "finance", "view")) return res.status(403).json({ error: "Access denied" });
-    const items = await prisma.contractBillingLedger.findMany({ orderBy: { createdAt: "desc" } });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawItems, total] = await Promise.all([
+      prisma.contractBillingLedger.findMany({
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.contractBillingLedger.count(),
+    ]);
+    const { items } = applyPaginationHeaders(res, rawItems, pagination.limit, total);
     res.json(maskEntity(items, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to list contract billing ledger");

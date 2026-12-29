@@ -89,28 +89,30 @@ if (process.env.NODE_ENV !== "production") {
   globalThis.__prismaClient = prisma;
 }
 
-let initialized = false;
-export async function initializeDatabasePragmas() {
-  if (initialized) return;
-  initialized = true;
-  const dbUrl = process.env.DATABASE_URL || "";
-  if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
-    return;
-  }
-  if (getPreviewDbRecoveryState().failed) {
-    return;
-  }
-  try {
-    await prisma.$queryRawUnsafe("PRAGMA busy_timeout = 15000;");
-  } catch {
-    // Non-fatal
-  }
-  try {
-    await prisma.$queryRawUnsafe("PRAGMA journal_mode = WAL;");
-    await prisma.$queryRawUnsafe("PRAGMA synchronous = NORMAL;");
-  } catch {
-    // Non-fatal if PRAGMA fails
-  }
+let pragmaInitPromise: Promise<void> | null = null;
+export function initializeDatabasePragmas(): Promise<void> {
+  if (pragmaInitPromise) return pragmaInitPromise;
+  pragmaInitPromise = (async () => {
+    const dbUrl = process.env.DATABASE_URL || "";
+    if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+      return;
+    }
+    if (getPreviewDbRecoveryState().failed) {
+      return;
+    }
+    try {
+      await prisma.$queryRawUnsafe("PRAGMA busy_timeout = 30000;");
+    } catch {
+      // Non-fatal
+    }
+    try {
+      await prisma.$queryRawUnsafe("PRAGMA journal_mode = WAL;");
+      await prisma.$queryRawUnsafe("PRAGMA synchronous = NORMAL;");
+    } catch {
+      // Non-fatal if PRAGMA fails
+    }
+  })();
+  return pragmaInitPromise;
 }
 
 initializeDatabasePragmas().catch(() => {});

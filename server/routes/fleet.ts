@@ -19,6 +19,10 @@ import {
   withSerializableTransaction,
   formatAuditUser,
   isSameActor,
+  parsePagination,
+  paginationPrismaArgs,
+  applyPaginationHeaders,
+  parseBoundedDateRange,
 } from "../utils";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
@@ -113,12 +117,18 @@ router.get("/", async (req, res) => {
     return res.status(403).json({ error: "Access denied: Role cannot view fleet list." });
   }
   const now = new Date();
-  const items = await prisma.equipment.findMany({
-    include: {
-      vendor: { select: { id: true, code: true, name: true } },
-    },
-    orderBy: { createdAt: "desc" },
-  });
+  const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+  const [rawItems, total] = await Promise.all([
+    prisma.equipment.findMany({
+      include: {
+        vendor: { select: { id: true, code: true, name: true } },
+      },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...paginationPrismaArgs(pagination),
+    }),
+    prisma.equipment.count(),
+  ]);
+  const { items } = applyPaginationHeaders(res, rawItems, pagination.limit, total);
   const enriched = items.map((eq) => {
     const gate = evaluateDispatchComplianceGate(eq, now, { requireExpiryDates: true });
     return {
@@ -141,34 +151,36 @@ router.get("/operators", async (req, res) => {
   }
   try {
     const now = new Date();
-    const [workers, activeAssignments] = await Promise.all([
-      prisma.worker.findMany({
-        where: { status: { not: "TERMINATED" } },
-        select: {
-          id: true,
-          code: true,
-          full_name: true,
-          trade: true,
-          job_title: true,
-          status: true,
-          iqama_expiry:true,isSaudiNational:true,sponsorshipType:true,ajeerPermitNumber:true,
-          certifications: {
-            select: { certType: true, certNumber: true, expiryDate: true, status: true },
+    const workers = await prisma.worker.findMany({
+      where: { status: { not: "TERMINATED" } },
+      select: {
+        id: true,
+        code: true,
+        full_name: true,
+        trade: true,
+        job_title: true,
+        status: true,
+        iqama_expiry:true,isSaudiNational:true,sponsorshipType:true,ajeerPermitNumber:true,
+        certifications: {
+          select: { certType: true, certNumber: true, expiryDate: true, status: true },
+        },
+      },
+      orderBy: [{ full_name: "asc" }, { id: "asc" }],
+      take: 300,
+    });
+    const workerIds = workers.map((w) => w.id);
+    const activeAssignments = workerIds.length > 0
+      ? await prisma.equipmentAssignment.findMany({
+          where: { status: { in: ["ACTIVE", "Active"] }, operatorWorkerId: { in: workerIds } },
+          select: {
+            id: true,
+            code: true,
+            operatorWorkerId: true,
+            equipment: { select: { code: true, name: true } },
           },
-        },
-        orderBy: { full_name: "asc" },
-        take: 300,
-      }),
-      prisma.equipmentAssignment.findMany({
-        where: { status: { in: ["ACTIVE", "Active"] }, operatorWorkerId: { not: null } },
-        select: {
-          id: true,
-          code: true,
-          operatorWorkerId: true,
-          equipment: { select: { code: true, name: true } },
-        },
-      }),
-    ]);
+          take: 500,
+        })
+      : [];
 
     const busyMap = new Map<string, any>();
     for (const a of activeAssignments) {
@@ -218,17 +230,23 @@ router.get("/inspections", async (req, res) => {
     return res.status(403).json({ error: "Access denied: Role cannot view equipment inspections." });
   }
   try {
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
     const where: any = {};
     if (req.query.equipmentId) where.equipmentId = String(req.query.equipmentId);
     if (req.query.assignmentId) where.assignmentId = String(req.query.assignmentId);
-    const items = await prisma.equipmentInspection.findMany({
-      where,
-      include: {
-        equipment: { select: { id: true, code: true, name: true, type: true } },
-        assignment: { select: { id: true, code: true, assignmentType: true, status: true } },
-      },
-      orderBy: { inspectionDate: "desc" },
-    });
+    const [rawItems, total] = await Promise.all([
+      prisma.equipmentInspection.findMany({
+        where,
+        include: {
+          equipment: { select: { id: true, code: true, name: true, type: true } },
+          assignment: { select: { id: true, code: true, assignmentType: true, status: true } },
+        },
+        orderBy: [{ inspectionDate: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.equipmentInspection.count({ where }),
+    ]);
+    const { items } = applyPaginationHeaders(res, rawItems, pagination.limit, total);
     res.json(items);
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to load equipment inspections");
@@ -509,18 +527,134 @@ router.get("/analytics", async (req, res) => {
   }
 
   try {
+    const range = parseBoundedDateRange(req.query, { maxDays: 366 });
+    if (range.error) {
+      return res.status(400).json({ error: range.error });
+    }
     const maskFleet = shouldMask(role, "fleet_rates");
     const now = new Date();
+    const pagination = parsePagination(req, { defaultLimit: 200, maxLimit: 1000 });
 
-    const [equipmentList, assignments, usages, maintenances, fuelLogs] = await Promise.all([
-      prisma.equipment.findMany({ orderBy: { name: "asc" } }),
-      prisma.equipmentAssignment.findMany({
-        include: { project: true, client: true },
+    const [rawEquipmentList, totalEquipment] = await Promise.all([
+      prisma.equipment.findMany({
+        orderBy: [{ name: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
       }),
-      prisma.equipmentUsage.findMany(),
-      prisma.equipmentMaintenance.findMany(),
-      prisma.equipmentFuelLog.findMany(),
+      prisma.equipment.count(),
     ]);
+    const { items: equipmentList, nextCursor } = applyPaginationHeaders(
+      res,
+      rawEquipmentList,
+      pagination.limit,
+      totalEquipment
+    );
+    const equipmentIds = equipmentList.map((e) => e.id);
+
+    const dateFilter =
+      range.startDate || range.endDate
+        ? {
+            ...(range.startDate ? { gte: range.startDate } : {}),
+            ...(range.endDate ? { lte: range.endDate } : {}),
+          }
+        : undefined;
+
+    const [
+      assignments,
+      usageHoursByEq,
+      usageRevenueByEq,
+      maintDirectByEq,
+      maintFallbackByEq,
+      maintOpenByEq,
+      fuelByEq,
+    ] =
+      equipmentIds.length > 0
+        ? await Promise.all([
+            prisma.equipmentAssignment.findMany({
+              where: { equipmentId: { in: equipmentIds } },
+              include: { project: true, client: true },
+              orderBy: [{ startDate: "desc" }, { id: "desc" }],
+              take: 5000,
+            }),
+            prisma.equipmentUsage.groupBy({
+              by: ["equipmentId"],
+              where: {
+                equipmentId: { in: equipmentIds },
+                status: { not: "REJECTED" },
+                ...(dateFilter ? { date: dateFilter } : {}),
+              },
+              _sum: { hoursUsed: true },
+            }),
+            prisma.equipmentUsage.groupBy({
+              by: ["equipmentId"],
+              where: {
+                equipmentId: { in: equipmentIds },
+                status: { in: ["INVOICE_READY", "APPROVED", "INVOICED"] },
+                ...(dateFilter ? { date: dateFilter } : {}),
+              },
+              _sum: { cost: true },
+            }),
+            prisma.equipmentMaintenance.groupBy({
+              by: ["equipmentId"],
+              where: {
+                equipmentId: { in: equipmentIds },
+                status: { not: "CANCELLED" },
+                totalCost: { gt: 0 },
+                ...(dateFilter ? { scheduledDate: dateFilter } : {}),
+              },
+              _sum: { totalCost: true },
+            }),
+            prisma.equipmentMaintenance.groupBy({
+              by: ["equipmentId"],
+              where: {
+                equipmentId: { in: equipmentIds },
+                status: { not: "CANCELLED" },
+                totalCost: { lte: 0 },
+                ...(dateFilter ? { scheduledDate: dateFilter } : {}),
+              },
+              _sum: { partsCost: true, laborCost: true },
+            }),
+            prisma.equipmentMaintenance.groupBy({
+              by: ["equipmentId"],
+              where: {
+                equipmentId: { in: equipmentIds },
+                status: { in: ["SCHEDULED", "IN_PROGRESS", "WAITING_PARTS"] },
+                ...(dateFilter ? { scheduledDate: dateFilter } : {}),
+              },
+              _count: { _all: true },
+            }),
+            prisma.equipmentFuelLog.groupBy({
+              by: ["equipmentId"],
+              where: {
+                equipmentId: { in: equipmentIds },
+                ...(dateFilter ? { logDate: dateFilter } : {}),
+              },
+              _sum: { totalCost: true, liters: true },
+            }),
+          ])
+        : [[], [], [], [], [], [], []];
+
+    const assignmentsByEq = new Map<string, typeof assignments>();
+    for (const a of assignments) {
+      const list = assignmentsByEq.get(a.equipmentId) || [];
+      list.push(a);
+      assignmentsByEq.set(a.equipmentId, list);
+    }
+    const hoursMap = new Map(usageHoursByEq.map((r) => [r.equipmentId, Number(r._sum.hoursUsed || 0)]));
+    const revenueMap = new Map(usageRevenueByEq.map((r) => [r.equipmentId, Number(r._sum.cost || 0)]));
+    const maintDirectMap = new Map(maintDirectByEq.map((r) => [r.equipmentId, Number(r._sum.totalCost || 0)]));
+    const maintFallbackMap = new Map(
+      maintFallbackByEq.map((r) => [
+        r.equipmentId,
+        Number(r._sum.partsCost || 0) + Number(r._sum.laborCost || 0),
+      ])
+    );
+    const maintOpenMap = new Map(maintOpenByEq.map((r) => [r.equipmentId, r._count._all]));
+    const fuelMap = new Map(
+      fuelByEq.map((r) => [
+        r.equipmentId,
+        { spend: Number(r._sum.totalCost || 0), liters: Number(r._sum.liters || 0) },
+      ])
+    );
 
     const compliance = buildFleetComplianceAlerts(equipmentList, now);
 
@@ -580,22 +714,11 @@ router.get("/analytics", async (req, res) => {
         cat.outOfService += 1;
       }
 
-      const eqUsages = usages.filter((u) => u.equipmentId === eq.id && u.status !== "REJECTED");
-      const approvedUsages = eqUsages.filter((u) =>
-        ["INVOICE_READY", "APPROVED", "INVOICED"].includes(u.status)
-      );
-      const eqMaint = maintenances.filter(
-        (m) => m.equipmentId === eq.id && m.status !== "CANCELLED"
-      );
-      const eqAssignments = assignments.filter((a) => a.equipmentId === eq.id);
+      const eqAssignments = assignmentsByEq.get(eq.id) || [];
       const activeAssig = eqAssignments.find((a) => a.status === "ACTIVE");
 
-      const loggedHours = roundHalala(
-        eqUsages.reduce((sum, u) => sum + (Number(u.hoursUsed) || 0), 0)
-      );
-      const usageRevenue = roundHalala(
-        approvedUsages.reduce((sum, u) => sum + (Number(u.cost) || 0), 0)
-      );
+      const loggedHours = roundHalala(hoursMap.get(eq.id) || 0);
+      const usageRevenue = roundHalala(revenueMap.get(eq.id) || 0);
 
       // Compute active/historical assignment days (capped at 365 for rolling utilization %)
       let activeDays = 0;
@@ -610,20 +733,14 @@ router.get("/analytics", async (req, res) => {
       }
 
       const maintenanceSpend = roundHalala(
-        eqMaint.reduce((sum, m) => {
-          const direct = Number(m.totalCost) || 0;
-          const partsLabor = (Number(m.partsCost) || 0) + (Number(m.laborCost) || 0);
-          return sum + (direct > 0 ? direct : partsLabor);
-        }, 0)
+        (maintDirectMap.get(eq.id) || 0) + (maintFallbackMap.get(eq.id) || 0)
       );
 
-      const eqFuel = fuelLogs.filter((f) => f.equipmentId === eq.id);
-      const fuelSpend = roundHalala(eqFuel.reduce((sum, f) => sum + (Number(f.totalCost) || 0), 0));
-      const fuelLiters = roundHalala(eqFuel.reduce((sum, f) => sum + (Number(f.liters) || 0), 0));
+      const eqFuel = fuelMap.get(eq.id);
+      const fuelSpend = roundHalala(eqFuel?.spend || 0);
+      const fuelLiters = roundHalala(eqFuel?.liters || 0);
 
-      const openWorkOrders = eqMaint.filter((m) =>
-        ["SCHEDULED", "IN_PROGRESS", "WAITING_PARTS"].includes(m.status)
-      ).length;
+      const openWorkOrders = maintOpenMap.get(eq.id) || 0;
 
       // Utilization % blends active assignment status / days & logged hours against a 30-day (240h) operating baseline
       const hoursUtil = Math.min(100, Math.round((loggedHours / 240) * 100));
@@ -754,6 +871,7 @@ router.get("/analytics", async (req, res) => {
       complianceSummary: compliance.summary,
       categoryBreakdown,
       assetProfitability,
+      nextCursor,
     });
   } catch (e: any) {
     if (e?.statusCode) {
@@ -776,8 +894,21 @@ router.get("/compliance", async (req, res) => {
     return res.status(403).json({ error: "Access denied: Role cannot view fleet compliance." });
   }
   try {
-    const equipmentList = await prisma.equipment.findMany({ orderBy: { code: "asc" } });
-    res.json(buildFleetComplianceAlerts(equipmentList, new Date()));
+    const pagination = parsePagination(req, { defaultLimit: 200, maxLimit: 1000 });
+    const [rawEquipmentList, total] = await Promise.all([
+      prisma.equipment.findMany({
+        orderBy: [{ code: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.equipment.count(),
+    ]);
+    const { items: equipmentList, nextCursor } = applyPaginationHeaders(
+      res,
+      rawEquipmentList,
+      pagination.limit,
+      total
+    );
+    res.json({ ...buildFleetComplianceAlerts(equipmentList, new Date()), nextCursor });
   } catch (e: any) {
     if(e?.httpStatus)return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({error:e.message,code:e.code}));
     sendServerError(res, req, e, "Failed to compute fleet KSA compliance alerts");
@@ -795,18 +926,24 @@ router.get("/fuel-logs", async (req, res) => {
   }
   try {
     const maskFleet = shouldMask(role, "fleet_rates");
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
     const where: any = {};
     if (req.query.equipmentId) where.equipmentId = String(req.query.equipmentId);
     if (req.query.projectId) where.projectId = String(req.query.projectId);
 
-    const logs = await prisma.equipmentFuelLog.findMany({
-      where,
-      include: {
-        equipment: { select: { id: true, code: true, name: true, type: true, plateNumber: true, meterHours: true } },
-        project: { select: { id: true, code: true, title: true } },
-      },
-      orderBy: { logDate: "desc" },
-    });
+    const [rawLogs, total] = await Promise.all([
+      prisma.equipmentFuelLog.findMany({
+        where,
+        include: {
+          equipment: { select: { id: true, code: true, name: true, type: true, plateNumber: true, meterHours: true } },
+          project: { select: { id: true, code: true, title: true } },
+        },
+        orderBy: [{ logDate: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.equipmentFuelLog.count({ where }),
+    ]);
+    const { items: logs } = applyPaginationHeaders(res, rawLogs, pagination.limit, total);
 
     const sanitized = logs.map((l) => ({
       ...l,
@@ -1363,20 +1500,38 @@ router.get("/usage", async (req, res) => {
     return res.status(403).json({ error: "Access denied: Role cannot view equipment usage." });
   }
   try {
-    const [items, projects, assignments] = await Promise.all([
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawItems, total] = await Promise.all([
       prisma.equipmentUsage.findMany({
         include: {
           equipment: true,
           operator: { select: { id: true, code: true, full_name: true, trade: true } },
           assignment: { select: { id: true, code: true, assignmentType: true } },
         },
-        orderBy: { date: "desc" },
+        orderBy: [{ date: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
       }),
-      prisma.project.findMany({ select: { id: true, code: true, title: true } }),
-      prisma.equipmentAssignment.findMany({
-        include: { project: true, client: true },
-        orderBy: { startDate: "desc" },
-      }),
+      prisma.equipmentUsage.count(),
+    ]);
+    const { items } = applyPaginationHeaders(res, rawItems, pagination.limit, total);
+
+    const projectIds = Array.from(new Set(items.map((u) => u.projectId).filter(Boolean) as string[]));
+    const equipmentIds = Array.from(new Set(items.map((u) => u.equipmentId).filter(Boolean)));
+    const [projects, assignments] = await Promise.all([
+      projectIds.length > 0
+        ? prisma.project.findMany({
+            where: { id: { in: projectIds } },
+            select: { id: true, code: true, title: true },
+          })
+        : Promise.resolve([]),
+      equipmentIds.length > 0
+        ? prisma.equipmentAssignment.findMany({
+            where: { equipmentId: { in: equipmentIds } },
+            include: { project: true, client: true },
+            orderBy: [{ startDate: "desc" }, { id: "desc" }],
+            take: 2000,
+          })
+        : Promise.resolve([]),
     ]);
 
     const projectMap = new Map(projects.map((p) => [p.id, p]));
@@ -2966,6 +3121,7 @@ router.get("/maintenance", async (req, res) => {
   }
 
   try {
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
     const { status, equipmentId, serviceType, priority } = req.query;
     const where: any = {};
     if (status && typeof status === "string" && status !== "ALL") where.status = status;
@@ -2975,11 +3131,16 @@ router.get("/maintenance", async (req, res) => {
       where.serviceType = serviceType;
     if (priority && typeof priority === "string" && priority !== "ALL") where.priority = priority;
 
-    const records = await prisma.equipmentMaintenance.findMany({
-      where,
-      include: { equipment: true },
-      orderBy: { scheduledDate: "desc" },
-    });
+    const [rawRecords, total] = await Promise.all([
+      prisma.equipmentMaintenance.findMany({
+        where,
+        include: { equipment: true },
+        orderBy: [{ scheduledDate: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.equipmentMaintenance.count({ where }),
+    ]);
+    const { items: records } = applyPaginationHeaders(res, rawRecords, pagination.limit, total);
 
     const formatted = records.map((r) => ({
       id: r.id,
@@ -3027,46 +3188,60 @@ router.get("/maintenance/stats", async (req, res) => {
   }
 
   try {
-    const activeWorkOrders = await prisma.equipmentMaintenance.count({
-      where: { status: { in: ["SCHEDULED", "IN_PROGRESS", "WAITING_PARTS"] } },
-    });
-
-    const inWorkshopCount = await prisma.equipment.count({
-      where: { status: "MAINTENANCE" },
-    });
-
-    const criticalBreakdowns = await prisma.equipmentMaintenance.count({
-      where: {
-        priority: "CRITICAL",
-        status: { notIn: ["COMPLETED", "CANCELLED"] },
-      },
-    });
-
-    const allRecords = await prisma.equipmentMaintenance.findMany({
-      where: { status: { not: "CANCELLED" } },
-      select: { totalCost: true, partsCost: true, laborCost: true, status: true, completedDate: true },
-    });
-
-    const totalMaintenanceSpend = roundHalala(
-      allRecords.reduce((acc, curr) => {
-        const directTotal = Number(curr.totalCost) || 0;
-        const componentTotal = (Number(curr.partsCost) || 0) + (Number(curr.laborCost) || 0);
-        return acc + (directTotal > 0 ? directTotal : componentTotal);
-      }, 0)
-    );
-
     const now = new Date();
     const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    const completedThisMonth = allRecords.filter(
-      (r) => r.status === "COMPLETED" && r.completedDate && new Date(r.completedDate) >= firstDayOfMonth
-    ).length;
 
-    const overduePMSchedules = await prisma.equipmentMaintenance.count({
-      where: {
-        status: { in: ["SCHEDULED", "IN_PROGRESS", "WAITING_PARTS"] },
-        scheduledDate: { lt: now },
-      },
-    });
+    const [
+      activeWorkOrders,
+      inWorkshopCount,
+      criticalBreakdowns,
+      directCostAgg,
+      fallbackCostAgg,
+      completedThisMonth,
+      overduePMSchedules,
+    ] = await Promise.all([
+      prisma.equipmentMaintenance.count({
+        where: { status: { in: ["SCHEDULED", "IN_PROGRESS", "WAITING_PARTS"] } },
+      }),
+      prisma.equipment.count({
+        where: { status: "MAINTENANCE" },
+      }),
+      prisma.equipmentMaintenance.count({
+        where: {
+          priority: "CRITICAL",
+          status: { notIn: ["COMPLETED", "CANCELLED"] },
+        },
+      }),
+      prisma.equipmentMaintenance.aggregate({
+        where: { status: { not: "CANCELLED" }, totalCost: { gt: 0 } },
+        _sum: { totalCost: true },
+      }),
+      prisma.equipmentMaintenance.aggregate({
+        where: {
+          status: { not: "CANCELLED" },
+          totalCost: { lte: 0 },
+        },
+        _sum: { partsCost: true, laborCost: true },
+      }),
+      prisma.equipmentMaintenance.count({
+        where: {
+          status: "COMPLETED",
+          completedDate: { gte: firstDayOfMonth },
+        },
+      }),
+      prisma.equipmentMaintenance.count({
+        where: {
+          status: { in: ["SCHEDULED", "IN_PROGRESS", "WAITING_PARTS"] },
+          scheduledDate: { lt: now },
+        },
+      }),
+    ]);
+
+    const totalMaintenanceSpend = roundHalala(
+      Number(directCostAgg._sum.totalCost || 0) +
+        Number(fallbackCostAgg._sum.partsCost || 0) +
+        Number(fallbackCostAgg._sum.laborCost || 0)
+    );
 
     res.json(
       maskEntity(
@@ -3104,25 +3279,38 @@ router.get("/maintenance/schedules", async (req, res) => {
   }
 
   try {
-    const [equipmentList, activePlans] = await Promise.all([
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawEquipmentList, totalEquipment, activePlans] = await Promise.all([
       prisma.equipment.findMany({
         include: {
           maintenances: {
             where: { status: { not: "CANCELLED" } },
             orderBy: { scheduledDate: "desc" },
+            take: 50,
           },
           usages: {
             where: { status: { not: "REJECTED" } },
             select: { date: true, hoursUsed: true },
+            orderBy: { date: "desc" },
+            take: 500,
           },
         },
-        orderBy: { name: "asc" },
+        orderBy: [{ name: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
       }),
+      prisma.equipment.count(),
       prisma.equipmentPmPlan.findMany({
         where: { isActive: true },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 500,
       }),
     ]);
+    const { items: equipmentList } = applyPaginationHeaders(
+      res,
+      rawEquipmentList,
+      pagination.limit,
+      totalEquipment
+    );
 
     const now = new Date();
     const schedules: any[] = [];
@@ -3579,22 +3767,28 @@ router.get("/timesheets", async (req, res) => {
     return res.status(403).json({ error: "Access denied: Role cannot view plant timesheets." });
   }
   try {
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
     const where: any = {};
     if (req.query.status && req.query.status !== "ALL") where.status = String(req.query.status).toUpperCase();
     if (req.query.equipmentId) where.equipmentId = String(req.query.equipmentId);
     if (req.query.assignmentId) where.assignmentId = String(req.query.assignmentId);
 
-    const items = await prisma.equipmentTimesheet.findMany({
-      where,
-      include: {
-        equipment: { select: { id: true, code: true, name: true, type: true } },
-        assignment: { select: { id: true, code: true, assignmentType: true } },
-        project: { select: { id: true, code: true, title: true } },
-        client: { select: { id: true, code: true, name: true } },
-        _count: { select: { usages: true } },
-      },
-      orderBy: { periodEnd: "desc" },
-    });
+    const [rawItems, total] = await Promise.all([
+      prisma.equipmentTimesheet.findMany({
+        where,
+        include: {
+          equipment: { select: { id: true, code: true, name: true, type: true } },
+          assignment: { select: { id: true, code: true, assignmentType: true } },
+          project: { select: { id: true, code: true, title: true } },
+          client: { select: { id: true, code: true, name: true } },
+          _count: { select: { usages: true } },
+        },
+        orderBy: [{ periodEnd: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.equipmentTimesheet.count({ where }),
+    ]);
+    const { items } = applyPaginationHeaders(res, rawItems, pagination.limit, total);
 
     res.json(maskEntity(items, role));
   } catch (e: any) {
@@ -3693,10 +3887,16 @@ router.get("/pm-plans", async (req, res) => {
     return res.status(403).json({ error: "Access denied: Role cannot view PM plans." });
   }
   try {
-    const plans = await prisma.equipmentPmPlan.findMany({
-      include: { equipment: { select: { id: true, code: true, name: true, type: true } } },
-      orderBy: { createdAt: "desc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawPlans, total] = await Promise.all([
+      prisma.equipmentPmPlan.findMany({
+        include: { equipment: { select: { id: true, code: true, name: true, type: true } } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.equipmentPmPlan.count(),
+    ]);
+    const { items: plans } = applyPaginationHeaders(res, rawPlans, pagination.limit, total);
     res.json(maskEntity(plans, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to load PM plans");
@@ -3785,14 +3985,21 @@ router.get("/maintenance/:id/parts", async (req, res) => {
     return res.status(403).json({ error: "Access denied: Role cannot view workshop spare parts." });
   }
   try {
-    const issues = await prisma.maintenancePartIssue.findMany({
-      where: { maintenanceId: req.params.id },
-      include: {
-        material: { select: { id: true, code: true, name: true, unit: true } },
-        warehouse: { select: { id: true, code: true, name: true } },
-      },
-      orderBy: { issuedAt: "desc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const where = { maintenanceId: req.params.id };
+    const [rawIssues, total] = await Promise.all([
+      prisma.maintenancePartIssue.findMany({
+        where,
+        include: {
+          material: { select: { id: true, code: true, name: true, unit: true } },
+          warehouse: { select: { id: true, code: true, name: true } },
+        },
+        orderBy: [{ issuedAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.maintenancePartIssue.count({ where }),
+    ]);
+    const { items: issues } = applyPaginationHeaders(res, rawIssues, pagination.limit, total);
     res.json(maskEntity(issues, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to load workshop spare part issues");
@@ -3846,15 +4053,21 @@ router.get("/depreciation", async (req, res) => {
     return res.status(403).json({ error: "Access denied: Role cannot view fleet depreciation runs." });
   }
   try {
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
     const where: any = {};
     if (req.query.periodMonth) where.periodMonth = String(req.query.periodMonth);
     if (req.query.equipmentId) where.equipmentId = String(req.query.equipmentId);
 
-    const runs = await prisma.equipmentDepreciationRun.findMany({
-      where,
-      include: { equipment: { select: { id: true, code: true, name: true, type: true, purchaseCost: true, salvageValue: true, usefulLifeMonths: true } } },
-      orderBy: [{ periodMonth: "desc" }, { createdAt: "desc" }],
-    });
+    const [rawRuns, total] = await Promise.all([
+      prisma.equipmentDepreciationRun.findMany({
+        where,
+        include: { equipment: { select: { id: true, code: true, name: true, type: true, purchaseCost: true, salvageValue: true, usefulLifeMonths: true } } },
+        orderBy: [{ periodMonth: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.equipmentDepreciationRun.count({ where }),
+    ]);
+    const { items: runs } = applyPaginationHeaders(res, rawRuns, pagination.limit, total);
     res.json(maskEntity(runs, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to load fleet depreciation runs");

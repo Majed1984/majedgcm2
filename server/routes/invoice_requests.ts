@@ -5,7 +5,14 @@ import {lockProject, projectFault, projectError} from '../services/project-contr
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, InvoiceRequestUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, isSameActor, withSerializableTransaction, getSystemSettings } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, InvoiceRequestUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, isSameActor, withSerializableTransaction, getSystemSettings, parsePagination, paginationPrismaArgs, applyPaginationHeaders, formatZodValidationError } from "../utils";
+import {
+  validateStrictBody,
+  InvoiceRequestStrictUpdateSchema,
+  InvoiceRequestCreateSchema,
+  InvoiceRequestRejectSchema,
+  EmptyObjectSchema,
+} from "../validation/group4-schemas";
 
 const router = express.Router();
 
@@ -29,10 +36,13 @@ const router = express.Router();
     if (!hasPermission(role, "finance", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const items = await prisma.invoiceRequest.findMany({
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const rows = await prisma.invoiceRequest.findMany({
       include: { project: { include: { contract: { include: { client: true } } } } },
-      orderBy: { createdAt: 'desc' }
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...paginationPrismaArgs(pagination),
     });
+    const { items } = applyPaginationHeaders(res, rows, pagination.limit);
 
     const pendingIds = items.filter((item) => item.status === "PENDING").map((item) => item.id);
     const creatorAuditMap = new Map<string, string>();
@@ -72,10 +82,12 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     
-    if(req.body.status==='INVOICED')return res.status(400).json({error:'Invoice state is controlled by Finance issuance.'});
-    const validation = InvoiceRequestUpdateSchema.safeParse(req.body);
+    const validation = InvoiceRequestStrictUpdateSchema.safeParse(req.body ?? {});
     if (!validation.success) {
-      return res.status(400).json({ error: "Invalid fields", details: validation.error.issues });
+      return res.status(400).json(formatZodValidationError(validation.error));
+    }
+    if (validation.data.status === 'INVOICED') {
+      return res.status(400).json({ error: 'Invoice state is controlled by Finance issuance.' });
     }
 
     try {
@@ -235,7 +247,9 @@ const router = express.Router();
   router.post('/',async(req,res)=>{
     const actor=(req as any).user;
     if((!hasPermission(actor?.role,'projects','edit')&&!hasPermission(actor?.role,'finance','create')&&!hasPermission(actor?.role,'finance','edit'))||shouldMask(actor?.role,'projects'))return res.status(403).json({error:'Access denied'});
-    try{res.status(201).json(maskEntity(await createProjectClaim(String(req.body.projectId||''),req.body,actor,false,req.get('Idempotency-Key')),actor.role));}catch(error){projectError(res,error);}
+    const parsedBody = validateStrictBody(InvoiceRequestCreateSchema, req, res);
+    if (!parsedBody) return;
+    try{res.status(201).json(maskEntity(await createProjectClaim(parsedBody.projectId,parsedBody,actor,false,req.get('Idempotency-Key')),actor.role));}catch(error){projectError(res,error);}
   });
 
   router.post("/:id/approve", async (req, res) => {
@@ -245,6 +259,7 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied: Role cannot approve billing requests." });
     }
     try {
+      if (!validateStrictBody(EmptyObjectSchema, req, res)) return;
       const current = await prisma.invoiceRequest.findUnique({
         where: { id: req.params.id },
         include: { project: true }
@@ -386,12 +401,14 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied: Insufficient permissions to reject billing requests." });
     }
     try {
+      const parsedBody = validateStrictBody(InvoiceRequestRejectSchema, req, res);
+      if (!parsedBody) return;
       const current = await prisma.invoiceRequest.findUnique({ where: { id: req.params.id } });
       if (!current) return res.status(404).json({ error: "Invoice request not found" });
       if (current.status !== "PENDING") {
         return res.status(400).json({ error: `Cannot reject invoice request in status '${current.status}'. Only PENDING requests may be rejected.` });
       }
-      const reason = String(req.body?.reason || "Rejected during review").trim();
+      const reason = parsedBody.reason || "Rejected during review";
       const updated = await withSerializableTransaction(async (tx) => {
         if(current.projectId) {
           const lockedProj = await lockProject(tx, current.projectId, false);

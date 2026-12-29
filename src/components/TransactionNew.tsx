@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Save, Receipt, Building2, Truck } from "lucide-react";
 import axios from "axios";
+import { formatClientTypeLabel, isClientEntityType, isVendorPartnerType } from "../lib/clientTypes";
 import {
   PageBreadcrumb,
   WorkflowStepper,
@@ -134,7 +135,8 @@ export default function TransactionNew() {
 
   const filteredClients = clients.filter((c) => {
     if (clientTypeFilter === "ALL") return true;
-    return c.type === clientTypeFilter;
+    if (clientTypeFilter === "VENDOR") return isVendorPartnerType(c.type) || c.type === "BOTH";
+    return isClientEntityType(c.type);
   });
 
   return (
@@ -196,7 +198,7 @@ export default function TransactionNew() {
                 {filteredClients.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.code ? `[${c.code}] ` : ""}
-                    {c.name} ({c.type})
+                    {c.name} ({formatClientTypeLabel(c.type, c.country)})
                   </option>
                 ))}
               </select>

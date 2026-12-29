@@ -1,5 +1,6 @@
 import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import { partnerDirectoryType } from "../lib/navigation";
+import { formatClientTypeLabel, isVendorPartnerType, resolveClientScope } from "../lib/clientTypes";
 import React, { useState, useEffect } from "react";
 import { useParams, Link, useNavigate, useSearchParams } from "react-router-dom";
 import { 
@@ -7,7 +8,8 @@ import {
   ExternalLink, Edit, Archive, RotateCcw, PlusCircle, 
   UserPlus, UploadCloud, FolderOpen, DollarSign, 
   FileText, FileCode2, ShieldCheck, HardHat, CheckCircle2,
-  AlertTriangle, ArrowLeft, History, FileCheck2, User
+  AlertTriangle, ArrowLeft, History, FileCheck2, User,
+  Truck, ShoppingBag
 } from "lucide-react";
 import axios from "axios";
 import { 
@@ -89,7 +91,7 @@ export default function ClientDetail() {
       })
       .then((res) => {
         setDocuments(Array.isArray(res.data) ? res.data : []);
-        return axios.get("/api/audit");
+        return axios.get(`/api/audit?entity=Client&entityId=${encodeURIComponent(id)}`);
       })
       .then((res) => {
         const filteredAudits = (Array.isArray(res.data) ? res.data : []).filter((log: any) => 
@@ -201,8 +203,40 @@ export default function ClientDetail() {
   }
 
   const isArchived = client.status === "ARCHIVED";
+  const isVendor = client.type === "VENDOR";
+  const isSubcontractor = client.type === "SUBCONTRACTOR";
   const canEdit = hasPermission(role, "crm", "edit");
   const maskFinance = shouldMask(role, "finance_totals");
+
+  const editRoute = isVendor
+    ? `/clients/vendors/${client.id}/edit?type=VENDOR`
+    : isSubcontractor
+    ? `/clients/subcontractors/${client.id}/edit?type=SUBCONTRACTOR`
+    : `/clients/${client.id}/edit?type=${partnerDirectoryType(client.type)}`;
+
+  const onboardingProfile: Record<string, any> | null = (() => {
+    if (client.onboardingProfile && typeof client.onboardingProfile === "object") {
+      return client.onboardingProfile;
+    }
+    const targetAction = isVendor
+      ? "VENDOR_APPLICATION_PROFILE"
+      : isSubcontractor
+      ? "SUBCONTRACTOR_PREQUALIFICATION_PROFILE"
+      : null;
+    if (!targetAction) return null;
+    const match = auditLogs.find(
+      (log: any) => log.entityId === client.id && log.action === targetAction && log.details
+    );
+    if (!match?.details || typeof match.details !== "string") return null;
+    const jsonStart = match.details.indexOf("{");
+    if (jsonStart === -1) return null;
+    try {
+      const parsed = JSON.parse(match.details.slice(jsonStart));
+      return parsed && typeof parsed === "object" ? parsed : null;
+    } catch {
+      return null;
+    }
+  })();
 
   // Financial summation
   const totalContractsValue = client.contracts?.reduce((sum: number, c: any) => sum + (c.value || 0), 0) || 0;
@@ -217,65 +251,171 @@ export default function ClientDetail() {
     if (activeTab === "vault" && stepNumber === 5) return "current";
     
     // Fallback progress state
-    if (stepNumber === 1 && client.name && client.crNumber && client.vatNumber) return "completed";
+    if (stepNumber === 1 && client.name && (client.crNumber || client.vatNumber)) return "completed";
     if (stepNumber === 2 && (client.contacts?.length > 0)) return "completed";
     if (stepNumber === 3 && (client.rfqs?.length > 0)) return "completed";
     if (stepNumber === 4 && (client.contracts?.length > 0 || client.proposals?.length > 0)) return "completed";
     return "upcoming";
   };
 
-  const workflowSteps: WorkflowStep[] = [
-    {
-      id: "kyc",
-      stepNumber: 1,
-      label: "Partner registration",
-      title: "Partner registration",
-      subtitle: "Corporate and tax details",
-      description: "Corporate and tax details",
-      state: getStepState(1),
-      href: `/clients/${client.id}/edit?type=${partnerDirectoryType(client.type)}`
-    },
-    {
-      id: "contacts",
-      stepNumber: 2,
-      label: "Stakeholder Contacts",
-      title: "Stakeholder Contacts",
-      subtitle: "Authorized key personnel & focal points",
-      description: "Authorized key personnel & focal points",
-      state: getStepState(2),
-      onClick: () => setActiveTab("contacts")
-    },
-    {
-      id: "rfqs",
-      stepNumber: 3,
-      label: "Enquiries & RFQs",
-      title: "Enquiries & RFQs",
-      subtitle: "Commercial intake & tender requisitions",
-      description: "Commercial intake & tender requisitions",
-      state: getStepState(3),
-      onClick: () => setActiveTab("rfqs")
-    },
-    {
-      id: "proposals",
-      stepNumber: 4,
-      label: "Proposals & Contracts",
-      title: "Proposals & Contracts",
-      subtitle: "Bid estimations & binding contracts",
-      description: "Bid estimations & binding contracts",
-      state: getStepState(4),
-      onClick: () => setActiveTab("contracts")
-    },
-    {
-      id: "projects",
-      stepNumber: 5,
-      label: "Projects, POs & Billing",
-      title: "Projects, POs & Billing",
-      subtitle: "Execution stages & ZATCA clearance",
-      description: "Execution stages & ZATCA clearance",
-      state: getStepState(5),
-      onClick: () => setActiveTab("billing")
-    }
-  ];
+  const workflowSteps: WorkflowStep[] = isVendor
+    ? [
+        {
+          id: "vendor-application",
+          stepNumber: 1,
+          label: "Vendor Application & KYC",
+          title: "Vendor Application & KYC",
+          subtitle: "Tax KYC, supply categories & banking",
+          description: "Tax KYC, supply categories & banking",
+          state: getStepState(1),
+          href: editRoute,
+        },
+        {
+          id: "vendor-contacts",
+          stepNumber: 2,
+          label: "Supplier Contacts",
+          title: "Supplier Contacts",
+          subtitle: "Key account & dispatch liaisons",
+          description: "Key account & dispatch liaisons",
+          state: getStepState(2),
+          onClick: () => setActiveTab("contacts"),
+        },
+        {
+          id: "vendor-sourcing",
+          stepNumber: 3,
+          label: "Outbound Sourcing & Bids",
+          title: "Outbound Sourcing & Bids",
+          subtitle: "Vendor RFQs & quotation intake",
+          description: "Vendor RFQs & quotation intake",
+          state: getStepState(3),
+          onClick: () => setActiveTab("rfqs"),
+        },
+        {
+          id: "vendor-agreements",
+          stepNumber: 4,
+          label: "Supply Agreements & POs",
+          title: "Supply Agreements & POs",
+          subtitle: "Rate contracts & purchase orders",
+          description: "Rate contracts & purchase orders",
+          state: getStepState(4),
+          onClick: () => setActiveTab("contracts"),
+        },
+        {
+          id: "vendor-billing",
+          stepNumber: 5,
+          label: "GRN & Vendor Billing",
+          title: "GRN & Vendor Billing",
+          subtitle: "Goods receipt & AP settlement",
+          description: "Goods receipt & AP settlement",
+          state: getStepState(5),
+          onClick: () => setActiveTab("billing"),
+        },
+      ]
+    : isSubcontractor
+    ? [
+        {
+          id: "sub-prequalification",
+          stepNumber: 1,
+          label: "Subcontractor Prequalification",
+          title: "Subcontractor Prequalification",
+          subtitle: "MOMRAH grade, GOSI & HSE clearance",
+          description: "MOMRAH grade, GOSI & HSE clearance",
+          state: getStepState(1),
+          href: editRoute,
+        },
+        {
+          id: "sub-contacts",
+          stepNumber: 2,
+          label: "Site & HSE Contacts",
+          title: "Site & HSE Contacts",
+          subtitle: "Project manager & safety leads",
+          description: "Project manager & safety leads",
+          state: getStepState(2),
+          onClick: () => setActiveTab("contacts"),
+        },
+        {
+          id: "sub-tenders",
+          stepNumber: 3,
+          label: "Tender & Scope Packages",
+          title: "Tender & Scope Packages",
+          subtitle: "BOQ enquiries & technical bids",
+          description: "BOQ enquiries & technical bids",
+          state: getStepState(3),
+          onClick: () => setActiveTab("rfqs"),
+        },
+        {
+          id: "sub-award",
+          stepNumber: 4,
+          label: "Subcontract Award & Mobilization",
+          title: "Subcontract Award & Mobilization",
+          subtitle: "Executed subcontracts & site works",
+          description: "Executed subcontracts & site works",
+          state: getStepState(4),
+          onClick: () => setActiveTab("contracts"),
+        },
+        {
+          id: "sub-ipc",
+          stepNumber: 5,
+          label: "Progress IPCs & DLP Closeout",
+          title: "Progress IPCs & DLP Closeout",
+          subtitle: "Retention, IPC certificates & closeout",
+          description: "Retention, IPC certificates & closeout",
+          state: getStepState(5),
+          onClick: () => setActiveTab("billing"),
+        },
+      ]
+    : [
+        {
+          id: "kyc",
+          stepNumber: 1,
+          label: "Partner registration",
+          title: "Partner registration",
+          subtitle: "Corporate and tax details",
+          description: "Corporate and tax details",
+          state: getStepState(1),
+          href: editRoute
+        },
+        {
+          id: "contacts",
+          stepNumber: 2,
+          label: "Stakeholder Contacts",
+          title: "Stakeholder Contacts",
+          subtitle: "Authorized key personnel & focal points",
+          description: "Authorized key personnel & focal points",
+          state: getStepState(2),
+          onClick: () => setActiveTab("contacts")
+        },
+        {
+          id: "rfqs",
+          stepNumber: 3,
+          label: "Enquiries & RFQs",
+          title: "Enquiries & RFQs",
+          subtitle: "Commercial intake & tender requisitions",
+          description: "Commercial intake & tender requisitions",
+          state: getStepState(3),
+          onClick: () => setActiveTab("rfqs")
+        },
+        {
+          id: "proposals",
+          stepNumber: 4,
+          label: "Proposals & Contracts",
+          title: "Proposals & Contracts",
+          subtitle: "Bid estimations & binding contracts",
+          description: "Bid estimations & binding contracts",
+          state: getStepState(4),
+          onClick: () => setActiveTab("contracts")
+        },
+        {
+          id: "projects",
+          stepNumber: 5,
+          label: "Projects, POs & Billing",
+          title: "Projects, POs & Billing",
+          subtitle: "Execution stages & ZATCA clearance",
+          description: "Execution stages & ZATCA clearance",
+          state: getStepState(5),
+          onClick: () => setActiveTab("billing")
+        }
+      ];
 
   return (
     <div className="w-full space-y-6 animate-fade-in pb-16">
@@ -285,7 +425,7 @@ export default function ClientDetail() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <PageBreadcrumb items={[
           { label: "Sales & CRM", href: partnerDirectory },
-          { label: "Clients & Vendors", href: partnerDirectory },
+          { label: isVendorPartnerType(client.type) ? "Vendors & Suppliers" : "Clients", href: partnerDirectory },
           { label: client.name }
         ]} />
         <Link 
@@ -311,11 +451,12 @@ export default function ClientDetail() {
                 {client.code}
               </span>
               <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                resolveClientScope(client) === 'INTERNATIONAL' ? 'bg-sky-50 text-sky-700 border-sky-200/80' :
                 client.type === 'SUBCONTRACTOR' ? 'bg-amber-50 text-amber-800 border-amber-200/80' :
                 client.type === 'VENDOR' ? 'bg-slate-100 text-slate-700 border-slate-200' :
                 'bg-indigo-50 text-indigo-700 border-indigo-200/80'
               }`}>
-                {client.type || 'CLIENT'}
+                {formatClientTypeLabel(client.type, client.country)}
               </span>
               <StatusBadge 
                 status={client.status || "ACTIVE"}
@@ -336,26 +477,54 @@ export default function ClientDetail() {
         {/* Quick Action Buttons */}
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
           {canEdit && (
-            <Link to={`/clients/${client.id}/edit?type=${partnerDirectoryType(client.type)}`}>
+            <Link to={editRoute} data-testid="edit-partner-btn">
               <ActionButton variant="outline" icon={Edit}>
-                Edit Profile
+                {isVendor ? "Edit Vendor Application" : isSubcontractor ? "Edit Prequalification" : "Edit Profile"}
               </ActionButton>
             </Link>
           )}
 
           {!isArchived ? (
-            <>
-              <Link to={`/rfqs/new?clientId=${client.id}`}>
-                <ActionButton variant="primary" icon={PlusCircle}>
-                  New Enquiry
-                </ActionButton>
-              </Link>
-              <Link to={`/contracts/new?clientId=${client.id}`}>
-                <ActionButton variant="outline" icon={FileCheck2}>
-                  New Contract
-                </ActionButton>
-              </Link>
-            </>
+            isVendor ? (
+              <>
+                <Link to="/procurement">
+                  <ActionButton variant="primary" icon={ShoppingBag}>
+                    Procurement & POs
+                  </ActionButton>
+                </Link>
+                <Link to={`/rfqs/new?clientId=${client.id}`}>
+                  <ActionButton variant="outline" icon={PlusCircle}>
+                    Outbound RFQ
+                  </ActionButton>
+                </Link>
+              </>
+            ) : isSubcontractor ? (
+              <>
+                <Link to={`/contracts/new?clientId=${client.id}`}>
+                  <ActionButton variant="primary" icon={FileCheck2}>
+                    New Subcontract
+                  </ActionButton>
+                </Link>
+                <Link to="/projects">
+                  <ActionButton variant="outline" icon={HardHat}>
+                    Project Sites
+                  </ActionButton>
+                </Link>
+              </>
+            ) : (
+              <>
+                <Link to={`/rfqs/new?clientId=${client.id}`}>
+                  <ActionButton variant="primary" icon={PlusCircle}>
+                    New Enquiry
+                  </ActionButton>
+                </Link>
+                <Link to={`/contracts/new?clientId=${client.id}`}>
+                  <ActionButton variant="outline" icon={FileCheck2}>
+                    New Contract
+                  </ActionButton>
+                </Link>
+              </>
+            )
           ) : (
             <span className="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg">
               Account Archived (Read-Only)
@@ -429,11 +598,15 @@ export default function ClientDetail() {
       <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs">
         <div className="flex items-center justify-between gap-2 flex-wrap mb-3">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-slate-700">
-              Commercial Governance & Lifecycle
+            <span className="text-xs font-semibold text-slate-700" data-testid="partner-workflow-title">
+              {isVendor
+                ? "Vendor Supply Governance & Procurement Lifecycle"
+                : isSubcontractor
+                ? "Subcontractor Prequalification & Site Execution Lifecycle"
+                : "Commercial Governance & Lifecycle"}
             </span>
             <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-100">
-              Verified Dossier
+              {isVendor ? "Approved Vendor" : isSubcontractor ? "Prequalified Subcontractor" : "Verified Dossier"}
             </span>
           </div>
           <span className="text-xs font-medium text-slate-500">
@@ -517,8 +690,13 @@ export default function ClientDetail() {
                   <span className="text-slate-900 font-semibold block">{client.name}</span>
                 </div>
                 <div>
-                  <span className="text-slate-500 block text-xs font-medium mb-1">Partner Classification</span>
-                  <span className="text-slate-900 font-semibold block">{client.type}</span>
+                  <span className="text-slate-500 block text-xs font-medium mb-1">
+                    {isVendor ? "Vendor Classification" : isSubcontractor ? "Subcontractor Classification" : "Client Type"}
+                  </span>
+                  <span className="text-slate-900 font-semibold block">
+                    {formatClientTypeLabel(client.type, client.country)}
+                    {client.country ? ` (${client.country})` : ""}
+                  </span>
                 </div>
                 <div className="border-t border-slate-100 pt-4">
                   <span className="text-slate-500 block text-xs font-medium mb-1">Commercial Registry (CR) Code</span>
@@ -569,6 +747,176 @@ export default function ClientDetail() {
               </div>
             </div>
           </div>
+
+          {isVendor && (
+            <div
+              data-testid="vendor-application-profile-panel"
+              className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-5"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <Truck size={16} className="text-brand-purple" />
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Vendor Qualification & Supply Profile
+                  </h3>
+                </div>
+                {canEdit && (
+                  <Link
+                    to={editRoute}
+                    className="text-xs font-semibold text-brand-purple hover:underline"
+                  >
+                    Update Vendor Application
+                  </Link>
+                )}
+              </div>
+
+              {onboardingProfile ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 text-xs sm:text-sm">
+                  <div className="sm:col-span-2 lg:col-span-4">
+                    <span className="text-slate-500 block text-xs font-medium mb-1.5">Approved Supply Categories</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {Array.isArray(onboardingProfile.supplyCategories) && onboardingProfile.supplyCategories.length > 0 ? (
+                        onboardingProfile.supplyCategories.map((cat: string) => (
+                          <span
+                            key={cat}
+                            className="px-2.5 py-1 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100 text-xs font-semibold"
+                          >
+                            {cat}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-slate-500 text-xs">—</span>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-xs font-medium mb-1">Delivery / Fulfillment Mode</span>
+                    <span className="text-slate-900 font-semibold block">{onboardingProfile.deliveryMode || "—"}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-xs font-medium mb-1">Standard Lead Time</span>
+                    <span className="text-slate-900 font-mono font-semibold block">
+                      {onboardingProfile.leadTimeDays ? `${onboardingProfile.leadTimeDays} Days` : "—"}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-xs font-medium mb-1">Quality Certification</span>
+                    <span className="text-slate-900 font-semibold block">{onboardingProfile.qualityCertification || "—"}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-xs font-medium mb-1">Settlement Terms</span>
+                    <span className="text-slate-900 font-semibold block">{client.paymentTerms || "Net 30 Days"}</span>
+                  </div>
+                  {(onboardingProfile.bankName || onboardingProfile.iban) && (
+                    <>
+                      <div className="border-t border-slate-100 pt-3">
+                        <span className="text-slate-500 block text-xs font-medium mb-1">Beneficiary Bank</span>
+                        <span className="text-slate-900 font-semibold block">{onboardingProfile.bankName || "—"}</span>
+                      </div>
+                      <div className="border-t border-slate-100 pt-3 sm:col-span-2">
+                        <span className="text-slate-500 block text-xs font-medium mb-1">Settlement IBAN</span>
+                        <span className="text-slate-900 font-mono font-semibold block">{onboardingProfile.iban || "—"}</span>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  No vendor qualification dossier details recorded yet. Use "Update Vendor Application" to complete supply categories, delivery SLA, and banking settlement terms.
+                </p>
+              )}
+            </div>
+          )}
+
+          {isSubcontractor && (
+            <div
+              data-testid="subcontractor-prequalification-profile-panel"
+              className="bg-white p-5 sm:p-6 rounded-xl border border-brand-border shadow-xs space-y-5"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-100 pb-3">
+                <div className="flex items-center gap-2">
+                  <HardHat size={16} className="text-amber-600" />
+                  <h3 className="text-sm font-semibold text-slate-900">
+                    Subcontractor Prequalification, Licensing & HSE Dossier
+                  </h3>
+                </div>
+                {canEdit && (
+                  <Link
+                    to={editRoute}
+                    className="text-xs font-semibold text-brand-purple hover:underline"
+                  >
+                    Update Prequalification
+                  </Link>
+                )}
+              </div>
+
+              {onboardingProfile ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 text-xs sm:text-sm">
+                  <div className="sm:col-span-2 lg:col-span-4">
+                    <span className="text-slate-500 block text-xs font-medium mb-1.5">Prequalified Trade Disciplines</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {Array.isArray(onboardingProfile.tradeDisciplines) && onboardingProfile.tradeDisciplines.length > 0 ? (
+                        onboardingProfile.tradeDisciplines.map((trade: string) => (
+                          <span
+                            key={trade}
+                            className="px-2.5 py-1 rounded-md bg-amber-50 text-amber-800 border border-amber-200/80 text-xs font-semibold"
+                          >
+                            {trade}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-slate-500 text-xs">—</span>
+                      )}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-xs font-medium mb-1">MOMRAH / SCA Grade</span>
+                    <span className="text-slate-900 font-semibold block">{onboardingProfile.momrahGrade || "—"}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-xs font-medium mb-1">GOSI Registration</span>
+                    <span className="text-slate-900 font-mono font-semibold block">{onboardingProfile.gosiNumber || "—"}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-xs font-medium mb-1">Nitaqat Band</span>
+                    <span className="text-slate-900 font-semibold block">{onboardingProfile.nitaqatBand || "—"}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-xs font-medium mb-1">HSE Clearance</span>
+                    <span className="text-emerald-700 font-semibold block">
+                      {onboardingProfile.hseComplianceConfirmed ? "Verified" : "Pending"} ({onboardingProfile.hseStandard || "Standard"})
+                    </span>
+                  </div>
+                  <div className="border-t border-slate-100 pt-3">
+                    <span className="text-slate-500 block text-xs font-medium mb-1">Workforce Capacity</span>
+                    <span className="text-slate-900 font-mono font-semibold block">
+                      {onboardingProfile.workforceCapacity ? `${onboardingProfile.workforceCapacity} Personnel` : "—"}
+                    </span>
+                  </div>
+                  <div className="border-t border-slate-100 pt-3">
+                    <span className="text-slate-500 block text-xs font-medium mb-1">Mobilization SLA</span>
+                    <span className="text-slate-900 font-mono font-semibold block">
+                      {onboardingProfile.mobilizationDays ? `${onboardingProfile.mobilizationDays} Days` : "—"}
+                    </span>
+                  </div>
+                  <div className="border-t border-slate-100 pt-3">
+                    <span className="text-slate-500 block text-xs font-medium mb-1">IPC Retention & DLP</span>
+                    <span className="text-slate-900 font-mono font-semibold block">
+                      {onboardingProfile.retentionPct ?? 10}% Retention • {onboardingProfile.dlpMonths ?? 12} mo DLP
+                    </span>
+                  </div>
+                  <div className="border-t border-slate-100 pt-3">
+                    <span className="text-slate-500 block text-xs font-medium mb-1">Subcontract Billing Cycle</span>
+                    <span className="text-slate-900 font-semibold block">{client.paymentTerms || "Monthly Progress IPC"}</span>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-xs text-slate-500">
+                  No subcontractor prequalification dossier recorded yet. Use "Update Prequalification" to document MOMRAH classification, trade disciplines, HSE clearance, and IPC retention terms.
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
 

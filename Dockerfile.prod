@@ -16,10 +16,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
-# Copy package manifests, Prisma schema, and postinstall client-generator script for cache efficiency
+# Copy package manifests, Prisma schema, and postinstall/lockfile scripts for cache efficiency
 COPY package*.json ./
 COPY prisma ./prisma/
 COPY scripts/generate-postgres-client.ts ./scripts/generate-postgres-client.ts
+COPY scripts/check-lockfile-sync.ts ./scripts/check-lockfile-sync.ts
+
+# Verify lockfile matches package.json before installing locked dependencies
+RUN node --experimental-strip-types scripts/check-lockfile-sync.ts
 
 # Install exact dependencies (runs postinstall: prisma generate && tsx scripts/generate-postgres-client.ts --if-needed)
 ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true

@@ -1,5 +1,6 @@
 import { commercialEnquiryPayload, loadCommercialOptions } from "../lib/commercialFormData";
 import { ENQUIRY_CATEGORIES, PROJECT_DISCIPLINES, classificationError } from "../lib/enquiryClassification";
+import { formatClientTypeLabel, isClientEntityType, isVendorPartnerType } from "../lib/clientTypes";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams, Link, useSearchParams } from "react-router-dom";
 import { 
@@ -78,7 +79,7 @@ export default function RfqForm({ isEdit = false }: { isEdit?: boolean }) {
         setFormData({ title: '', clientId: selectedClientId, type: 'INBOUND', enquiryCategory: '', projectDiscipline: '', priority: 'Normal', status: 'Pending Review', submissionDeadline: '', description: '', requestedScope: '', notes: '' });
       }
       const client = clientList.find(item => item.id === selectedClientId);
-      if (client) setClientTypeFilter(client.type === 'VENDOR' ? 'VENDOR' : client.type === 'CLIENT' ? 'CLIENT' : 'ALL');
+      if (client) setClientTypeFilter(isVendorPartnerType(client.type) ? 'VENDOR' : 'CLIENT');
       setInitializedFor(initializationKey);
     })().catch(() => {
       if (active) setFormError('Failed to initialize commercial enquiry form. The selected partner could not be loaded.');
@@ -126,7 +127,8 @@ export default function RfqForm({ isEdit = false }: { isEdit?: boolean }) {
 
   const filteredClients = clients.filter((c) => {
     if (clientTypeFilter === "ALL") return true;
-    return c.type === clientTypeFilter;
+    if (clientTypeFilter === "VENDOR") return isVendorPartnerType(c.type) || c.type === "BOTH";
+    return isClientEntityType(c.type);
   });
 
   const rfqFormSteps: WorkflowStep[] = [
@@ -382,7 +384,7 @@ export default function RfqForm({ isEdit = false }: { isEdit?: boolean }) {
                 <option value="">— Choose Registered Corporate Partner —</option>
                 {filteredClients.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.name} ({c.code}) • {c.type}
+                    {c.name} ({c.code}) • {formatClientTypeLabel(c.type, c.country)}
                   </option>
                 ))}
               </select>

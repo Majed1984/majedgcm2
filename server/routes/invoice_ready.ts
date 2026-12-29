@@ -2,7 +2,7 @@ import { sendServerError } from "../lib/http-runtime";
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, parsePagination, paginationPrismaArgs, applyPaginationHeaders } from "../utils";
 
 const router = express.Router();
 
@@ -12,15 +12,18 @@ const router = express.Router();
       if (!hasPermission(role, "finance", "view")) {
         return res.status(403).json({ error: "Access denied" });
       }
-      const records = await prisma.invoiceReadyRecord.findMany({
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const rows = await prisma.invoiceReadyRecord.findMany({
         include: {
           client: true,
           Contract: true,
           Project: true,
           manpower_requirement: { include: { client: true } }
         },
-        orderBy: { createdAt: "desc" }
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
       });
+      const { items: records } = applyPaginationHeaders(res, rows, pagination.limit);
       const normalized = records.map(r => {
         const canonicalAmount = r.amount || r.billing_amount || r.total_billing || r.total_billable_amount || 0;
         const canonicalClientId = r.clientId || r.client_id || null;

@@ -1,7 +1,7 @@
 import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import express from "express";
 import { checkDocumentAccess, deriveDocumentClassification, personnelDocumentAccess } from "../services/document-access";
-import { prisma, generateCode, hasPermission, shouldMask, logAudit, withSerializableTransaction } from "../utils";
+import { prisma, generateCode, hasPermission, shouldMask, logAudit, withSerializableTransaction, parsePagination, paginationPrismaArgs, applyPaginationHeaders } from "../utils";
 import { documentStorage, documentMetadata, deletionPending, storageError, type StorageReference } from "../services/document-storage";
 import { MAX_DOCUMENT_BYTES } from "../../src/lib/document-policy";
 
@@ -385,10 +385,13 @@ router.delete("/:id", async (req, res) => {
       return res.status(403).json({ error: typeAccess.reason || "Access denied" });
     }
 
-    const items = await prisma.document.findMany({
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const rows = await prisma.document.findMany({
       where: { entityType, entityId },
-      orderBy: { createdAt: "desc" }
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...paginationPrismaArgs(pagination),
     });
+    const { items } = applyPaginationHeaders(res, rows, pagination.limit);
     const visible = await Promise.all(items.map(async doc => !deletionPending(doc) && checkDocumentAccess(role, doc).allowed && await personnelDocumentAccess(role, doc) ? sanitizeDocumentRecord(doc) : null));
     res.json(visible.filter(Boolean));
   });

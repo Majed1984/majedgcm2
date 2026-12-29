@@ -12,6 +12,9 @@ export default defineConfig(() => {
       rollupOptions: {
         output: {
           manualChunks(id) {
+            if (id.replace(/\\/g, '/').endsWith('/src/lib/apiError.ts')) {
+              return 'app-api-helpers';
+            }
             if (!id.includes('node_modules')) return undefined;
             if (id.includes('recharts') || id.includes('d3-') || id.includes('victory-vendor')) {
               return 'vendor-charts';

@@ -271,6 +271,11 @@
       "name": "20270106000000_native_schema_parity",
       "sha256": "78d12e75591faa4ba4307c4529ed703d0cf2f040df598011272b568b6bf354c4",
       "id": "M54"
+    },
+    {
+      "id": "M55",
+      "name": "20270107000000_journal_balance_trigger",
+      "sha256": "562afab7820c90573e0ba6b9ee151605fb57bdd43ed1b25c7ee705c06df05556"
     }
   ],
   "historicalMigrationCompatibility": {

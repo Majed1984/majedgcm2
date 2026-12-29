@@ -13,9 +13,14 @@ import {
   getSystemSettings,
   escapeHtml,
   withSerializableTransaction,
+  parsePagination,
+  paginationPrismaArgs,
+  applyPaginationHeaders,
+  parseBoundedDateRange,
 } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
+import { postJournalEntry } from "../services/journal-posting";
 import {
   createSalesOrderFromQuote,
   generateBackToBackPosFromSalesOrder,
@@ -75,20 +80,34 @@ router.get("/catalogue", async (req, res) => {
 
     const clientId = req.query.clientId ? String(req.query.clientId) : null;
     const priceListId = req.query.priceListId ? String(req.query.priceListId) : null;
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const materialWhere = { status: "ACTIVE", ...(req.query.channel === "pos" ? { sellingPrice: { gt: 0 } } : {}) };
 
-    const [items, warehouseStocks, priceListItems, clientOverrides] = await Promise.all([
+    const [rawItems, total] = await Promise.all([
       prisma.material.findMany({
-        where: { status: "ACTIVE", ...(req.query.channel === "pos" ? {sellingPrice:{gt:0}} : {}) },
-        orderBy: { code: "asc" },
+        where: materialWhere,
+        orderBy: [{ code: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
       }),
-      prisma.warehouseStock.findMany({ include: { warehouse: true } }),
-      priceListId
-        ? prisma.priceListItem.findMany({ where: { priceListId } })
-        : Promise.resolve([]),
-      clientId
-        ? prisma.clientPriceOverride.findMany({ where: { clientId } })
-        : Promise.resolve([]),
+      prisma.material.count({ where: materialWhere }),
     ]);
+    const { items } = applyPaginationHeaders(res, rawItems, pagination.limit, total);
+    const materialIds = items.map((i) => i.id);
+
+    const [warehouseStocks, priceListItems, clientOverrides] = materialIds.length > 0
+      ? await Promise.all([
+          prisma.warehouseStock.findMany({
+            where: { materialId: { in: materialIds } },
+            include: { warehouse: true },
+          }),
+          priceListId
+            ? prisma.priceListItem.findMany({ where: { priceListId, materialId: { in: materialIds } } })
+            : Promise.resolve([]),
+          clientId
+            ? prisma.clientPriceOverride.findMany({ where: { clientId, materialId: { in: materialIds } } })
+            : Promise.resolve([]),
+        ])
+      : [[], [], []];
 
     const plMap = new Map(priceListItems.map((p) => [p.materialId, p]));
     const overrideMap = new Map(clientOverrides.map((c) => [c.materialId, c]));
@@ -139,12 +158,18 @@ router.get("/price-lists", async (req, res) => {
     if (!hasPermission(role, "rfqs", "view") && !hasPermission(role, "finance", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const lists = await prisma.priceList.findMany({
-      include: {
-        items: { include: { material: true } },
-      },
-      orderBy: { createdAt: "desc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawLists, total] = await Promise.all([
+      prisma.priceList.findMany({
+        include: {
+          items: { include: { material: true } },
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.priceList.count(),
+    ]);
+    const { items: lists } = applyPaginationHeaders(res, rawLists, pagination.limit, total);
     res.json(maskEntity(lists, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to fetch price lists");
@@ -234,28 +259,34 @@ router.get("/orders", async (req, res) => {
     if (!hasPermission(role, "rfqs", "view") && !hasPermission(role, "finance", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const orders = await prisma.salesOrder.findMany({
-      include: {
-        client: true,
-        rfq: { select: { id: true, code: true, title: true, enquiryCategory: true } },
-        transaction: { select: { id: true, code: true, subject: true, status: true } },
-        proposal: true,
-        warehouse: true,
-        priceList: true,
-        items: {
-          include: {
-            material: true,
-            preferredVendor: { select: { id: true, code: true, name: true } },
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawOrders, total] = await Promise.all([
+      prisma.salesOrder.findMany({
+        include: {
+          client: true,
+          rfq: { select: { id: true, code: true, title: true, enquiryCategory: true } },
+          transaction: { select: { id: true, code: true, subject: true, status: true } },
+          proposal: true,
+          warehouse: true,
+          priceList: true,
+          items: {
+            include: {
+              material: true,
+              preferredVendor: { select: { id: true, code: true, name: true } },
+            },
           },
+          purchaseOrders: {
+            select: { id: true, code: true, status: true, deliveryMode: true, supplierName: true, totalAmount: true },
+          },
+          deliveryNotes: true,
+          invoices: true,
         },
-        purchaseOrders: {
-          select: { id: true, code: true, status: true, deliveryMode: true, supplierName: true, totalAmount: true },
-        },
-        deliveryNotes: true,
-        invoices: true,
-      },
-      orderBy: { createdAt: "desc" },
-    });
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.salesOrder.count(),
+    ]);
+    const { items: orders } = applyPaginationHeaders(res, rawOrders, pagination.limit, total);
     res.json(maskEntity(orders, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to list sales orders");
@@ -1051,16 +1082,22 @@ router.get("/delivery-notes", async (req, res) => {
     if (!hasPermission(role, "rfqs", "view") && !hasPermission(role, "materials", "view") && !hasPermission(role, "finance", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const notes = await prisma.deliveryNote.findMany({
-      include: {
-        salesOrder: true,
-        client: true,
-        warehouse: true,
-        items: { include: { material: true } },
-        invoices: true,
-      },
-      orderBy: { createdAt: "desc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawNotes, total] = await Promise.all([
+      prisma.deliveryNote.findMany({
+        include: {
+          salesOrder: true,
+          client: true,
+          warehouse: true,
+          items: { include: { material: true } },
+          invoices: true,
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.deliveryNote.count(),
+    ]);
+    const { items: notes } = applyPaginationHeaders(res, rawNotes, pagination.limit, total);
     res.json(maskEntity(notes, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to list delivery notes");
@@ -1291,27 +1328,18 @@ async function dispatchDeliveryNoteAtomic(deliveryNoteId: string, user: any, rol
       const cogsAcc = await tx.account.findUnique({ where: { code: "5010" } });
       const invAcc = await tx.account.findUnique({ where: { code: "1300" } });
       if (cogsAcc && invAcc) {
-        journalEntry = await tx.journalEntry.create({
-          data: {
-            code: jvCode,
-            entryDate,
-            description: `Cost of Goods Sold (COGS) for Delivery Note ${dn.code} (SO ${dn.salesOrder.code})`,
-            referenceType: "DELIVERY_NOTE",
-            referenceId: dn.id,
-            status: "POSTED",
-            totalDebit: totalCogs,
-            totalCredit: totalCogs,
-            lines: {
-              create: [
-                { accountId: cogsAcc.id, debit: totalCogs, credit: 0, description: `Debit COGS (5010) for ${dn.code}` },
-                { accountId: invAcc.id, debit: 0, credit: totalCogs, description: `Credit Inventory (1300) for ${dn.code}` },
-              ],
-            },
-          },
-          include: { lines: { include: { account: true } } },
+        journalEntry = await postJournalEntry(tx, {
+          code: jvCode,
+          entryDate,
+          description: `Cost of Goods Sold (COGS) for Delivery Note ${dn.code} (SO ${dn.salesOrder.code})`,
+          referenceType: "DELIVERY_NOTE",
+          referenceId: dn.id,
+          lines: [
+            { accountId: cogsAcc.id, debit: totalCogs, credit: 0, description: `Debit COGS (5010) for ${dn.code}` },
+            { accountId: invAcc.id, debit: 0, credit: totalCogs, description: `Credit Inventory (1300) for ${dn.code}` },
+          ],
+          actor: user || role,
         });
-        await tx.account.update({ where: { id: cogsAcc.id }, data: { balance: { increment: totalCogs } } });
-        await tx.account.update({ where: { id: invAcc.id }, data: { balance: { decrement: totalCogs } } });
       }
     }
 
@@ -1631,27 +1659,50 @@ router.get("/commissions", async (req, res) => {
     if (!hasPermission(role, "rfqs", "view") && !hasPermission(role, "finance", "view")) {
       return res.status(403).json({ error: "Access denied" });
     }
-    const orders = await prisma.salesOrder.findMany({
-      where: { status: { notIn: ["DRAFT", "CANCELLED"] } },
-      include: { client: { select: { name: true } } },
-      orderBy: { orderDate: "desc" },
-    });
+    const dateRange = parseBoundedDateRange(req.query as any, { maxDays: 366 });
+    if (dateRange.error) {
+      return res.status(400).json({ error: dateRange.error });
+    }
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const where: any = { status: { notIn: ["DRAFT", "CANCELLED"] } };
+    if (dateRange.startDate || dateRange.endDate) {
+      where.orderDate = {};
+      if (dateRange.startDate) where.orderDate.gte = dateRange.startDate;
+      if (dateRange.endDate) where.orderDate.lte = dateRange.endDate;
+    }
 
-    const bySalesperson: Record<string, { salesperson: string; orderCount: number; totalSalesNet: number; totalCommission: number }> = {};
-    for (const o of orders) {
-      const key = o.salespersonName || "Unassigned";
-      if (!bySalesperson[key]) {
-        bySalesperson[key] = { salesperson: key, orderCount: 0, totalSalesNet: 0, totalCommission: 0 };
-      }
-      bySalesperson[key].orderCount += 1;
-      bySalesperson[key].totalSalesNet = roundHalala(bySalesperson[key].totalSalesNet + o.subtotal);
-      bySalesperson[key].totalCommission = roundHalala(bySalesperson[key].totalCommission + o.commissionAmount);
+    const [grouped, rawOrders, total] = await Promise.all([
+      prisma.salesOrder.groupBy({
+        by: ["salespersonName"],
+        where,
+        _count: { _all: true },
+        _sum: { subtotal: true, commissionAmount: true },
+      }),
+      prisma.salesOrder.findMany({
+        where,
+        include: { client: { select: { name: true } } },
+        orderBy: [{ orderDate: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.salesOrder.count({ where }),
+    ]);
+    const { items: orders, nextCursor } = applyPaginationHeaders(res, rawOrders, pagination.limit, total);
+
+    const summaryMap = new Map<string, { salesperson: string; orderCount: number; totalSalesNet: number; totalCommission: number }>();
+    for (const g of grouped) {
+      const key = g.salespersonName || "Unassigned";
+      const prev = summaryMap.get(key) || { salesperson: key, orderCount: 0, totalSalesNet: 0, totalCommission: 0 };
+      prev.orderCount += g._count._all;
+      prev.totalSalesNet = roundHalala(prev.totalSalesNet + Number(g._sum.subtotal || 0));
+      prev.totalCommission = roundHalala(prev.totalCommission + Number(g._sum.commissionAmount || 0));
+      summaryMap.set(key, prev);
     }
 
     res.json(
       maskEntity(
         {
-          summary: Object.values(bySalesperson),
+          summary: Array.from(summaryMap.values()),
+          nextCursor,
           orders: orders.map((o) => ({
             id: o.id,
             code: o.code,

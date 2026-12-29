@@ -10,7 +10,7 @@ import path from "path";
 import fs from "fs";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, withSerializableTransaction, isUniqueConstraintViolation, roundHalala, formatAuditUser, getSystemSettings, isSameActor } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, ai, Type, withSerializableTransaction, isUniqueConstraintViolation, roundHalala, formatAuditUser, getSystemSettings, isSameActor, parsePagination, paginationPrismaArgs, applyPaginationHeaders } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generatePayslipHtml } from "../lib/templates/payslipPdfTemplate";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
@@ -26,7 +26,15 @@ router.use(companyPayrollRouter);
     const role = (req as any).user?.role;
     if (!hasPermission(role, "payroll", "view") || shouldMask(role, "payroll_salaries")) return res.status(403).json({ error: "Payroll salary clearance required" });
     try {
-      res.json(await prisma.groupTimesheet.findMany({ where: { status: "APPROVED", payroll_batch_source: { is: null } }, select: { id: true, code: true, status: true, period_start: true, period_end: true, worker_count: true, total_approved_regular_hours: true, total_approved_overtime_hours: true }, orderBy: [{ period_start: "asc" }, { id: "asc" }] }));
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const rows = await prisma.groupTimesheet.findMany({
+        where: { status: "APPROVED", payroll_batch_source: { is: null } },
+        select: { id: true, code: true, status: true, period_start: true, period_end: true, worker_count: true, total_approved_regular_hours: true, total_approved_overtime_hours: true },
+        orderBy: [{ period_start: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
+      });
+      const { items } = applyPaginationHeaders(res, rows, pagination.limit);
+      res.json(items);
     } catch (err) { sendServerError(res, req, err, "Unable to load approved payroll sources"); }
   });
 
@@ -37,12 +45,18 @@ router.use(companyPayrollRouter);
       return res.status(403).json({ error: "Access denied: Role cannot view payroll readiness." });
     }
     try {
+      const eligibleWorkerWhere = {
+        status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] },
+        payroll_eligibility: true,
+      };
       const [
         approvedTimesheetsPending,
         pendingLeaveRequests,
         pendingAdjustmentsCount,
         activeLoansCount,
-        activeWorkers,
+        activeWorkersCount,
+        missingIbanCount,
+        missingIbanSample,
       ] = await Promise.all([
         prisma.groupTimesheet.count({
           where: {
@@ -53,23 +67,33 @@ router.use(companyPayrollRouter);
         prisma.leaveRequest.count({ where: { status: "PENDING" } }),
         prisma.payrollAdjustment.count({ where: { status: "PENDING" } }),
         prisma.workerLoan.count({ where: { status: "ACTIVE", remainingBalance: { gt: 0 } } }),
+        prisma.worker.count({ where: eligibleWorkerWhere }),
+        prisma.worker.count({
+          where: {
+            ...eligibleWorkerWhere,
+            OR: [{ iban: null }, { iban: "" }],
+          },
+        }),
         prisma.worker.findMany({
-          where: { status: { notIn: ["TERMINATED", "INACTIVE", "EXITED", "ARCHIVED"] }, payroll_eligibility: true },
+          where: {
+            ...eligibleWorkerWhere,
+            OR: [{ iban: null }, { iban: "" }],
+          },
           select: { id: true, code: true, full_name: true, iban: true, bank_name: true },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          take: 10,
         }),
       ]);
-
-      const missingIbanWorkers = activeWorkers.filter((w) => !w.iban || String(w.iban).trim().length < 10);
 
       res.json({
         approvedTimesheetsPending,
         pendingLeaveRequests,
         pendingAdjustmentsCount,
         activeLoansCount,
-        activeWorkersCount: activeWorkers.length,
-        activeWorkersMissingIban: missingIbanWorkers.length,
-        missingIbanWorkers: shouldMask(role, "payroll_salaries") ? [] : missingIbanWorkers.slice(0, 10),
-        readyForRun: pendingLeaveRequests === 0 && missingIbanWorkers.length === 0,
+        activeWorkersCount,
+        activeWorkersMissingIban: missingIbanCount,
+        missingIbanWorkers: shouldMask(role, "payroll_salaries") ? [] : missingIbanSample,
+        readyForRun: pendingLeaveRequests === 0 && missingIbanCount === 0,
       });
     } catch (e: any) {
       sendServerError(res, req, e, "Failed to compute payroll readiness checklist");
@@ -112,7 +136,8 @@ router.use(companyPayrollRouter);
     if (!hasPermission(role, "payroll", "view")) {
       return res.status(403).json({ error: "Access denied." });
     }
-    const items = await prisma.payrollBatch.findMany({
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const rows = await prisma.payrollBatch.findMany({
       include: {
         companySources: !shouldMask(role, "payroll_salaries") ? { select: { workerId: true, period: true, activePeriod: true, reviewNote: true } } : false,
         payslips: { include: { worker: true } },
@@ -131,8 +156,10 @@ router.use(companyPayrollRouter);
           orderBy: { consumedAt: "asc" },
         },
       },
-      orderBy: { createdAt: "desc" }
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...paginationPrismaArgs(pagination),
     });
+    const { items } = applyPaginationHeaders(res, rows, pagination.limit);
     // Server-side recursive masking of sensitive wages, overtime rates, and allowances for restricted roles
     const isRestricted = shouldMask(role, "payroll_salaries");
     const processedItems = items.map(batch => {

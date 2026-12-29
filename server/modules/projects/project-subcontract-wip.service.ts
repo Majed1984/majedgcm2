@@ -9,6 +9,7 @@ import {
 import { lockProject, projectFault, finiteNumber, recalculateCosts, validDate } from "../../services/project-controls";
 import { projectOperation } from "../../services/project-operation";
 import { AccountingAutomationService } from "../../services/accounting-automation.service";
+import { postJournalEntry } from "../../services/journal-posting";
 import { computeProjectCostControlLedger } from "./project-cost-control.service";
 
 /**
@@ -477,35 +478,16 @@ export async function approveSubcontractIpc(projectId: string, ipcId: string, ac
       deltas.push({ accountId: subAdvAcc.id, delta: -ipc.advanceDeducted });
     }
 
-    const totalDebit = roundHalala(lines.reduce((s, l) => s + l.debit, 0));
-    const totalCredit = roundHalala(lines.reduce((s, l) => s + l.credit, 0));
-    if (Math.abs(totalDebit - totalCredit) >= 0.01) {
-      throw new Error(`Unbalanced Subcontractor IPC GL entry: Dr ${totalDebit} !== Cr ${totalCredit}`);
-    }
-
     const jvCode = await AccountingAutomationService.generateJvCode("JV-SUB", tx);
-    const jv = await tx.journalEntry.create({
-      data: {
-        code: jvCode,
-        entryDate,
-        description: `Subcontractor IPC ${ipc.code} (${ipc.subcontract.code}) for Project ${project.code}`,
-        referenceType: "SUBCONTRACT_IPC",
-        referenceId: ipc.id,
-        status: "POSTED",
-        totalDebit,
-        totalCredit,
-        lines: { create: lines },
-      },
-      include: { lines: { include: { account: true } } },
+    const jv = await postJournalEntry(tx, {
+      code: jvCode,
+      entryDate,
+      description: `Subcontractor IPC ${ipc.code} (${ipc.subcontract.code}) for Project ${project.code}`,
+      referenceType: "SUBCONTRACT_IPC",
+      referenceId: ipc.id,
+      lines,
+      actor,
     });
-
-    for (const d of deltas) {
-      if (Math.abs(d.delta) < 0.0001) continue;
-      await tx.account.update({
-        where: { id: d.accountId },
-        data: { balance: { increment: roundHalala(d.delta) } },
-      });
-    }
 
     const approvedIpc = await tx.subcontractIpc.update({
       where: { id: ipc.id },
@@ -764,36 +746,16 @@ export async function runProjectWipRecognition(projectId: string, body: any, act
         });
       }
 
-      const totalDebit = roundHalala(jvLines.reduce((s, l) => s + l.debit, 0));
-      const totalCredit = roundHalala(jvLines.reduce((s, l) => s + l.credit, 0));
-      if (Math.abs(totalDebit - totalCredit) >= 0.01) {
-        throw new Error(`Unbalanced WIP GL entry: Dr ${totalDebit} !== Cr ${totalCredit}`);
-      }
       const jvCode = await AccountingAutomationService.generateJvCode("JV-WIP", tx);
-      journalEntry = await tx.journalEntry.create({
-        data: {
-          code: jvCode,
-          entryDate,
-          description: `IFRS 15 PoC WIP Incremental Adjustment (${periodMonth}) for ${project.code} [Cumul: ${rawDelta.toFixed(2)}, Prior: ${priorSignedWip.toFixed(2)}]`,
-          referenceType: "PROJECT_WIP",
-          referenceId: `${projectId}-${periodMonth}`,
-          status: "POSTED",
-          totalDebit,
-          totalCredit,
-          lines: { create: jvLines },
-        },
-        include: { lines: { include: { account: true } } },
+      journalEntry = await postJournalEntry(tx, {
+        code: jvCode,
+        entryDate,
+        description: `IFRS 15 PoC WIP Incremental Adjustment (${periodMonth}) for ${project.code} [Cumul: ${rawDelta.toFixed(2)}, Prior: ${priorSignedWip.toFixed(2)}]`,
+        referenceType: "PROJECT_WIP",
+        referenceId: `${projectId}-${periodMonth}`,
+        lines: jvLines,
+        actor,
       });
-
-      if (assetChange !== 0) {
-        await tx.account.update({ where: { id: unbilledAcc.id }, data: { balance: { increment: assetChange } } });
-      }
-      if (liabChange !== 0) {
-        await tx.account.update({ where: { id: overbillAcc.id }, data: { balance: { increment: liabChange } } });
-      }
-      if (incrementalDelta !== 0) {
-        await tx.account.update({ where: { id: revAcc.id }, data: { balance: { increment: incrementalDelta } } });
-      }
     }
 
     const runCode = await generateCode("WIP", "projects", undefined, tx);

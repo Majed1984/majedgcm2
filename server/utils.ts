@@ -1161,15 +1161,15 @@ export const ProposalUpdateSchema = z.object({
 
 
 export const InvoiceRequestUpdateSchema = z.object({
-  status: z.string().optional(),
-  description: z.string().optional()
-}).passthrough();
+  status: z.enum(["DRAFT", "PENDING", "SUBMITTED", "APPROVED", "CERTIFIED", "REJECTED", "INVOICED", "CANCELLED"]).optional(),
+  description: z.string().trim().max(4000).optional()
+}).strict();
 
 export const PurchaseOrderUpdateSchema = z.object({
-  supplierName: z.string().optional(),
-  status: z.string().optional(),
-  totalAmount: z.number().optional()
-}).passthrough();
+  supplierName: z.string().trim().min(1).max(200).optional(),
+  status: z.enum(["DRAFT", "PENDING_APPROVAL", "APPROVED", "ORDERED", "ISSUED", "GRN_PENDING", "PARTIALLY_RECEIVED", "RECEIVED", "COMPLETED", "REJECTED", "CANCELLED"]).optional(),
+  totalAmount: z.number().finite().min(0).max(1_000_000_000_000).optional()
+}).strict();
 
 export const ContractUpdateSchema = z.object({
   title: z.string().optional(),
@@ -1314,3 +1314,182 @@ export function checkTransition(entity: string, currentStatus: string, nextStatu
   const allowed = VALID_TRANSITIONS[entity]?.[currentStatus];
   return allowed ? allowed.includes(nextStatus) : false;
 }
+
+export interface PaginationOptions {
+  defaultLimit?: number;
+  maxLimit?: number;
+}
+
+export interface ParsedPagination {
+  limit: number;
+  take: number;
+  skip?: number;
+  cursor?: { id: string };
+  page?: number;
+}
+
+export function parsePagination(
+  req: express.Request,
+  options: PaginationOptions = {}
+): ParsedPagination {
+  const defaultLimit = options.defaultLimit ?? 100;
+  const maxLimit = options.maxLimit ?? 500;
+  const rawLimit = req.query.limit ?? req.query.take ?? req.query.pageSize;
+  const parsedLimit =
+    rawLimit !== undefined && rawLimit !== ""
+      ? parseInt(String(rawLimit), 10)
+      : defaultLimit;
+  const limit = Number.isFinite(parsedLimit)
+    ? Math.min(maxLimit, Math.max(1, parsedLimit))
+    : defaultLimit;
+
+  const rawCursor = typeof req.query.cursor === "string" ? req.query.cursor.trim() : "";
+  if (rawCursor) {
+    return {
+      limit,
+      take: limit + 1,
+      skip: 1,
+      cursor: { id: rawCursor },
+    };
+  }
+
+  const rawPage = req.query.page !== undefined ? parseInt(String(req.query.page), 10) : NaN;
+  const rawOffset =
+    req.query.offset !== undefined
+      ? parseInt(String(req.query.offset), 10)
+      : req.query.skip !== undefined
+      ? parseInt(String(req.query.skip), 10)
+      : NaN;
+
+  if (Number.isFinite(rawPage) && rawPage >= 1) {
+    return {
+      limit,
+      take: limit + 1,
+      skip: (rawPage - 1) * limit,
+      page: rawPage,
+    };
+  }
+  if (Number.isFinite(rawOffset) && rawOffset >= 0) {
+    return {
+      limit,
+      take: limit + 1,
+      skip: rawOffset,
+    };
+  }
+  return {
+    limit,
+    take: limit + 1,
+  };
+}
+
+export function paginationPrismaArgs(p: ParsedPagination): {
+  take: number;
+  skip?: number;
+  cursor?: { id: string };
+} {
+  return {
+    take: p.take,
+    ...(p.skip !== undefined ? { skip: p.skip } : {}),
+    ...(p.cursor ? { cursor: p.cursor } : {}),
+  };
+}
+
+export function applyPaginationHeaders<T extends { id?: string | null }>(
+  res: express.Response,
+  rows: T[],
+  limit: number,
+  total?: number
+): { items: T[]; nextCursor: string | null } {
+  const hasMore = rows.length > limit;
+  const items = hasMore ? rows.slice(0, limit) : rows;
+  const lastId = items.length > 0 ? items[items.length - 1]?.id : null;
+  const nextCursor = hasMore && lastId ? String(lastId) : null;
+  if (nextCursor) {
+    res.setHeader("X-Next-Cursor", nextCursor);
+  }
+  if (typeof total === "number") {
+    res.setHeader("X-Total-Count", String(total));
+  }
+  res.setHeader("X-Page-Limit", String(limit));
+  res.setHeader(
+    "Access-Control-Expose-Headers",
+    "X-Next-Cursor, X-Total-Count, X-Page-Limit"
+  );
+  return { items, nextCursor };
+}
+
+export function parseBoundedDateRange(
+  query: Record<string, any>,
+  options: { maxDays?: number; requireRange?: boolean } = {}
+): {
+  startDate: Date | null;
+  endDate: Date | null;
+  error?: string;
+} {
+  const maxDays = options.maxDays ?? 366;
+  const rawFrom = query?.startDate ?? query?.from ?? query?.dateFrom;
+  const rawTo = query?.endDate ?? query?.to ?? query?.dateTo ?? query?.asOf;
+
+  let startDate: Date | null = null;
+  let endDate: Date | null = null;
+
+  if (rawFrom !== undefined && String(rawFrom).trim() !== "") {
+    const parsed = new Date(String(rawFrom));
+    if (Number.isNaN(parsed.getTime())) {
+      return { startDate: null, endDate: null, error: "Invalid startDate parameter." };
+    }
+    startDate = parsed;
+  }
+  if (rawTo !== undefined && String(rawTo).trim() !== "") {
+    const parsed = new Date(String(rawTo));
+    if (Number.isNaN(parsed.getTime())) {
+      return { startDate: null, endDate: null, error: "Invalid endDate parameter." };
+    }
+    if (/^\d{4}-\d{2}-\d{2}$/.test(String(rawTo).trim())) {
+      parsed.setHours(23, 59, 59, 999);
+    }
+    endDate = parsed;
+  }
+
+  if (options.requireRange && (!startDate || !endDate)) {
+    return {
+      startDate: null,
+      endDate: null,
+      error: "Both startDate and endDate query parameters are required.",
+    };
+  }
+
+  if (startDate && endDate) {
+    if (endDate.getTime() < startDate.getTime()) {
+      return { startDate: null, endDate: null, error: "endDate must be on or after startDate." };
+    }
+    const diffDays = (endDate.getTime() - startDate.getTime()) / (24 * 60 * 60 * 1000);
+    if (diffDays > maxDays) {
+      return {
+        startDate: null,
+        endDate: null,
+        error: `Date range cannot exceed ${maxDays} days.`,
+      };
+    }
+  }
+
+  return { startDate, endDate };
+}
+
+export function formatZodValidationError(error: z.ZodError): {
+  error: string;
+  fieldErrors: Record<string, string[]>;
+} {
+  const fieldErrors: Record<string, string[]> = {};
+  for (const issue of error.issues) {
+    const path = issue.path.length > 0 ? issue.path.join(".") : "_root";
+    if (!fieldErrors[path]) fieldErrors[path] = [];
+    fieldErrors[path].push(issue.message);
+  }
+  const firstEntry = Object.entries(fieldErrors)[0];
+  const summary = firstEntry
+    ? `Validation failed for '${firstEntry[0]}': ${firstEntry[1][0]}`
+    : "Validation failed";
+  return { error: summary, fieldErrors };
+}
+

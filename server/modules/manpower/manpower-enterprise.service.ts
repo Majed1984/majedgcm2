@@ -8,6 +8,7 @@ import {
   getSystemSettings,
 } from "../../utils";
 import { AccountingAutomationService } from "../../services/accounting-automation.service";
+import { postJournalEntry } from "../../services/journal-posting";
 import { calculateSaudiEosb, calculateSaudiGosi, calculateLeaveSalary } from "../../services/saudi-payroll-engine";
 import { recalculateCosts } from "../../services/project-controls";
 import { generatePdfFromHtml } from "../../lib/pdfGenerator";
@@ -251,24 +252,15 @@ export async function accrueSubcontractedTimesheet(timesheetId: string, actor: a
         },
       ];
 
-      const jv = await tx.journalEntry.create({
-        data: {
-          code: jvCode,
-          entryDate,
-          referenceType: "MANPOWER_VENDOR_ACCRUAL",
-          referenceId: `${ts.id}:${vendorId}`,
-          description: `Outsourced Manpower AP Accrual — ${vendor.name} (${ts.code})`,
-          status: "POSTED",
-          totalDebit: grossAmount,
-          totalCredit: grossAmount,
-          lines: { create: jvLines },
-        },
-        include: { lines: { include: { account: true } } },
+      const jv = await postJournalEntry(tx, {
+        code: jvCode,
+        entryDate,
+        referenceType: "MANPOWER_VENDOR_ACCRUAL",
+        referenceId: `${ts.id}:${vendorId}`,
+        description: `Outsourced Manpower AP Accrual — ${vendor.name} (${ts.code})`,
+        lines: jvLines,
+        actor,
       });
-
-      await applyAccountDelta(tx, accCogs.id, accCogs.type, g.subtotal, 0);
-      if (vatAmount > 0) await applyAccountDelta(tx, accInputVat.id, accInputVat.type, vatAmount, 0);
-      await applyAccountDelta(tx, accAp.id, accAp.type, 0, grossAmount);
 
       const accrual = await tx.manpowerVendorAccrual.create({
         data: {
@@ -459,38 +451,28 @@ export async function createAndPayGosiRemittance(body: any, actor: any) {
     const jvCode = await AccountingAutomationService.generateJvCode("JV-GOSI", tx);
     const actorLabel = formatAuditUser(actor);
 
-    const jv = await tx.journalEntry.create({
-      data: {
-        code: jvCode,
-        entryDate,
-        referenceType: "GOSI_REMITTANCE",
-        referenceId: periodMonth,
-        description: `GOSI Monthly Statutory Remittance (${periodMonth})${sadadReference ? ` | SADAD ${sadadReference}` : ""}`,
-        status: "POSTED",
-        totalDebit: totalAmount,
-        totalCredit: totalAmount,
-        lines: {
-          create: [
-            {
-              accountId: accGosi.id,
-              description: `Clear GOSI Payable for ${periodMonth} (Emp ${employeeShare.toFixed(2)} + Empr ${employerShare.toFixed(2)})`,
-              debit: totalAmount,
-              credit: 0,
-            },
-            {
-              accountId: accCash.id,
-              description: `GOSI SADAD Payment (${periodMonth})`,
-              debit: 0,
-              credit: totalAmount,
-            },
-          ],
+    const jv = await postJournalEntry(tx, {
+      code: jvCode,
+      entryDate,
+      referenceType: "GOSI_REMITTANCE",
+      referenceId: periodMonth,
+      description: `GOSI Monthly Statutory Remittance (${periodMonth})${sadadReference ? ` | SADAD ${sadadReference}` : ""}`,
+      lines: [
+        {
+          accountId: accGosi.id,
+          description: `Clear GOSI Payable for ${periodMonth} (Emp ${employeeShare.toFixed(2)} + Empr ${employerShare.toFixed(2)})`,
+          debit: totalAmount,
+          credit: 0,
         },
-      },
-      include: { lines: { include: { account: true } } },
+        {
+          accountId: accCash.id,
+          description: `GOSI SADAD Payment (${periodMonth})`,
+          debit: 0,
+          credit: totalAmount,
+        },
+      ],
+      actor,
     });
-
-    await applyAccountDelta(tx, accGosi.id, accGosi.type, totalAmount, 0);
-    await applyAccountDelta(tx, accCash.id, accCash.type, 0, totalAmount);
 
     if (ba && bankAccountId) {
       await tx.bankAccount.update({
@@ -765,25 +747,15 @@ export async function payFinalSettlement(settlementId: string, body: any, actor:
         });
       }
 
-      jv = await tx.journalEntry.create({
-        data: {
-          code: jvCode,
-          entryDate,
-          referenceType: "FINAL_SETTLEMENT",
-          referenceId: s.id,
-          description: `Employee Final Settlement ${s.code} — ${s.worker.full_name}`,
-          status: "POSTED",
-          totalDebit,
-          totalCredit: roundHalala(loanCredit + cashCredit),
-          lines: { create: lines },
-        },
-        include: { lines: { include: { account: true } } },
+      jv = await postJournalEntry(tx, {
+        code: jvCode,
+        entryDate,
+        referenceType: "FINAL_SETTLEMENT",
+        referenceId: s.id,
+        description: `Employee Final Settlement ${s.code} — ${s.worker.full_name}`,
+        lines,
+        actor,
       });
-
-      if (eosbDebit > 0) await applyAccountDelta(tx, accEosb.id, accEosb.type, eosbDebit, 0);
-      if (leaveAndWagesDebit > 0) await applyAccountDelta(tx, accCogs.id, accCogs.type, leaveAndWagesDebit, 0);
-      if (loanCredit > 0) await applyAccountDelta(tx, accLoans.id, accLoans.type, 0, loanCredit);
-      if (cashCredit > 0) await applyAccountDelta(tx, accCash.id, accCash.type, 0, cashCredit);
     }
 
     // Offset active worker loans atomically

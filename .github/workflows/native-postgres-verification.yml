@@ -38,6 +38,13 @@ jobs:
           node-version: "22"
           cache: "npm"
 
+      - name: Lockfile in sync
+        run: |
+          set -e
+          npm ci --dry-run --ignore-scripts
+          npm ls --package-lock-only --all > /dev/null
+          node --experimental-strip-types scripts/check-lockfile-sync.ts
+
       - name: Install locked dependencies
         run: npm ci
 
@@ -113,6 +120,13 @@ jobs:
           node-version: "22"
           cache: "npm"
 
+      - name: Lockfile in sync
+        run: |
+          set -e
+          npm ci --dry-run --ignore-scripts
+          npm ls --package-lock-only --all > /dev/null
+          node --experimental-strip-types scripts/check-lockfile-sync.ts
+
       - name: Install locked dependencies
         run: npm ci
 
@@ -181,6 +195,14 @@ jobs:
         with:
           name: ${{ inputs.historical_m7_artifact_name }}
           path: ${{ runner.temp }}/historical-m7
+
+      - name: Lockfile in sync
+        if: ${{ steps.historical_m7.outputs.available != 'false' }}
+        run: |
+          set -e
+          npm ci --dry-run --ignore-scripts
+          npm ls --package-lock-only --all > /dev/null
+          node --experimental-strip-types scripts/check-lockfile-sync.ts
 
       - name: Install locked dependencies (when historical M7 input is present)
         if: ${{ steps.historical_m7.outputs.available != 'false' }}
@@ -253,6 +275,12 @@ jobs:
         with:
           node-version: '22'
           cache: npm
+      - name: Lockfile in sync
+        run: |
+          set -e
+          npm ci --dry-run --ignore-scripts
+          npm ls --package-lock-only --all > /dev/null
+          node --experimental-strip-types scripts/check-lockfile-sync.ts
       - run: npm ci
       - name: Verify Prisma schema parity (prisma migrate diff --exit-code)
         env:

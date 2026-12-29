@@ -11,6 +11,7 @@ import fs from "fs";
 import { spawn, ChildProcess } from "child_process";
 import rateLimit from "express-rate-limit";
 import { prisma, notificationsRouter, authenticateToken, startConsumedTokenCleanupScheduler, stopConsumedTokenCleanupScheduler } from "./server/utils";
+import { initializeDatabasePragmas } from "./server/db";
 import rbacRouter from "./server/routes/rbac";
 import invoice_readyRouter from "./server/routes/invoice_ready";
 import documentsRouter from "./server/routes/documents";
@@ -400,6 +401,7 @@ async function triggerDemoSeedIfEmpty(): Promise<void> {
 }
 
 async function initializeServerServices(): Promise<void> {
+  await initializeDatabasePragmas();
   await AccountingAutomationService.ensureChartOfAccounts();
   if (process.env.NODE_ENV !== "production") {
     await ensureDefaultUsers();

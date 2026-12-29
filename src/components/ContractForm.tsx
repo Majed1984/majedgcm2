@@ -1,5 +1,6 @@
 import { hasPermission } from "../lib/erp-engines";
 import { useSessionRole } from "../lib/roleContext";
+import { isClientEntityType, isVendorPartnerType } from "../lib/clientTypes";
 import React, { useState, useEffect } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { 
@@ -66,7 +67,7 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
           });
           const client = (Array.isArray(res.data) ? res.data : []).find((c: any) => c.id === cRes.data.clientId);
           if (client) {
-            setClientTypeFilter(["VENDOR", "SUBCONTRACTOR"].includes(client.type) ? "VENDOR" : "CLIENT");
+            setClientTypeFilter(isVendorPartnerType(client.type) ? "VENDOR" : "CLIENT");
           }
           setLoading(false);
         }).catch((err) => {
@@ -287,9 +288,9 @@ export default function ContractForm({ isEdit = false }: { isEdit?: boolean }) {
                   .filter((c) => {
                     const t = c.type || "CLIENT";
                     if (clientTypeFilter === "VENDOR") {
-                      return ["VENDOR", "SUBCONTRACTOR", "BOTH"].includes(t);
+                      return isVendorPartnerType(t) || t === "BOTH";
                     }
-                    return ["CLIENT", "BOTH", "Corporate", "Government", "Individual"].includes(t);
+                    return isClientEntityType(t);
                   })
                   .map((c) => (
                     <option key={c.id} value={c.id}>

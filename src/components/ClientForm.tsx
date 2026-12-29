@@ -1,12 +1,13 @@
 import { hasPermission } from "../lib/erp-engines";
 import { useSessionRole } from "../lib/roleContext";
 import { partnerDirectoryType } from "../lib/navigation";
+import { CLIENT_TYPE_OPTIONS, isVendorPartnerType, resolveClientScope } from "../lib/clientTypes";
 import React, { useState, useEffect } from "react";
 import { useNavigate, useParams, Link, useSearchParams } from "react-router-dom";
 import { 
   Building2, ArrowLeft, Save, ShieldCheck, 
   AlertTriangle, UserCheck, CreditCard, MapPin, 
-  Phone, Mail, Hash, FileText 
+  Phone, Mail, Hash, FileText, Globe
 } from "lucide-react";
 import axios from "axios";
 import { 
@@ -27,7 +28,8 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
     if (finance) axios.get("/api/clients/finance/collectors").then(r => setCollectors(r.data)).catch(() => setCollectors([]));
   }, [finance]);
   const [searchParams] = useSearchParams();
-  const initialType = searchParams.get("type") || "CLIENT";
+  const requestedType = (searchParams.get("type") || "").toUpperCase();
+  const initialType = requestedType === "INTERNATIONAL" ? "INTERNATIONAL" : "LOCAL";
   
   const [formData, setFormData] = useState({
     name: "",
@@ -39,12 +41,14 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
     status: "ACTIVE",
     // Extended operational & credit control fields
     address: "",
-    city: "Riyadh",
+    city: initialType === "INTERNATIONAL" ? "" : "Riyadh",
+    country: initialType === "INTERNATIONAL" ? "" : "SA",
     paymentTerms: "Net 30 Days",
     creditUnlimited: false, collectorUserId: "",
     creditLimit: "500000",
     accountManager: "Commercial Director"
   });
+  const [loadedLegacyType, setLoadedLegacyType] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
@@ -52,20 +56,29 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
   const [formError, setFormError] = useState<string | null>(null);
   const [ignoreDuplicates, setIgnoreDuplicates] = useState(false);
 
+  const SAUDI_CITIES = ["Riyadh", "Jeddah", "Dammam", "Jubail", "Yanbu", "Neom"];
+
   useEffect(() => {
     if (isEdit && id) {
       axios.get(`/api/clients/${id}`)
         .then((res) => {
+          const rawType = res.data.type || "CLIENT";
+          const isLegacyVendor = isVendorPartnerType(rawType) || rawType === "BOTH";
+          const resolvedType = isLegacyVendor
+            ? rawType
+            : resolveClientScope(res.data) || "LOCAL";
+          setLoadedLegacyType(isLegacyVendor ? rawType : null);
           setFormData({
             name: res.data.name || "",
-            type: res.data.type || "CLIENT",
+            type: resolvedType,
             email: res.data.email || "",
             phone: res.data.phone || "",
             vatNumber: res.data.vatNumber || "",
             crNumber: res.data.crNumber || "",
             status: res.data.status || "ACTIVE",
-            address: res.data.address || "King Fahd Road, Business District",
-            city: res.data.city || "Riyadh",
+            address: res.data.address || res.data.street || "",
+            city: res.data.city || (resolvedType === "INTERNATIONAL" ? "" : "Riyadh"),
+            country: res.data.country || (resolvedType === "INTERNATIONAL" ? "" : "SA"),
             paymentTerms: res.data.paymentTerms || "Net 30 Days",
             creditUnlimited: res.data.creditUnlimited === true, collectorUserId: res.data.collectorUserId || "",
             creditLimit:
@@ -78,15 +91,31 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
         })
         .catch((err) => {
           console.warn(err);
-          setFormError(err.response?.data?.error || "Failed to load partner profile for editing");
+          setFormError(err.response?.data?.error || "Failed to load client profile for editing");
           setLoading(false);
         });
     }
   }, [isEdit, id]);
 
+  const isInternational = formData.type === "INTERNATIONAL";
+
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
-    if (e.target.name === "vatNumber" || e.target.name === "crNumber") {
+    const { name, value } = e.target;
+    if (name === "type") {
+      setFormData((prev) => ({
+        ...prev,
+        type: value,
+        country: value === "INTERNATIONAL" ? (prev.country === "SA" ? "" : prev.country) : "SA",
+        city:
+          value === "INTERNATIONAL"
+            ? SAUDI_CITIES.includes(prev.city) ? "" : prev.city
+            : prev.city || "Riyadh",
+      }));
+      setFormError(null);
+      return;
+    }
+    setFormData({ ...formData, [name]: value });
+    if (name === "vatNumber" || name === "crNumber") {
       setDuplicateWarning(null);
       setFormError(null);
     }
@@ -100,15 +129,29 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
 
     const trimmedVat = formData.vatNumber.trim();
     const trimmedCr = formData.crNumber.trim();
-    if (trimmedVat && !/^3\d{13}3$/.test(trimmedVat)) {
-      setFormError("Invalid Saudi VAT Number. Must be 15 digits starting and ending with '3' (e.g. 310123456700003).");
-      setSaving(false);
-      return;
-    }
-    if (trimmedCr && !/^\d{10}$/.test(trimmedCr)) {
-      setFormError("Invalid Commercial Registration (CR) Number. Saudi CR must be exactly 10 digits.");
-      setSaving(false);
-      return;
+    const trimmedCountry = formData.country.trim();
+    if (isInternational) {
+      if (trimmedVat && !/^[A-Za-z0-9\-/.\s]{2,40}$/.test(trimmedVat)) {
+        setFormError("Invalid international Tax / VAT Number. Use 2 to 40 letters, digits, or standard separators.");
+        setSaving(false);
+        return;
+      }
+      if (trimmedCr && !/^[A-Za-z0-9\-/.\s]{2,40}$/.test(trimmedCr)) {
+        setFormError("Invalid international Registration / CR Number. Use 2 to 40 letters, digits, or standard separators.");
+        setSaving(false);
+        return;
+      }
+    } else {
+      if (trimmedVat && !/^3\d{13}3$/.test(trimmedVat)) {
+        setFormError("Invalid Saudi VAT Number. Must be 15 digits starting and ending with '3' (e.g. 310123456700003).");
+        setSaving(false);
+        return;
+      }
+      if (trimmedCr && !/^\d{10}$/.test(trimmedCr)) {
+        setFormError("Invalid Commercial Registration (CR) Number. Saudi CR must be exactly 10 digits.");
+        setSaving(false);
+        return;
+      }
     }
 
     try {
@@ -122,7 +165,7 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
         crNumber: trimmedCr,
         street: (formData as any).address?.trim() || (formData as any).street?.trim() || undefined,
         city: (formData as any).city?.trim() || undefined,
-        country: (formData as any).country?.trim() || "SA",
+        country: isInternational ? trimmedCountry || undefined : trimmedCountry || "SA",
         postalZone: (formData as any).postalCode?.trim() || (formData as any).postalZone?.trim() || undefined,
         buildingNumber: (formData as any).buildingNumber?.trim() || undefined,
         creditLimit: Number(String((formData as any).creditLimit ?? "0").replace(/,/g, "")) || 0,
@@ -232,8 +275,8 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
         <div className="min-w-0">
           <PageBreadcrumb items={[
             { label: "Sales & CRM", href: `/clients?type=${partnerDirectoryType(formData.type)}` },
-            { label: "Clients & Vendors", href: `/clients?type=${partnerDirectoryType(formData.type)}` },
-            { label: isEdit ? "Edit Partner Dossier" : "Register New Partner" }
+            { label: isVendorPartnerType(formData.type) ? "Vendors & Suppliers" : "Clients", href: `/clients?type=${partnerDirectoryType(formData.type)}` },
+            { label: isEdit ? "Edit Client Profile" : "Register New Client" }
           ]} />
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
@@ -241,10 +284,10 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
             </div>
             <div className="min-w-0">
               <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
-                {isEdit ? "Edit Partner Dossier" : "Register New Commercial Partner"}
+                {isEdit ? "Edit Client Profile" : "Register New Client"}
               </h1>
               <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                Define corporate tax registration, legal classification, payment terms, and communication channels.
+                Define local or international client classification, tax registration, payment terms, and communication channels.
               </p>
             </div>
           </div>
@@ -340,19 +383,31 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                Partner Classification *
+              <label htmlFor="client-type-select" className="block text-xs font-medium text-slate-600 mb-1.5">
+                Client Type *
               </label>
               <select
+                id="client-type-select"
                 name="type"
+                data-testid="client-type-select"
                 value={formData.type}
                 onChange={handleChange}
                 className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
               >
-                <option value="CLIENT">Client (العميل)</option>
-                <option value="VENDOR">Vendor / Supplier (المورد)</option>
-                <option value="SUBCONTRACTOR">Subcontractor (مقاول باطن)</option>
-                <option value="BOTH">Both — Client &amp; Vendor (عميل ومورد)</option>
+                {CLIENT_TYPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label} ({opt.arabicLabel})
+                  </option>
+                ))}
+                {isEdit && loadedLegacyType === "VENDOR" && (
+                  <option value="VENDOR">Vendor / Supplier (المورد)</option>
+                )}
+                {isEdit && loadedLegacyType === "SUBCONTRACTOR" && (
+                  <option value="SUBCONTRACTOR">Subcontractor (مقاول باطن)</option>
+                )}
+                {isEdit && loadedLegacyType === "BOTH" && (
+                  <option value="BOTH">Both — Client &amp; Vendor (عميل ومورد)</option>
+                )}
               </select>
             </div>
 
@@ -373,14 +428,14 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
 
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                Commercial Registry (CR) Code
+                {isInternational ? "Company Registration / Trade License" : "Commercial Registry (CR) Code"}
               </label>
               <div className="relative">
                 <Hash size={14} className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                 <input 
                   type="text" 
                   name="crNumber"
-                  placeholder="e.g. 1010234567"
+                  placeholder={isInternational ? "e.g. REG-884120-UK" : "e.g. 1010234567"}
                   value={formData.crNumber}
                   onChange={handleChange}
                   className="w-full h-10 ps-9 pe-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm font-mono text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
@@ -390,14 +445,14 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
 
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                15-Digit ZATCA Tax / VAT Number
+                {isInternational ? "International Tax / VAT / TRN Number" : "15-Digit ZATCA Tax / VAT Number"}
               </label>
               <div className="relative">
                 <Hash size={14} className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                 <input 
                   type="text" 
                   name="vatNumber"
-                  placeholder="e.g. 300123456700003"
+                  placeholder={isInternational ? "e.g. AE-100234567800003" : "e.g. 300123456700003"}
                   value={formData.vatNumber}
                   onChange={handleChange}
                   className="w-full h-10 ps-9 pe-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm font-mono text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
@@ -458,22 +513,57 @@ export default function ClientForm({ isEdit = false }: { isEdit?: boolean }) {
 
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1.5">
-                City / Branch Location
+                {isInternational ? "City / Location" : "City / Branch Location"}
               </label>
-              <select
-                name="city"
-                value={formData.city}
-                onChange={handleChange}
-                className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
-              >
-                <option value="Riyadh">Riyadh (الرياض)</option>
-                <option value="Jeddah">Jeddah (جدة)</option>
-                <option value="Dammam">Dammam / Khobar (الدمام / الخبر)</option>
-                <option value="Jubail">Jubail Industrial (الجبيل)</option>
-                <option value="Yanbu">Yanbu (ينبع)</option>
-                <option value="Neom">NEOM / Tabuk (نيوم / تبوك)</option>
-              </select>
+              {isInternational ? (
+                <input
+                  type="text"
+                  name="city"
+                  placeholder="e.g. Dubai, London, Houston"
+                  value={formData.city}
+                  onChange={handleChange}
+                  className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
+                />
+              ) : (
+                <select
+                  name="city"
+                  value={formData.city}
+                  onChange={handleChange}
+                  className="w-full h-10 px-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
+                >
+                  <option value="Riyadh">Riyadh (الرياض)</option>
+                  <option value="Jeddah">Jeddah (جدة)</option>
+                  <option value="Dammam">Dammam / Khobar (الدمام / الخبر)</option>
+                  <option value="Jubail">Jubail Industrial (الجبيل)</option>
+                  <option value="Yanbu">Yanbu (ينبع)</option>
+                  <option value="Neom">NEOM / Tabuk (نيوم / تبوك)</option>
+                  {formData.city && !SAUDI_CITIES.includes(formData.city) && (
+                    <option value={formData.city}>{formData.city}</option>
+                  )}
+                </select>
+              )}
             </div>
+
+            {isInternational && (
+              <div>
+                <label htmlFor="client-country-input" className="block text-xs font-medium text-slate-600 mb-1.5">
+                  Country / Jurisdiction
+                </label>
+                <div className="relative">
+                  <Globe size={14} className="absolute start-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                  <input
+                    id="client-country-input"
+                    type="text"
+                    name="country"
+                    data-testid="client-country-input"
+                    placeholder="e.g. United Arab Emirates, UK, USA"
+                    value={formData.country}
+                    onChange={handleChange}
+                    className="w-full h-10 ps-9 pe-3 bg-white border border-brand-border rounded-lg text-xs sm:text-sm text-slate-900 focus:border-brand-purple focus:ring-2 focus:ring-indigo-500/20 focus:outline-none transition-all"
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="md:col-span-2 lg:col-span-3">
               <label className="block text-xs font-medium text-slate-600 mb-1.5">

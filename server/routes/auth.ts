@@ -26,6 +26,34 @@ import {
 
 const router = express.Router();
 router.use("/mfa", mfaRouter);
+
+function isTransientDbLockError(err: any): boolean {
+  const code = String(err?.code || "");
+  const msg = String(err?.message || "").toLowerCase();
+  return (
+    code === "P1008" ||
+    code === "P2028" ||
+    msg.includes("database is locked") ||
+    msg.includes("sqlite_busy") ||
+    msg.includes("timed out fetching a new connection")
+  );
+}
+
+async function withTransientDbRetry<T>(operation: () => Promise<T>, maxAttempts = 3): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await operation();
+    } catch (err) {
+      lastError = err;
+      if (!isTransientDbLockError(err) || attempt === maxAttempts) {
+        throw err;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250 * attempt));
+    }
+  }
+  throw lastError;
+}
 router.post("/unlock/:id",authenticateToken,async(req,res)=>{
   const actor=(req as any).user;
   if (!actor?.id || !["Admin","System Admin"].includes(actor.role)) return res.sendStatus(403);
@@ -162,7 +190,7 @@ export const bootstrapLimiter = rateLimit({
 router.get("/setup-status", async (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   try {
-    const status = await isInitialAdminProvisioned(prisma);
+    const status = await withTransientDbRetry(() => isInitialAdminProvisioned(prisma));
     const policy = getBrowserBootstrapPolicy();
     const previewMode = isEphemeralPreviewMode();
     const demoAccountsEnabled = process.env.NODE_ENV !== "production";
@@ -307,7 +335,7 @@ router.post("/login", loginLimiter, async (req, res) => {
       }
 
       const normalizedEmail = emailCheck.normalizedEmail;
-      const resolution = await resolveLoginUserIdentity(prisma, normalizedEmail);
+      const resolution = await withTransientDbRetry(() => resolveLoginUserIdentity(prisma, normalizedEmail));
 
       if (resolution.status === "AMBIGUOUS") {
         const conflictingUserIds = resolution.candidates.map((c) => c.id);
@@ -445,7 +473,7 @@ router.post("/login", loginLimiter, async (req, res) => {
         }).catch(() => {});
       }
 
-      const loginResult: any = await loginStep(user);
+      const loginResult: any = await withTransientDbRetry(() => loginStep(user));
       if (loginResult?.token) {
         const csrfToken = setAuthCookies(req, res, loginResult.token);
         return res.json({ ...loginResult, csrfToken });

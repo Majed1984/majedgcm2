@@ -1,12 +1,14 @@
 import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import { partnerDirectoryType } from "../lib/navigation";
+import { formatClientTypeLabel, isClientEntityType, resolveClientScope } from "../lib/clientTypes";
 import React, { useState, useEffect, useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { 
   Building2, Users, CheckCircle2, Archive, RotateCcw, 
   DollarSign, Search, Plus, Hash, Mail, Phone, 
   FileText, Briefcase, ChevronLeft, ChevronRight,
-  ExternalLink, UserPlus, AlertTriangle, ShieldCheck
+  ExternalLink, UserPlus, AlertTriangle, ShieldCheck,
+  Truck, HardHat
 } from "lucide-react";
 import axios from "axios";
 import { 
@@ -111,6 +113,16 @@ export default function ClientsList() {
   const canCreate = hasPermission(role, "crm", "create");
   const canEdit = hasPermission(role, "crm", "edit");
   const maskFinance = shouldMask(role, "finance_totals");
+  const isVendorModule = selectedType === "VENDOR" || selectedType === "SUBCONTRACTOR";
+
+  const matchesSelectedType = (client: any, typeFilter: string) => {
+    if (typeFilter === "ALL") return true;
+    if (typeFilter === "CLIENT") return isClientEntityType(client.type);
+    if (typeFilter === "LOCAL" || typeFilter === "INTERNATIONAL") {
+      return resolveClientScope(client) === typeFilter;
+    }
+    return client.type === typeFilter;
+  };
 
   // Filtered dataset
   const filteredClients = useMemo(() => {
@@ -122,11 +134,12 @@ export default function ClientsList() {
         (client.email && client.email.toLowerCase().includes(q)) ||
         (client.phone && client.phone.toLowerCase().includes(q)) ||
         (client.vatNumber && client.vatNumber.toLowerCase().includes(q)) ||
-        (client.crNumber && client.crNumber.toLowerCase().includes(q))
+        (client.crNumber && client.crNumber.toLowerCase().includes(q)) ||
+        (client.country && client.country.toLowerCase().includes(q))
       );
       
       const matchesStatus = statusFilter === "ALL" || client.status === statusFilter;
-      const matchesType = selectedType === "ALL" || client.type === selectedType;
+      const matchesType = matchesSelectedType(client, selectedType);
       
       return matchesSearch && matchesStatus && matchesType;
     });
@@ -134,7 +147,7 @@ export default function ClientsList() {
 
   // KPI calculations based on current type scope
   const typeScopedClients = useMemo(() => {
-    return clients.filter(c => selectedType === "ALL" || c.type === selectedType);
+    return clients.filter(c => matchesSelectedType(c, selectedType));
   }, [clients, selectedType]);
 
   const totalPartnersCount = typeScopedClients.length;
@@ -165,17 +178,31 @@ export default function ClientsList() {
       {/* Top Header & Breadcrumb */}
       <div className="bg-white rounded-xl border border-brand-border px-5 py-4 sm:px-6 sm:py-5 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="min-w-0">
-          <PageBreadcrumb items={[{ label: "Sales & CRM", href: "/clients" }, { label: "Clients & Vendors" }]} />
+          <PageBreadcrumb
+            items={[
+              { label: "Sales & CRM", href: "/clients?type=CLIENT" },
+              {
+                label:
+                  selectedType === "VENDOR" || selectedType === "SUBCONTRACTOR"
+                    ? "Vendors & Suppliers"
+                    : "Clients",
+              },
+            ]}
+          />
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 text-brand-purple flex items-center justify-center shrink-0">
-              <Building2 size={18} />
+              {isVendorModule ? <Truck size={18} /> : <Building2 size={18} />}
             </div>
             <div className="min-w-0">
               <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-slate-900">
-                Clients & Corporate Vendors
+                {isVendorModule
+                  ? "Vendors & Subcontractors"
+                  : "Clients Directory"}
               </h1>
               <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                Master repository for corporate business relationships, contract values, design scope, and operational audit trail.
+                {isVendorModule
+                  ? "Supply chain and contracting registry for approved material/equipment vendors and prequalified site subcontractors."
+                  : "Master repository for local and international client relationships, contract values, scope, and operational audit trail."}
               </p>
             </div>
           </div>
@@ -183,16 +210,29 @@ export default function ClientsList() {
 
         {canCreate && (
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            <Link to="/clients/new?type=CLIENT">
-              <ActionButton variant="primary" icon={Plus}>
-                New Client
-              </ActionButton>
-            </Link>
-            <Link to="/clients/new?type=VENDOR">
-              <ActionButton variant="outline" icon={Plus}>
-                New Vendor
-              </ActionButton>
-            </Link>
+            {isVendorModule ? (
+              <>
+                <Link to="/clients/vendors/new?type=VENDOR" data-testid="new-vendor-btn">
+                  <ActionButton variant="primary" icon={Truck}>
+                    New Vendor
+                  </ActionButton>
+                </Link>
+                <Link to="/clients/subcontractors/new?type=SUBCONTRACTOR" data-testid="new-subcontractor-btn">
+                  <ActionButton variant="outline" icon={HardHat}>
+                    New Subcontractor
+                  </ActionButton>
+                </Link>
+              </>
+            ) : (
+              <Link
+                to={selectedType === "INTERNATIONAL" ? "/clients/new?type=INTERNATIONAL" : "/clients/new?type=LOCAL"}
+                data-testid="new-client-btn"
+              >
+                <ActionButton variant="primary" icon={Plus}>
+                  New Client
+                </ActionButton>
+              </Link>
+            )}
           </div>
         )}
       </div>
@@ -271,15 +311,22 @@ export default function ClientsList() {
 
         {/* Segmented Type Tabs */}
         <div className="flex items-center gap-1.5 overflow-x-auto border-t border-slate-100 pt-3">
-          {[
-            { id: "ALL", label: "All Partners", count: clients.length },
-            { id: "CLIENT", label: "Clients (العملاء)", count: clients.filter(c => c.type === "CLIENT").length },
-            { id: "VENDOR", label: "Vendors (الموردين)", count: clients.filter(c => c.type === "VENDOR").length },
-            { id: "SUBCONTRACTOR", label: "Subcontractors (مقاولي الباطن)", count: clients.filter(c => c.type === "SUBCONTRACTOR").length }
-          ].map(typeTab => (
+          {(isVendorModule
+            ? [
+                { id: "VENDOR", label: "Vendors (الموردين)", count: clients.filter(c => c.type === "VENDOR").length },
+                { id: "SUBCONTRACTOR", label: "Subcontractors (مقاولي الباطن)", count: clients.filter(c => c.type === "SUBCONTRACTOR").length },
+              ]
+            : [
+                { id: "CLIENT", label: "All Clients (العملاء)", count: clients.filter(c => isClientEntityType(c.type)).length },
+                { id: "LOCAL", label: "Local (محلي)", count: clients.filter(c => resolveClientScope(c) === "LOCAL").length },
+                { id: "INTERNATIONAL", label: "International (دولي)", count: clients.filter(c => resolveClientScope(c) === "INTERNATIONAL").length },
+                { id: "ALL", label: "All Partners", count: clients.length }
+              ]
+          ).map(typeTab => (
             <button
               key={typeTab.id}
               type="button"
+              data-testid={`client-type-tab-${typeTab.id.toLowerCase()}`}
               onClick={() => handleTypeTabChange(typeTab.id)}
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 whitespace-nowrap cursor-pointer border ${
                 selectedType === typeTab.id
@@ -417,15 +464,22 @@ export default function ClientsList() {
 
                       {/* Type Badge */}
                       <td className="px-4 py-3.5 whitespace-nowrap">
-                        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                          client.type === "CLIENT"
-                            ? "bg-indigo-50 text-indigo-700 border-indigo-200/80"
-                            : client.type === "VENDOR"
-                            ? "bg-slate-100 text-slate-700 border-slate-200"
-                            : "bg-amber-50 text-amber-800 border-amber-200/80"
-                        }`}>
-                          {client.type}
-                        </span>
+                        {(() => {
+                          const scope = resolveClientScope(client);
+                          const badgeClass =
+                            scope === "INTERNATIONAL"
+                              ? "bg-sky-50 text-sky-700 border-sky-200/80"
+                              : scope === "LOCAL"
+                              ? "bg-indigo-50 text-indigo-700 border-indigo-200/80"
+                              : client.type === "VENDOR"
+                              ? "bg-slate-100 text-slate-700 border-slate-200"
+                              : "bg-amber-50 text-amber-800 border-amber-200/80";
+                          return (
+                            <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeClass}`}>
+                              {formatClientTypeLabel(client.type, client.country)}
+                            </span>
+                          );
+                        })()}
                       </td>
 
                       {/* CR & VAT */}
@@ -482,13 +536,23 @@ export default function ClientsList() {
                               >
                                 <UserPlus size={14} />
                               </button>
-                              <Link
-                                to={`/rfqs/new?clientId=${client.id}`}
-                                className="p-1.5 text-slate-500 hover:text-brand-purple hover:bg-slate-100 rounded-lg transition-colors"
-                                title="+ New RFQ"
-                              >
-                                <FileText size={14} />
-                              </Link>
+                              {client.type === "SUBCONTRACTOR" ? (
+                                <Link
+                                  to={`/contracts/new?clientId=${client.id}`}
+                                  className="p-1.5 text-slate-500 hover:text-brand-purple hover:bg-slate-100 rounded-lg transition-colors"
+                                  title="+ New Subcontract"
+                                >
+                                  <Briefcase size={14} />
+                                </Link>
+                              ) : (
+                                <Link
+                                  to={`/rfqs/new?clientId=${client.id}`}
+                                  className="p-1.5 text-slate-500 hover:text-brand-purple hover:bg-slate-100 rounded-lg transition-colors"
+                                  title={client.type === "VENDOR" ? "+ Outbound Vendor RFQ" : "+ New RFQ"}
+                                >
+                                  <FileText size={14} />
+                                </Link>
+                              )}
                               {client.status === "ACTIVE" ? (
                                 <button
                                   type="button"

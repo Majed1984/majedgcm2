@@ -34,27 +34,46 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
   const [loading, setLoading] = useState(false);
   const { language, toggleLanguage, isRtl } = useLanguage();
 
+  const isTransientAuthConnectivityError = (err: any): boolean => {
+    const status = err?.response?.status;
+    const code = err?.response?.data?.code;
+    if (code === "PREVIEW_DB_QUARANTINED") return false;
+    return !err?.response || status === 502 || status === 503 || status === 504;
+  };
+
   useEffect(() => {
     let active = true;
-    axios
-      .get("/api/auth/setup-status")
-      .then((res) => {
+    const loadSetupStatus = async () => {
+      const delays = [0, 1000, 2000, 3000];
+      for (let attempt = 0; attempt < delays.length; attempt++) {
+        if (delays[attempt] > 0) {
+          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+        }
         if (!active) return;
-        const data = res.data || {};
-        setNeedsInitialAdmin(data.needsInitialAdmin === true);
-        setBrowserBootstrapEnabled(data.browserBootstrapEnabled === true);
-        setPreviewMode(data.previewMode === true);
-        setDemoAccountsEnabled(
-          !isProdBundle &&
-            data.demoAccountsEnabled === true &&
-            data.previewMode !== true &&
-            data.needsInitialAdmin !== true
-        );
-      })
-      .catch(() => {
-        if (!active) return;
-        setDemoAccountsEnabled(false);
-      });
+        try {
+          const res = await axios.get("/api/auth/setup-status");
+          if (!active) return;
+          const data = res.data || {};
+          setNeedsInitialAdmin(data.needsInitialAdmin === true);
+          setBrowserBootstrapEnabled(data.browserBootstrapEnabled === true);
+          setPreviewMode(data.previewMode === true);
+          setDemoAccountsEnabled(
+            !isProdBundle &&
+              data.demoAccountsEnabled === true &&
+              data.previewMode !== true &&
+              data.needsInitialAdmin !== true
+          );
+          return;
+        } catch (err: any) {
+          if (!active) return;
+          if (!isTransientAuthConnectivityError(err) || attempt === delays.length - 1) {
+            setDemoAccountsEnabled(false);
+            return;
+          }
+        }
+      }
+    };
+    void loadSetupStatus();
     return () => {
       active = false;
     };
@@ -83,10 +102,24 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
     }
     setLoading(true);
     try {
-      const res = await axios.post("/api/auth/login", {
-        email: email.trim(),
-        password,
-      });
+      const retryDelays = [0, 1200, 2400];
+      let res: any;
+      for (let attempt = 0; attempt < retryDelays.length; attempt++) {
+        if (retryDelays[attempt] > 0) {
+          await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
+        }
+        try {
+          res = await axios.post("/api/auth/login", {
+            email: email.trim(),
+            password,
+          });
+          break;
+        } catch (attemptErr: any) {
+          if (!isTransientAuthConnectivityError(attemptErr) || attempt === retryDelays.length - 1) {
+            throw attemptErr;
+          }
+        }
+      }
       if (res.data.mfaRequired) setMfaStep(res.data); else onLogin(res.data.token, res.data.user, allowIframeFallback);
     } catch (err: any) {
       const serverMsg = typeof err.response?.data?.error === "string" ? err.response.data.error : "";
@@ -96,6 +129,12 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
           isRtl
             ? "يرجى إدخال بريد إلكتروني صحيح وكلمة مرور صالحة."
             : serverMsg || "Please enter a valid email address and password."
+        );
+      } else if (serverCode === "PREVIEW_DB_QUARANTINED") {
+        setError(
+          err.response?.data?.message ||
+            serverMsg ||
+            "Preview database is quarantined and requires operator recovery."
         );
       } else if (err.response?.status === 401 || serverMsg === "Invalid credentials") {
         setError(

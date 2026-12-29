@@ -10,6 +10,7 @@ import { SiteRequisitionService } from "../../modules/procurement/site-requisiti
 import { ZatcaQrTlvService } from "../../modules/zatca/zatca-qr-tlv.service";
 import { ZatcaUblBuilderService, UblInvoiceLineInput } from "../../modules/zatca/zatca-ubl-builder.service";
 import { AccountingAutomationService } from "../../services/accounting-automation.service";
+import { postJournalEntry } from "../../services/journal-posting";
 import { executeDurableInvoiceIssuance, sendIssuanceError } from "../finance";
 
 const apiRouter = express.Router();
@@ -475,43 +476,27 @@ apiRouter.post("/procurement/vendor-bills/:id/pay", async (req, res) => {
       const paymentRef = String(req.body?.reference || "").trim() || `WIRE-${bill.code}`;
       const jvCode = `JV-AP-${bill.code}-${Date.now().toString().slice(-4)}`;
 
-      const journalEntry = await tx.journalEntry.create({
-        data: {
-          code: jvCode,
-          entryDate: paymentDate,
-          description: `AP settlement for Vendor Bill ${bill.code} (${bill.supplierName}) — Ref: ${paymentRef}`,
-          referenceType: "VENDOR_BILL_PAYMENT",
-          referenceId: bill.id,
-          status: "POSTED",
-          totalDebit: amount,
-          totalCredit: amount,
-          lines: {
-            create: [
-              {
-                accountId: apAccount.id,
-                debit: amount,
-                credit: 0,
-                description: `Debit Accounts Payable (2010) for ${bill.code}`,
-              },
-              {
-                accountId: cashAccount.id,
-                debit: 0,
-                credit: amount,
-                description: `Credit Cash & Bank (${cashAccount.code}) for ${bill.code} (${paymentRef})`,
-              },
-            ],
+      const journalEntry = await postJournalEntry(tx, {
+        code: jvCode,
+        entryDate: paymentDate,
+        description: `AP settlement for Vendor Bill ${bill.code} (${bill.supplierName}) — Ref: ${paymentRef}`,
+        referenceType: "VENDOR_BILL_PAYMENT",
+        referenceId: bill.id,
+        lines: [
+          {
+            accountId: apAccount.id,
+            debit: amount,
+            credit: 0,
+            description: `Debit Accounts Payable (2010) for ${bill.code}`,
           },
-        },
-        include: { lines: { include: { account: true } } },
-      });
-
-      await tx.account.update({
-        where: { id: apAccount.id },
-        data: { balance: { decrement: amount } },
-      });
-      await tx.account.update({
-        where: { id: cashAccount.id },
-        data: { balance: { decrement: amount } },
+          {
+            accountId: cashAccount.id,
+            debit: 0,
+            credit: amount,
+            description: `Credit Cash & Bank (${cashAccount.code}) for ${bill.code} (${paymentRef})`,
+          },
+        ],
+        actor: (req as any).user,
       });
 
       // Wave C3/C5: Optional Treasury BankAccount balance sync & structural FK persistence on AP payment

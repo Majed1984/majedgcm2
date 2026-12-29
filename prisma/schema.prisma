@@ -4033,3 +4033,13 @@ model ProjectCloseoutChecklist {
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
 }
+
+model JournalBalanceException {
+  journalEntryId String   @id
+  code           String?
+  totalDebit     Float
+  totalCredit    Float
+  lineCount      Int      @default(0)
+  detectedAt     DateTime @default(now())
+}
+

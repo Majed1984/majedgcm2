@@ -13,11 +13,16 @@ import {
   roundHalala,
   getSystemSettings,
   withSerializableTransaction,
+  parsePagination,
+  paginationPrismaArgs,
+  applyPaginationHeaders,
+  parseBoundedDateRange,
 } from "../utils";
 import { zatcaProvider, UblInvoiceLineInput } from "../lib/zatcaProvider";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generateInvoiceHtml } from "../lib/templates/invoicePdfTemplate";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
+import { postJournalEntry } from "../services/journal-posting";
 
 const router = express.Router();
 
@@ -56,14 +61,23 @@ router.post("/pos-settlements/approve", async (req, res) => {
         where: { id: clearing.id, balance: { gte: amount } }, data: { balance: { decrement: amount } }
       });
       if (reserved.count !== 1) throw conflict("Settlement exceeds the available clearing balance.");
-      const posted = await tx.journalEntry.create({ data: {
+      const posted = await postJournalEntry(tx, {
         code: await AccountingAutomationService.generateJvCode("JV-POS-SET", tx),
-        referenceType, referenceId, entryDate: now, description, status: "POSTED", totalDebit: amount, totalCredit: amount,
-        lines: { create: [{ accountId: gl.id, debit: amount, credit: 0 }, { accountId: clearing.id, debit: 0, credit: amount }] }
-      } });
+        referenceType,
+        referenceId,
+        entryDate: now,
+        description,
+        lines: [
+          { accountId: gl.id, debit: amount, credit: 0 },
+          { accountId: clearing.id, debit: 0, credit: amount },
+        ],
+        actor,
+        auditAction: "APPROVE",
+        auditDetails: description,
+        updateAccountBalances: false,
+      });
       await tx.account.update({ where: { id: gl.id }, data: { balance: { increment: amount } } });
       await tx.bankAccount.update({ where: { id: bank.id }, data: { currentBalance: { increment: amount } } });
-      await logAudit("APPROVE", "JournalEntry", posted.id, description, actor, tx);
       return posted;
     });
     res.json(entry);
@@ -308,42 +322,19 @@ export async function executeDurableInvoiceIssuance(params: {
                 : []),
             ];
 
-        jv = await tx.journalEntry.create({
-          data: {
-            code: jvCode,
-            entryDate: postingDate,
-            description: isCreditNote
-              ? `ZATCA Credit Note (381) revenue & VAT reversal for ${inv.code}`
-              : isDebitNote
-                ? `ZATCA Debit Note (383) AR & VAT adjustment for ${inv.code}`
-                : `Automated revenue recognition & VAT accrual for Invoice ${inv.code}`,
-            referenceType: "INVOICE",
-            referenceId: inv.id,
-            status: "POSTED",
-            totalDebit: acceptedArtifacts.grossAmount,
-            totalCredit: acceptedArtifacts.grossAmount,
-            lines: { create: jvLines },
-          },
-          include: { lines: { include: { account: true } } },
+        jv = await postJournalEntry(tx, {
+          code: jvCode,
+          entryDate: postingDate,
+          description: isCreditNote
+            ? `ZATCA Credit Note (381) revenue & VAT reversal for ${inv.code}`
+            : isDebitNote
+              ? `ZATCA Debit Note (383) AR & VAT adjustment for ${inv.code}`
+              : `Automated revenue recognition & VAT accrual for Invoice ${inv.code}`,
+          referenceType: "INVOICE",
+          referenceId: inv.id,
+          lines: jvLines,
+          actor: user || role || "Finance Manager",
         });
-
-        if (isCreditNote) {
-          await tx.account.update({ where: { id: arAccount.id }, data: { balance: { decrement: acceptedArtifacts.grossAmount } } });
-          if (acceptedArtifacts.baseAmount > 0) {
-            await tx.account.update({ where: { id: revAccount.id }, data: { balance: { decrement: acceptedArtifacts.baseAmount } } });
-          }
-          if (acceptedArtifacts.vatAmount > 0) {
-            await tx.account.update({ where: { id: vatAccount.id }, data: { balance: { decrement: acceptedArtifacts.vatAmount } } });
-          }
-        } else {
-          await tx.account.update({ where: { id: arAccount.id }, data: { balance: { increment: acceptedArtifacts.grossAmount } } });
-          if (acceptedArtifacts.baseAmount > 0) {
-            await tx.account.update({ where: { id: revAccount.id }, data: { balance: { increment: acceptedArtifacts.baseAmount } } });
-          }
-          if (acceptedArtifacts.vatAmount > 0) {
-            await tx.account.update({ where: { id: vatAccount.id }, data: { balance: { increment: acceptedArtifacts.vatAmount } } });
-          }
-        }
         }
       }
 
@@ -767,38 +758,47 @@ router.get("/export", async (req, res) => {
       return res.status(403).json({ error: "Access denied. Financial clearance required to export finance records." });
     }
 
-    const { startDate, endDate } = req.query;
-
-    const dateFilter: any = {};
-    if (startDate) {
-      dateFilter.gte = new Date(startDate as string);
+    const dateRange = parseBoundedDateRange(req.query as any, { maxDays: 366 });
+    if (dateRange.error) {
+      return res.status(400).json({ error: dateRange.error });
     }
-    if (endDate) {
-      dateFilter.lte = new Date(endDate as string);
+    const dateFilter: any = {};
+    if (dateRange.startDate) {
+      dateFilter.gte = dateRange.startDate;
+    }
+    if (dateRange.endDate) {
+      dateFilter.lte = dateRange.endDate;
     }
 
     const settings = await getSystemSettings();
     const vatRate = Number(settings.vatRate ?? 0.15);
+    const pagination = parsePagination(req, { defaultLimit: 500, maxLimit: 5000 });
+    const exportWhere: any = {
+      isIssued: true,
+      status: { not: "CANCELLED" },
+      ...(Object.keys(dateFilter).length > 0
+        ? {
+            OR: [
+              { zatcaSubmittedAt: dateFilter },
+              { zatcaSubmittedAt: null, createdAt: dateFilter },
+            ],
+          }
+        : {}),
+    };
 
-    const invoices = await prisma.financeInvoice.findMany({
-      where: {
-        isIssued: true,
-        status: { not: "CANCELLED" },
-        ...(Object.keys(dateFilter).length > 0
-          ? {
-              OR: [
-                { zatcaSubmittedAt: dateFilter },
-                { zatcaSubmittedAt: null, createdAt: dateFilter },
-              ],
-            }
-          : {}),
-      },
-      include: {
-        client: true,
-        payments: true,
-      },
-      orderBy: { createdAt: "desc" },
-    });
+    const [rawInvoices, total] = await Promise.all([
+      prisma.financeInvoice.findMany({
+        where: exportWhere,
+        include: {
+          client: true,
+          payments: true,
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.financeInvoice.count({ where: exportWhere }),
+    ]);
+    const { items: invoices } = applyPaginationHeaders(res, rawInvoices, pagination.limit, total);
 
     const headers = ["Date", "Invoice Number", "Customer", "Net Amount", "VAT", "Gross Total", "Status", "Total Paid"];
     const csvRows = [];
@@ -855,7 +855,7 @@ router.get("/invoices", async (req, res) => {
         prisma.financeInvoice.count(),
         prisma.financeInvoice.findMany({
           include,
-          orderBy: { createdAt: "desc" },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
           skip,
           take: pageSize,
         }),
@@ -863,10 +863,16 @@ router.get("/invoices", async (req, res) => {
       return res.json({ items: maskEntity(items, role), total, page, pageSize });
     }
 
-    const items = await prisma.financeInvoice.findMany({
-      include,
-      orderBy: { createdAt: "desc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rawItems, total] = await Promise.all([
+      prisma.financeInvoice.findMany({
+        include,
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.financeInvoice.count(),
+    ]);
+    const { items } = applyPaginationHeaders(res, rawItems, pagination.limit, total);
     res.json(maskEntity(items, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to fetch invoices");
@@ -883,19 +889,35 @@ router.get("/aging", async (req, res) => {
     const now = new Date();
     const maskFin = shouldMask(role, "finance_totals");
 
+    const dateRange = parseBoundedDateRange(req.query as any, { maxDays: 366 });
+    if (dateRange.error) {
+      return res.status(400).json({ error: dateRange.error });
+    }
+    const createdAtFilter: any = {};
+    if (dateRange.startDate) createdAtFilter.gte = dateRange.startDate;
+    if (dateRange.endDate) createdAtFilter.lte = dateRange.endDate;
+
     const [invoices, vendorBills, bankAccounts, cashAcc] = await Promise.all([
       prisma.financeInvoice.findMany({
         where: {
           status: { in: ["UNPAID", "PARTIAL", "OVERDUE"] },
           invoiceTypeCode: { not: "381" },
+          ...(Object.keys(createdAtFilter).length > 0 ? { createdAt: createdAtFilter } : {}),
         },
         include: { client: true, payments: true },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        take: 5000,
       }),
       prisma.vendorBill.findMany({
-        where: { status: "APPROVED" },
+        where: {
+          status: "APPROVED",
+          ...(Object.keys(createdAtFilter).length > 0 ? { createdAt: createdAtFilter } : {}),
+        },
         include: { po: true },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        take: 5000,
       }),
-      prisma.bankAccount.findMany({ where: { isActive: true } }),
+      prisma.bankAccount.findMany({ where: { isActive: true }, orderBy: [{ code: "asc" }, { id: "asc" }], take: 500 }),
       prisma.account.findUnique({ where: { code: "1010" } }),
     ]);
 
@@ -907,6 +929,7 @@ router.get("/aging", async (req, res) => {
             status: { not: "CANCELLED" },
           },
           select: { originalInvoiceId: true, invoiceTypeCode: true, amount: true, vatAmount: true, grossAmount: true },
+          take: 10000,
         })
       : [];
 
@@ -2141,7 +2164,8 @@ router.get("/invoices/:id", async (req, res) => {
         entity: "FinanceInvoice",
         entityId: item.id,
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 200,
     });
     const timeline = sanitizeAuditLogsForRole(rawTimeline, role);
 
@@ -2156,7 +2180,8 @@ router.get("/invoices/:id", async (req, res) => {
       include: {
         lines: { include: { account: true } },
       },
-      orderBy: { entryDate: "desc" },
+      orderBy: [{ entryDate: "desc" }, { id: "desc" }],
+      take: 200,
     });
 
     const companySettings = await getSystemSettings();
@@ -2491,48 +2516,31 @@ router.post("/invoices/:id/payments", async (req, res) => {
       });
 
       const jvCode = `JV-PAY-${payment.code}-${Date.now().toString().slice(-4)}`;
-      const paymentJournalEntry = await tx.journalEntry.create({
-        data: {
-          code: jvCode,
-          entryDate: paymentDate,
-          description: `Cash collection & receivable settlement for payment ${payment.code} on invoice ${inv.code}`,
-          referenceType: "PAYMENT",
-          referenceId: payment.id,
-          status: "POSTED",
-          totalDebit: paymentAmount,
-          totalCredit: paymentAmount,
-          lines: {
-            create: [
-              {
-                accountId: cashAccount.id,
-                debit: paymentAmount,
-                credit: 0,
-                description: `Debit Cash/Bank (${cashAccount.code}) for ${payment.code}`,
-              },
-              {
-                accountId: arAccount.id,
-                debit: 0,
-                credit: paymentAmount,
-                description: `Credit Accounts Receivable (1200) for ${payment.code}`,
-              },
-            ],
+      const paymentJournalEntry = await postJournalEntry(tx, {
+        code: jvCode,
+        entryDate: paymentDate,
+        description: `Cash collection & receivable settlement for payment ${payment.code} on invoice ${inv.code}`,
+        referenceType: "PAYMENT",
+        referenceId: payment.id,
+        lines: [
+          {
+            accountId: cashAccount.id,
+            debit: paymentAmount,
+            credit: 0,
+            description: `Debit Cash/Bank (${cashAccount.code}) for ${payment.code}`,
           },
-        },
-        include: {
-          lines: { include: { account: true } },
-        },
+          {
+            accountId: arAccount.id,
+            debit: 0,
+            credit: paymentAmount,
+            description: `Credit Accounts Receivable (1200) for ${payment.code}`,
+          },
+        ],
+        actor: user || role,
       });
 
       payment.journalEntryId = paymentJournalEntry.id;
       await tx.payment.update({where:{id:payment.id},data:{journalEntryId:paymentJournalEntry.id}});
-      await tx.account.update({
-        where: { id: cashAccount.id },
-        data: { balance: { increment: paymentAmount } },
-      });
-      await tx.account.update({
-        where: { id: arAccount.id },
-        data: { balance: { decrement: paymentAmount } },
-      });
 
       // Wave C3/C5: Treasury BankAccount balance sync on AR receipt (linked via Payment.bankAccountId FK)
       if (resolvedBankId) {
@@ -2596,31 +2604,44 @@ router.get("/accounts", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const accounts = await prisma.account.findMany({
-      where: { isActive: true },
-      include: {
-        lines: {
+    const pagination = parsePagination(req, { defaultLimit: 200, maxLimit: 500 });
+    const [rawAccounts, total] = await Promise.all([
+      prisma.account.findMany({
+        where: { isActive: true },
+        orderBy: [{ code: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.account.count({ where: { isActive: true } }),
+    ]);
+    const { items: accounts } = applyPaginationHeaders(res, rawAccounts, pagination.limit, total);
+    const accountIds = accounts.map((a) => a.id);
+
+    const lineTotals = accountIds.length > 0
+      ? await prisma.journalEntryLine.groupBy({
+          by: ["accountId"],
           where: {
+            accountId: { in: accountIds },
             journalEntry: { status: { in: ["POSTED", "REVERSED"] } },
           },
-        },
-      },
-      orderBy: { code: "asc" },
-    });
+          _sum: { debit: true, credit: true },
+          _count: { _all: true },
+        })
+      : [];
+    const totalsByAcc = new Map(lineTotals.map((t) => [t.accountId, t]));
 
     const accountsWithBalance = accounts.map((acc) => {
+      const agg = totalsByAcc.get(acc.id);
       let liveBalance = 0;
-      if (acc.lines && acc.lines.length > 0) {
+      if (agg && agg._count._all > 0) {
+        const dr = Number(agg._sum.debit || 0);
+        const cr = Number(agg._sum.credit || 0);
         const isDebitNormal = acc.type === "ASSET" || acc.type === "EXPENSE";
-        liveBalance = acc.lines.reduce((sum, line) => {
-          return isDebitNormal ? sum + (line.debit - line.credit) : sum + (line.credit - line.debit);
-        }, 0);
+        liveBalance = isDebitNormal ? dr - cr : cr - dr;
       } else {
         liveBalance = acc.balance || 0;
       }
-      const { lines, ...rest } = acc;
       return {
-        ...rest,
+        ...acc,
         balance: Number(liveBalance.toFixed(2)),
       };
     });
@@ -2697,44 +2718,25 @@ router.post(["/payments/:id/void", "/payments/:id/reverse"], async (req, res) =>
       let reversalJv: any = null;
       if (origJv && origJv.lines.length > 0) {
         const revCode = await AccountingAutomationService.generateJvCode("JV-PAY-VOID", tx);
-        reversalJv = await tx.journalEntry.create({
-          data: {
-            code: revCode,
-            entryDate: reversalDate,
-            description: `Void/Reversal of Payment ${payment.code} (${payment.invoice.code}) — ${reason}`,
-            referenceType: "REVERSAL",
-            referenceId: payment.id,
-            status: "POSTED",
-            totalDebit: origJv.totalCredit,
-            totalCredit: origJv.totalDebit,
-            lines: {
-              create: origJv.lines.map((l) => ({
-                accountId: l.accountId,
-                debit: roundHalala(l.credit),
-                credit: roundHalala(l.debit),
-                description: `Reversal: ${l.description || payment.code}`,
-              })),
-            },
-          },
-          include: { lines: { include: { account: true } } },
+        reversalJv = await postJournalEntry(tx, {
+          code: revCode,
+          entryDate: reversalDate,
+          description: `Void/Reversal of Payment ${payment.code} (${payment.invoice.code}) — ${reason}`,
+          referenceType: "REVERSAL",
+          referenceId: payment.id,
+          lines: origJv.lines.map((l) => ({
+            accountId: l.accountId,
+            debit: roundHalala(l.credit),
+            credit: roundHalala(l.debit),
+            description: `Reversal: ${l.description || payment.code}`,
+          })),
+          actor: actor || role,
         });
 
         await tx.journalEntry.update({
           where: { id: origJv.id },
           data: { status: "REVERSED" },
         });
-
-        for (const l of origJv.lines) {
-          const isDebitNormal = ["ASSET", "EXPENSE"].includes(String(l.account.type || "").toUpperCase());
-          // Swapped debit/credit: new debit = l.credit, new credit = l.debit
-          const delta = isDebitNormal ? roundHalala(l.credit - l.debit) : roundHalala(l.debit - l.credit);
-          if (Math.abs(delta) > 0.0001) {
-            await tx.account.update({
-              where: { id: l.accountId },
-              data: { balance: { increment: delta } },
-            });
-          }
-        }
       }
 
       // Restore bank account balance
@@ -2934,59 +2936,23 @@ router.post("/journal-entries", async (req, res) => {
     const code = await AccountingAutomationService.generateJvCode("JV");
 
     const entry = await withSerializableTransaction(async (tx) => {
-      await AccountingAutomationService.assertAccountingPeriodOpen(parsedEntryDate, tx);
-
-      const createdEntry = await tx.journalEntry.create({
-        data: {
-          code,
-          entryDate: parsedEntryDate,
-          description,
-          referenceType: sanitizedRefType,
-          referenceId: referenceId || null,
-          status: "POSTED",
-          totalDebit,
-          totalCredit,
-          lines: {
-            create: lines.map((l: any) => ({
-              accountId: l.accountId,
-              debit: roundH(l.debit || 0),
-              credit: roundH(l.credit || 0),
-              description: l.description || null,
-            })),
-          },
-        },
-        include: {
-          lines: {
-            include: { account: true },
-          },
-        },
+      return postJournalEntry(tx, {
+        code,
+        entryDate: parsedEntryDate,
+        description,
+        referenceType: sanitizedRefType,
+        referenceId: referenceId || null,
+        lines: lines.map((l: any) => ({
+          accountId: l.accountId,
+          debit: roundH(l.debit || 0),
+          credit: roundH(l.credit || 0),
+          description: l.description || null,
+        })),
+        forbidControlAccounts: true,
+        actor: (req as any).user || role,
+        auditDetails: `Created balanced manual journal voucher ${code} (SR ${totalDebit.toLocaleString()})`,
       });
-
-      // Keep Account.balance synchronized with posted journal lines
-      for (const l of lines) {
-        const acc = accountMap.get(String(l.accountId))!;
-        const debitVal = roundH(l.debit || 0);
-        const creditVal = roundH(l.credit || 0);
-        const isDebitNormal = ["ASSET", "EXPENSE"].includes(String(acc.type || "").toUpperCase());
-        const delta = isDebitNormal ? roundH(debitVal - creditVal) : roundH(creditVal - debitVal);
-        if (Math.abs(delta) > 0.0001) {
-          await tx.account.update({
-            where: { id: acc.id },
-            data: { balance: { increment: delta } },
-          });
-        }
-      }
-
-      return createdEntry;
     });
-
-    await logAudit(
-      "CREATE",
-      "JournalEntry",
-      entry.id,
-      `Created balanced manual journal voucher ${entry.code} (SR ${totalDebit.toLocaleString()})`,
-      role
-    );
 
     res.status(201).json(maskEntity(entry, role));
   } catch (e: any) {
@@ -3122,47 +3088,25 @@ router.post("/journal-entries/:id/reverse", async (req, res) => {
       }
 
       const reversalDate = new Date();
-      await AccountingAutomationService.assertAccountingPeriodOpen(reversalDate, tx);
-
-      const contraEntry = await tx.journalEntry.create({
-        data: {
-          code: revCode,
-          entryDate: reversalDate,
-          description: `Reversal of ${original.code}: ${reason}`,
-          referenceType: "REVERSAL",
-          referenceId: original.id,
-          status: "POSTED",
-          totalDebit: original.totalCredit,
-          totalCredit: original.totalDebit,
-          lines: {
-            create: original.lines.map((ln) => ({
-              accountId: ln.accountId,
-              debit: roundHalala(ln.credit),
-              credit: roundHalala(ln.debit),
-              description: `Contra of ${original.code}: ${ln.description || ""}`.trim(),
-            })),
-          },
-        },
-        include: { lines: { include: { account: true } } },
+      const contraEntry = await postJournalEntry(tx, {
+        code: revCode,
+        entryDate: reversalDate,
+        description: `Reversal of ${original.code}: ${reason}`,
+        referenceType: "REVERSAL",
+        referenceId: original.id,
+        lines: original.lines.map((ln) => ({
+          accountId: ln.accountId,
+          debit: roundHalala(ln.credit),
+          credit: roundHalala(ln.debit),
+          description: `Contra of ${original.code}: ${ln.description || ""}`.trim(),
+        })),
+        actor: user || role,
       });
 
       await tx.journalEntry.update({
         where: { id: original.id },
         data: { status: "REVERSED" },
       });
-
-      for (const ln of original.lines) {
-        const isDebitNormal = ["ASSET", "EXPENSE"].includes(String(ln.account.type || "").toUpperCase());
-        const contraDebit = roundHalala(ln.credit);
-        const contraCredit = roundHalala(ln.debit);
-        const delta = isDebitNormal ? roundHalala(contraDebit - contraCredit) : roundHalala(contraCredit - contraDebit);
-        if (Math.abs(delta) > 0.0001) {
-          await tx.account.update({
-            where: { id: ln.accountId },
-            data: { balance: { increment: delta } },
-          });
-        }
-      }
 
       await logAudit(
         "UPDATE",
@@ -3204,24 +3148,32 @@ router.get("/statements/trial-balance", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const { startDate, endDate } = parseStatementDateRange(req.query);
+    const bounded = parseBoundedDateRange(req.query as any, { maxDays: 366 });
+    if (bounded.error) {
+      return res.status(400).json({ error: bounded.error });
+    }
+    const { startDate, endDate } = bounded;
     const entryDateFilter: any = {};
     if (startDate) entryDateFilter.gte = startDate;
     if (endDate) entryDateFilter.lte = endDate;
 
-    const accounts = await prisma.account.findMany({
-      include: {
-        lines: {
-          where: {
-            journalEntry: {
-              status: { in: ["POSTED", "REVERSED"] },
-              ...(Object.keys(entryDateFilter).length > 0 ? { entryDate: entryDateFilter } : {}),
-            },
+    const [accounts, groupedLines] = await Promise.all([
+      prisma.account.findMany({
+        orderBy: [{ code: "asc" }, { id: "asc" }],
+        take: 1000,
+      }),
+      prisma.journalEntryLine.groupBy({
+        by: ["accountId"],
+        where: {
+          journalEntry: {
+            status: { in: ["POSTED", "REVERSED"] },
+            ...(Object.keys(entryDateFilter).length > 0 ? { entryDate: entryDateFilter } : {}),
           },
         },
-      },
-      orderBy: { code: "asc" },
-    });
+        _sum: { debit: true, credit: true },
+      }),
+    ]);
+    const sumsByAccount = new Map(groupedLines.map((g) => [g.accountId, g._sum]));
 
     let totalDebits = 0;
     let totalCredits = 0;
@@ -3229,8 +3181,9 @@ router.get("/statements/trial-balance", async (req, res) => {
     let totalCreditBalance = 0;
 
     const rows = accounts.map((acc) => {
-      const periodDebit = roundHalala(acc.lines.reduce((s, l) => s + Number(l.debit || 0), 0));
-      const periodCredit = roundHalala(acc.lines.reduce((s, l) => s + Number(l.credit || 0), 0));
+      const sums = sumsByAccount.get(acc.id);
+      const periodDebit = roundHalala(Number(sums?.debit || 0));
+      const periodCredit = roundHalala(Number(sums?.credit || 0));
       const net = roundHalala(periodDebit - periodCredit);
       const debitBalance = net > 0 ? net : 0;
       const creditBalance = net < 0 ? Math.abs(net) : 0;
@@ -3285,34 +3238,45 @@ router.get("/statements/profit-loss", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const { startDate, endDate } = parseStatementDateRange(req.query);
+    const bounded = parseBoundedDateRange(req.query as any, { maxDays: 366 });
+    if (bounded.error) {
+      return res.status(400).json({ error: bounded.error });
+    }
+    const { startDate, endDate } = bounded;
     const entryDateFilter: any = {};
     if (startDate) entryDateFilter.gte = startDate;
     if (endDate) entryDateFilter.lte = endDate;
 
     const accounts = await prisma.account.findMany({
       where: { type: { in: ["REVENUE", "EXPENSE"] } },
-      include: {
-        lines: {
+      orderBy: [{ code: "asc" }, { id: "asc" }],
+      take: 1000,
+    });
+    const accountIds = accounts.map((a) => a.id);
+    const groupedLines = accountIds.length > 0
+      ? await prisma.journalEntryLine.groupBy({
+          by: ["accountId"],
           where: {
+            accountId: { in: accountIds },
             journalEntry: {
               status: { in: ["POSTED", "REVERSED"] },
               referenceType: { not: "FISCAL_CLOSE" },
               ...(Object.keys(entryDateFilter).length > 0 ? { entryDate: entryDateFilter } : {}),
             },
           },
-        },
-      },
-      orderBy: { code: "asc" },
-    });
+          _sum: { debit: true, credit: true },
+        })
+      : [];
+    const sumsByAccount = new Map(groupedLines.map((g) => [g.accountId, g._sum]));
 
     const revenues: any[] = [];
     const cogs: any[] = [];
     const operatingExpenses: any[] = [];
 
     for (const acc of accounts) {
-      const dr = roundHalala(acc.lines.reduce((s, l) => s + Number(l.debit || 0), 0));
-      const cr = roundHalala(acc.lines.reduce((s, l) => s + Number(l.credit || 0), 0));
+      const sums = sumsByAccount.get(acc.id);
+      const dr = roundHalala(Number(sums?.debit || 0));
+      const cr = roundHalala(Number(sums?.credit || 0));
       const amount = acc.type === "REVENUE" ? roundHalala(cr - dr) : roundHalala(dr - cr);
       const item = { accountId: acc.id, code: acc.code, name: acc.name, nameAr: acc.nameAr, category: acc.category, amount };
       if (acc.type === "REVENUE") {
@@ -3367,20 +3331,28 @@ router.get("/statements/balance-sheet", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const { endDate } = parseStatementDateRange(req.query);
-    const accounts = await prisma.account.findMany({
-      include: {
-        lines: {
-          where: {
-            journalEntry: {
-              status: { in: ["POSTED", "REVERSED"] },
-              ...(endDate ? { entryDate: { lte: endDate } } : {}),
-            },
+    const bounded = parseBoundedDateRange(req.query as any, { maxDays: 366 });
+    if (bounded.error) {
+      return res.status(400).json({ error: bounded.error });
+    }
+    const { endDate } = bounded;
+    const [accounts, groupedLines] = await Promise.all([
+      prisma.account.findMany({
+        orderBy: [{ code: "asc" }, { id: "asc" }],
+        take: 1000,
+      }),
+      prisma.journalEntryLine.groupBy({
+        by: ["accountId"],
+        where: {
+          journalEntry: {
+            status: { in: ["POSTED", "REVERSED"] },
+            ...(endDate ? { entryDate: { lte: endDate } } : {}),
           },
         },
-      },
-      orderBy: { code: "asc" },
-    });
+        _sum: { debit: true, credit: true },
+      }),
+    ]);
+    const sumsByAccount = new Map(groupedLines.map((g) => [g.accountId, g._sum]));
 
     const assets: any[] = [];
     const liabilities: any[] = [];
@@ -3388,8 +3360,9 @@ router.get("/statements/balance-sheet", async (req, res) => {
     let currentNetIncome = 0;
 
     for (const acc of accounts) {
-      const dr = roundHalala(acc.lines.reduce((s, l) => s + Number(l.debit || 0), 0));
-      const cr = roundHalala(acc.lines.reduce((s, l) => s + Number(l.credit || 0), 0));
+      const sums = sumsByAccount.get(acc.id);
+      const dr = roundHalala(Number(sums?.debit || 0));
+      const cr = roundHalala(Number(sums?.credit || 0));
       if (acc.type === "ASSET") {
         assets.push({ accountId: acc.id, code: acc.code, name: acc.name, nameAr: acc.nameAr, category: acc.category, balance: roundHalala(dr - cr) });
       } else if (acc.type === "LIABILITY") {
@@ -3442,12 +3415,18 @@ router.get("/statements/cash-flow", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const { startDate, endDate } = parseStatementDateRange(req.query);
+    const bounded = parseBoundedDateRange(req.query as any, { maxDays: 366 });
+    if (bounded.error) {
+      return res.status(400).json({ error: bounded.error });
+    }
+    const { startDate, endDate } = bounded;
     const cashAccounts = await prisma.account.findMany({
       where: {
         type: "ASSET",
         OR: [{ code: { startsWith: "101" } }, { name: { contains: "Cash" } }, { name: { contains: "Bank" } }],
       },
+      orderBy: [{ code: "asc" }, { id: "asc" }],
+      take: 500,
     });
     const cashIds = cashAccounts.map((a) => a.id);
 
@@ -3455,8 +3434,9 @@ router.get("/statements/cash-flow", async (req, res) => {
     if (startDate) entryDateFilter.gte = startDate;
     if (endDate) entryDateFilter.lte = endDate;
 
-    const lines = cashIds.length > 0
-      ? await prisma.journalEntryLine.findMany({
+    const groupedByEntry = cashIds.length > 0
+      ? await prisma.journalEntryLine.groupBy({
+          by: ["journalEntryId"],
           where: {
             accountId: { in: cashIds },
             journalEntry: {
@@ -3464,20 +3444,36 @@ router.get("/statements/cash-flow", async (req, res) => {
               ...(Object.keys(entryDateFilter).length > 0 ? { entryDate: entryDateFilter } : {}),
             },
           },
-          include: { journalEntry: true, account: true },
-          orderBy: { journalEntry: { entryDate: "asc" } },
+          _sum: { debit: true, credit: true },
+          _count: { _all: true },
         })
       : [];
+
+    const entryIds = groupedByEntry.map((g) => g.journalEntryId);
+    const refTypeById = new Map<string, string>();
+    for (let i = 0; i < entryIds.length; i += 500) {
+      const chunk = entryIds.slice(i, i + 500);
+      const entries = await prisma.journalEntry.findMany({
+        where: { id: { in: chunk } },
+        select: { id: true, referenceType: true },
+        take: 500,
+      });
+      for (const e of entries) {
+        refTypeById.set(e.id, String(e.referenceType || "MANUAL").toUpperCase());
+      }
+    }
 
     let operatingInflows = 0;
     let operatingOutflows = 0;
     let investingNet = 0;
     let financingNet = 0;
+    let transactionCount = 0;
 
-    for (const ln of lines) {
-      const refType = String(ln.journalEntry.referenceType || "MANUAL").toUpperCase();
-      const inflow = roundHalala(Number(ln.debit || 0));
-      const outflow = roundHalala(Number(ln.credit || 0));
+    for (const grp of groupedByEntry) {
+      transactionCount += grp._count._all;
+      const refType = refTypeById.get(grp.journalEntryId) || "MANUAL";
+      const inflow = roundHalala(Number(grp._sum.debit || 0));
+      const outflow = roundHalala(Number(grp._sum.credit || 0));
       if (["PAYMENT", "INVOICE", "PAYROLL_BATCH", "VENDOR_BILL_PAYMENT", "VENDOR_BILL"].includes(refType)) {
         operatingInflows = roundHalala(operatingInflows + inflow);
         operatingOutflows = roundHalala(operatingOutflows + outflow);
@@ -3508,7 +3504,7 @@ router.get("/statements/cash-flow", async (req, res) => {
           summary: {
             netChangeInCash,
             closingCashBalance,
-            transactionCount: lines.length,
+            transactionCount,
           },
         },
         role
@@ -3526,101 +3522,127 @@ router.get("/statements/vat-return", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const { startDate, endDate } = parseStatementDateRange(req.query);
+    const bounded = parseBoundedDateRange(req.query as any, { maxDays: 366 });
+    if (bounded.error) {
+      return res.status(400).json({ error: bounded.error });
+    }
+    const { startDate, endDate } = bounded;
     const dateFilter: any = {};
     if (startDate) dateFilter.gte = startDate;
     if (endDate) dateFilter.lte = endDate;
 
-    const [issuedInvoices, approvedBills, accounts, activeWhtCodes] = await Promise.all([
-      prisma.financeInvoice.findMany({
-        where: {
-          isIssued: true,
-          status: { not: "CANCELLED" },
-          ...(Object.keys(dateFilter).length > 0
-            ? {
-                OR: [
-                  { zatcaSubmittedAt: dateFilter },
-                  { zatcaSubmittedAt: null, createdAt: dateFilter },
-                ],
-              }
-            : {}),
-        },
+    const invWhere: any = {
+      isIssued: true,
+      status: { not: "CANCELLED" },
+      ...(Object.keys(dateFilter).length > 0
+        ? {
+            OR: [
+              { zatcaSubmittedAt: dateFilter },
+              { zatcaSubmittedAt: null, createdAt: dateFilter },
+            ],
+          }
+        : {}),
+    };
+    const billWhere: any = {
+      status: { in: ["APPROVED", "PAID"] },
+      ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {}),
+    };
+
+    const [invoiceGroups, nullVatInvoiceGroups, billAgg, accounts, periodLineGroups, activeWhtCodes] = await Promise.all([
+      prisma.financeInvoice.groupBy({
+        by: ["invoiceTypeCode"],
+        where: invWhere,
+        _sum: { amount: true, vatAmount: true },
+        _count: { _all: true },
       }),
-      prisma.vendorBill.findMany({
-        where: {
-          status: { in: ["APPROVED", "PAID"] },
-          ...(Object.keys(dateFilter).length > 0 ? { createdAt: dateFilter } : {}),
-        },
+      prisma.financeInvoice.groupBy({
+        by: ["invoiceTypeCode"],
+        where: { ...invWhere, vatAmount: null },
+        _sum: { amount: true },
+      }),
+      prisma.vendorBill.aggregate({
+        where: billWhere,
+        _sum: { subtotal: true, vatAmount: true },
+        _count: { _all: true },
       }),
       prisma.account.findMany({
-        include: {
-          lines: {
-            where: {
-              journalEntry: {
-                status: { in: ["POSTED", "REVERSED"] },
-                ...(Object.keys(dateFilter).length > 0 ? { entryDate: dateFilter } : {}),
-              },
-            },
+        orderBy: [{ code: "asc" }, { id: "asc" }],
+        take: 1000,
+      }),
+      prisma.journalEntryLine.groupBy({
+        by: ["accountId"],
+        where: {
+          journalEntry: {
+            status: { in: ["POSTED", "REVERSED"] },
+            ...(Object.keys(dateFilter).length > 0 ? { entryDate: dateFilter } : {}),
           },
         },
+        _sum: { debit: true, credit: true },
       }),
       prisma.taxCode.findMany({
         where: { taxType: "WHT", isActive: true },
+        orderBy: [{ code: "asc" }, { id: "asc" }],
+        take: 500,
       }),
     ]);
 
-    // Credit Notes (ZATCA Type 381) reduce taxable sales and Output VAT; Invoices (388) and Debit Notes (383) increase them.
-    const standardRatedSales = roundHalala(
-      issuedInvoices.reduce((s, inv) => {
-        const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
-        return s + sign * Number(inv.amount || 0);
-      }, 0)
+    const nullVatAmountByType = new Map(
+      nullVatInvoiceGroups.map((g) => [String(g.invoiceTypeCode || "388"), Number(g._sum.amount || 0)])
     );
-    const outputVat = roundHalala(
-      issuedInvoices.reduce((s, inv) => {
-        const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
-        const vat = Number(inv.vatAmount ?? roundHalala(Number(inv.amount || 0) * 0.15));
-        return s + sign * vat;
-      }, 0)
-    );
+    let issuedInvoiceCount = 0;
+    let standardRatedSales = 0;
+    let outputVat = 0;
+    for (const grp of invoiceGroups) {
+      const code = String(grp.invoiceTypeCode || "388");
+      const sign = code === "381" ? -1 : 1;
+      issuedInvoiceCount += grp._count._all;
+      standardRatedSales = roundHalala(standardRatedSales + sign * Number(grp._sum.amount || 0));
+      const fallbackVat = roundHalala((nullVatAmountByType.get(code) || 0) * 0.15);
+      outputVat = roundHalala(outputVat + sign * (Number(grp._sum.vatAmount || 0) + fallbackVat));
+    }
 
-    const standardRatedPurchases = roundHalala(approvedBills.reduce((s, b) => s + Number(b.subtotal || 0), 0));
-    const inputVatFromBills = roundHalala(approvedBills.reduce((s, b) => s + Number(b.vatAmount || 0), 0));
+    const standardRatedPurchases = roundHalala(Number(billAgg._sum.subtotal || 0));
+    const inputVatFromBills = roundHalala(Number(billAgg._sum.vatAmount || 0));
+    const approvedVendorBillCount = billAgg._count._all;
+
+    const periodSumsByAcc = new Map(periodLineGroups.map((g) => [g.accountId, g._sum]));
 
     // Also inspect GL account 1050 (VAT Input) in case manual VAT adjustments were posted
     const vatInputAcc = accounts.find((a) => a.code === "1050");
-    const glInputVat = vatInputAcc
-      ? roundHalala(vatInputAcc.lines.reduce((s, l) => s + (Number(l.debit || 0) - Number(l.credit || 0)), 0))
+    const vatInputSums = vatInputAcc ? periodSumsByAcc.get(vatInputAcc.id) : undefined;
+    const glInputVat = vatInputSums
+      ? roundHalala(Number(vatInputSums.debit || 0) - Number(vatInputSums.credit || 0))
       : 0;
     const inputVat = Math.max(inputVatFromBills, glInputVat);
     const netVatPayable = roundHalala(outputVat - inputVat);
 
     // Saudi Zakat Provision Estimate (2.5% of positive Zakatable base: Cumulative Equity through endDate + Period Net Profit)
-    const equityAccounts = await prisma.account.findMany({
-      where: { type: "EQUITY" },
-      include: {
-        lines: {
+    const equityAccountIds = accounts.filter((a) => a.type === "EQUITY").map((a) => a.id);
+    const equityLineGroups = equityAccountIds.length > 0
+      ? await prisma.journalEntryLine.groupBy({
+          by: ["accountId"],
           where: {
+            accountId: { in: equityAccountIds },
             journalEntry: {
               status: { in: ["POSTED", "REVERSED"] },
               ...(dateFilter.lte ? { entryDate: { lte: dateFilter.lte } } : {}),
             },
           },
-        },
-      },
-    });
+          _sum: { debit: true, credit: true },
+        })
+      : [];
     let equityBase = 0;
-    for (const eqAcc of equityAccounts) {
-      const dr = eqAcc.lines.reduce((s, l) => s + Number(l.debit || 0), 0);
-      const cr = eqAcc.lines.reduce((s, l) => s + Number(l.credit || 0), 0);
-      equityBase += (cr - dr);
+    for (const eqGrp of equityLineGroups) {
+      equityBase += Number(eqGrp._sum.credit || 0) - Number(eqGrp._sum.debit || 0);
     }
     let netProfitBase = 0;
     for (const acc of accounts) {
-      const dr = acc.lines.reduce((s, l) => s + Number(l.debit || 0), 0);
-      const cr = acc.lines.reduce((s, l) => s + Number(l.credit || 0), 0);
-      if (acc.type === "REVENUE") netProfitBase += (cr - dr);
-      if (acc.type === "EXPENSE") netProfitBase -= (dr - cr);
+      const sums = periodSumsByAcc.get(acc.id);
+      if (!sums) continue;
+      const dr = Number(sums.debit || 0);
+      const cr = Number(sums.credit || 0);
+      if (acc.type === "REVENUE") netProfitBase += cr - dr;
+      if (acc.type === "EXPENSE") netProfitBase -= dr - cr;
     }
     const zakatableBase = roundHalala(Math.max(0, equityBase + netProfitBase));
     const estimatedZakatProvision = roundHalala(zakatableBase * 0.025);
@@ -3630,19 +3652,29 @@ router.get("/statements/vat-return", async (req, res) => {
         .map((tc) => tc.glAccountCode)
         .filter((c): c is string => Boolean(c && c.trim()))
     );
+    const whtAccountIds = accounts.filter((a) => whtGlCodes.has(a.code)).map((a) => a.id);
     let totalWhtPayable = 0;
-    const whtJournalEntryIds = new Set<string>();
-    for (const acc of accounts) {
-      if (!whtGlCodes.has(acc.code)) continue;
-      for (const line of acc.lines) {
-        const netCr = Number(line.credit || 0) - Number(line.debit || 0);
-        totalWhtPayable = roundHalala(totalWhtPayable + netCr);
-        if (Number(line.credit || 0) > 0 && line.journalEntryId) {
-          whtJournalEntryIds.add(line.journalEntryId);
-        }
-      }
+    for (const accId of whtAccountIds) {
+      const sums = periodSumsByAcc.get(accId);
+      if (!sums) continue;
+      totalWhtPayable = roundHalala(totalWhtPayable + (Number(sums.credit || 0) - Number(sums.debit || 0)));
     }
     totalWhtPayable = roundHalala(Math.max(0, totalWhtPayable));
+
+    const whtEntryGroups = whtAccountIds.length > 0
+      ? await prisma.journalEntryLine.groupBy({
+          by: ["journalEntryId"],
+          where: {
+            accountId: { in: whtAccountIds },
+            credit: { gt: 0 },
+            journalEntry: {
+              status: { in: ["POSTED", "REVERSED"] },
+              ...(Object.keys(dateFilter).length > 0 ? { entryDate: dateFilter } : {}),
+            },
+          },
+          _count: { _all: true },
+        })
+      : [];
 
     res.json(
       maskEntity(
@@ -3652,8 +3684,8 @@ router.get("/statements/vat-return", async (req, res) => {
           startDate: startDate?.toISOString() || null,
           endDate: endDate?.toISOString() || null,
           vat: {
-            issuedInvoiceCount: issuedInvoices.length,
-            approvedVendorBillCount: approvedBills.length,
+            issuedInvoiceCount,
+            approvedVendorBillCount,
             standardRatedSales,
             outputVat,
             standardRatedPurchases,
@@ -3668,7 +3700,7 @@ router.get("/statements/vat-return", async (req, res) => {
           },
           wht: {
             note: "Withholding Tax (5%–20%) applies to cross-border non-resident vendor services.",
-            applicableVendorsCount: whtJournalEntryIds.size,
+            applicableVendorsCount: whtEntryGroups.length,
             totalWhtPayable,
           },
         },

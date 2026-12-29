@@ -4,6 +4,14 @@ import { recalculateCosts } from '../services/project-controls';
 import { AccountingAutomationService } from '../services/accounting-automation.service';
 import express from "express";
 import { prisma, hasPermission, shouldMask, maskEntity, logAudit, withSerializableTransaction } from "../utils";
+import {
+  validateStrictBody,
+  MaterialCreateSchema,
+  MaterialUpdateSchema,
+  MaterialReceiveSchema,
+  MaterialIssueSchema,
+  MaterialMovementSchema,
+} from "../validation/group4-schemas";
 
 const router = express.Router();
 
@@ -165,14 +173,13 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
       return res.status(403).json({ error: "Access denied." });
     }
     try {
+      const parsedBody = validateStrictBody(MaterialCreateSchema, req, res);
+      if (!parsedBody) return;
       const year = new Date().getFullYear();
       const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
       const code = `MAT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
-      const name = String(req.body.name || "").trim();
-      if (!name) {
-        return res.status(400).json({ error: "Material name is required." });
-      }
+      const name = parsedBody.name;
       const openingQty = parseFloat(req.body.quantity || 0);
       const parsedMinStock = parseFloat(req.body.minStock ?? 10);
       const parsedUnitCost = parseFloat(req.body.unitCost || 0);
@@ -303,6 +310,7 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
       return res.status(403).json({ error: "Access denied: Cannot edit materials." });
     }
     try {
+      if (!validateStrictBody(MaterialUpdateSchema, req, res)) return;
       const existing = await prisma.material.findUnique({ where: { id: req.params.id } });
       if (!existing) return res.status(404).json({ error: "Material not found." });
 
@@ -398,6 +406,7 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
     if (!hasPermission(role, "materials", "edit")) {
       return res.status(403).json({ error: "Access denied." });
     }
+    if (!validateStrictBody(MaterialReceiveSchema, req, res)) return;
     return res.status(409).json(receiptRequired);
   });
 
@@ -408,11 +417,10 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
       return res.status(403).json({ error: "Access denied." });
     }
     try {
+      const parsedBody = validateStrictBody(MaterialIssueSchema, req, res);
+      if (!parsedBody) return;
       const matId = req.params.id;
-      const qty = parseFloat(req.body.quantity);
-      if (isNaN(qty) || qty <= 0) {
-        return res.status(400).json({ error: "Invalid quantity specified." });
-      }
+      const qty = parsedBody.quantity;
 
       const result = await withSerializableTransaction(async (tx) => {
         await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
@@ -565,19 +573,11 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
       return res.status(403).json({ error: "Access denied." });
     }
     try {
+      const parsedBody = validateStrictBody(MaterialMovementSchema, req, res);
+      if (!parsedBody) return;
       const matId = req.params.id;
-      const qty = parseFloat(req.body.quantity);
-      if (isNaN(qty) || qty <= 0) {
-        return res.status(400).json({ error: "Invalid quantity specified." });
-      }
-
-      const rawType = typeof req.body.type === "string" ? req.body.type.trim().toUpperCase() : "";
-      if (!VALID_MOVEMENT_TYPES.has(rawType)) {
-        return res.status(400).json({
-          error: `Invalid movement type "${req.body.type}". Allowed values are RECEIVE or ISSUE.`,
-          code: "INVALID_MOVEMENT_TYPE"
-        });
-      }
+      const qty = parsedBody.quantity;
+      const rawType = parsedBody.type;
       if (rawType === "RECEIVE") return res.status(409).json(receiptRequired);
       const type = "ISSUE";
 

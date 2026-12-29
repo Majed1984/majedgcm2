@@ -27,7 +27,7 @@ import { format } from "date-fns";
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, notifyApproverRoles, ai, Type, getSystemSettings, roundHalala, escapeHtml, withSerializableTransaction, isUniqueConstraintViolation, formatAuditUser, isSameActor } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, notifyApproverRoles, ai, Type, getSystemSettings, roundHalala, escapeHtml, withSerializableTransaction, isUniqueConstraintViolation, formatAuditUser, isSameActor, parsePagination, paginationPrismaArgs, applyPaginationHeaders } from "../utils";
 import { APPROVAL_ROUTING_MATRIX } from "../../src/lib/approvalRouting";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { calculateSaudiGosi, calculateSaudiEosb } from "../services/saudi-payroll-engine";
@@ -496,6 +496,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       const in30Days = new Date();
       in30Days.setDate(in30Days.getDate() + warningDays);
 
+      const actionLimit = parsePagination(req, { defaultLimit: 100, maxLimit: 200 }).limit;
+
       // a. Requirements needing workers: ManpowerRequirementLine where fulfilment_percentage < 100
       const unfulfilledLines = await prisma.manpowerRequirementLine.findMany({
         where: {
@@ -517,8 +519,10 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
         },
         orderBy: [
           { manpower_requirement: { priority: 'asc' } },
-          { manpower_requirement: { required_start_date: 'asc' } }
-        ]
+          { manpower_requirement: { required_start_date: 'asc' } },
+          { id: 'asc' }
+        ],
+        take: actionLimit,
       });
 
       const unfulfilledRequirements = unfulfilledLines.map(line => {
@@ -561,7 +565,8 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             }
           }
         },
-        orderBy: { created_at: 'desc' }
+        orderBy: [{ created_at: 'desc' }, { id: 'desc' }],
+        take: actionLimit,
       });
 
       const pendingTimesheets = pendingTimesheetRecords.map(ts => ({
@@ -602,7 +607,9 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           iqama_expiry: true,
           passport_number: true,
           passport_expiry: true
-        }
+        },
+        orderBy: [{ iqama_expiry: 'asc' }, { id: 'asc' }],
+        take: actionLimit,
       });
 
       const expiringWorkerDocuments: Array<{
@@ -813,10 +820,17 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const certs = await prisma.workerCertification.findMany({
-        where: { workerId: req.params.id, worker:{personnelDomain:MANPOWER_DOMAIN} },
-        orderBy: [{ expiryDate: "asc" }, { createdAt: "desc" }],
-      });
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const where = { workerId: req.params.id, worker: { personnelDomain: MANPOWER_DOMAIN } };
+      const [rawCerts, total] = await Promise.all([
+        prisma.workerCertification.findMany({
+          where,
+          orderBy: [{ expiryDate: "asc" }, { createdAt: "desc" }, { id: "asc" }],
+          ...paginationPrismaArgs(pagination),
+        }),
+        prisma.workerCertification.count({ where }),
+      ]);
+      const { items: certs } = applyPaginationHeaders(res, rawCerts, pagination.limit, total);
       const now = new Date();
       const formatted = certs.map((c) => {
         const computedStatus = computeCertStatus(c.expiryDate, c.status);
@@ -3056,23 +3070,32 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       if (isNaN(sDate.getTime()) || isNaN(eDate.getTime())) {
         return res.status(400).json({ error: "Invalid date format provided" });
       }
+      if (eDate.getTime() < sDate.getTime()) {
+        return res.status(400).json({ error: "end_date must be on or after start_date." });
+      }
+      if ((eDate.getTime() - sDate.getTime()) / (24 * 60 * 60 * 1000) > 366) {
+        return res.status(400).json({ error: "Date range cannot exceed 366 days." });
+      }
       sDate.setHours(0, 0, 0, 0);
       eDate.setHours(23, 59, 59, 999);
 
-      const attendanceRecords = await prisma.attendance.findMany({
+      const attendanceSums = await prisma.attendance.groupBy({
+        by: ["worker_id"],
         where: {
           deployment_group_id: deployment_group_id as string,
           work_date: {
             gte: sDate,
             lte: eDate
           }
-        }
+        },
+        _sum: { regular_hours: true, overtime_hours: true }
       });
+      const hoursByWorker = new Map(attendanceSums.map(a => [a.worker_id, a._sum]));
 
       const previewData = dg.workers.map(dgw => {
-        const workerAttendances = attendanceRecords.filter(att => att.worker_id === dgw.worker_id);
-        const regular_hours = workerAttendances.reduce((sum, att) => sum + (att.regular_hours || 0), 0);
-        const overtime_hours = workerAttendances.reduce((sum, att) => sum + (att.overtime_hours || 0), 0);
+        const agg = hoursByWorker.get(dgw.worker_id);
+        const regular_hours = Number(agg?.regular_hours || 0);
+        const overtime_hours = Number(agg?.overtime_hours || 0);
         const client_rate = parseFloat(dgw.client_regular_rate?.toString() || "0");
         const client_ot_rate = parseFloat(dgw.client_overtime_rate?.toString() || "0");
 
@@ -3508,11 +3531,19 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const items = await prisma.workerAssignment.findMany({
-        where: { manpower_requirement_id: req.params.id },
-        include: { worker: true, deployment_group: true }
-      });
-      res.json({ items: maskEntity(items, role) });
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const where = { manpower_requirement_id: req.params.id };
+      const [rawItems, total] = await Promise.all([
+        prisma.workerAssignment.findMany({
+          where,
+          include: { worker: true, deployment_group: true },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          ...paginationPrismaArgs(pagination),
+        }),
+        prisma.workerAssignment.count({ where }),
+      ]);
+      const { items, nextCursor } = applyPaginationHeaders(res, rawItems, pagination.limit, total);
+      res.json({ items: maskEntity(items, role), nextCursor });
     } catch (e) {
       console.error(e);
       sendServerError(res, req, e, "Failed to load workers");
@@ -3621,11 +3652,19 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const items = await prisma.mobilizationRecord.findMany({
-        where: { worker_assignment: { manpower_requirement_id: req.params.id } },
-        include: { worker_assignment: { include: { worker: true, deployment_group: true } } }
-      });
-      res.json({ items: maskEntity(items, role) });
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const where = { worker_assignment: { manpower_requirement_id: req.params.id } };
+      const [rawItems, total] = await Promise.all([
+        prisma.mobilizationRecord.findMany({
+          where,
+          include: { worker_assignment: { include: { worker: true, deployment_group: true } } },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          ...paginationPrismaArgs(pagination),
+        }),
+        prisma.mobilizationRecord.count({ where }),
+      ]);
+      const { items, nextCursor } = applyPaginationHeaders(res, rawItems, pagination.limit, total);
+      res.json({ items: maskEntity(items, role), nextCursor });
     } catch (e) {
       console.error(e);
       sendServerError(res, req, e, "Failed to load mobilization records");
@@ -3647,16 +3686,24 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const items = await prisma.groupTimesheet.findMany({
-        where: {
-          OR: [
-            { manpower_requirement_id: req.params.id },
-            { deployment_group: { manpower_requirement_id: req.params.id } }
-          ]
-        },
-        include: { deployment_group: true }
-      });
-      res.json({ items: maskEntity(items, role) });
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const where = {
+        OR: [
+          { manpower_requirement_id: req.params.id },
+          { deployment_group: { manpower_requirement_id: req.params.id } }
+        ]
+      };
+      const [rawItems, total] = await Promise.all([
+        prisma.groupTimesheet.findMany({
+          where,
+          include: { deployment_group: true },
+          orderBy: [{ created_at: "desc" }, { id: "desc" }],
+          ...paginationPrismaArgs(pagination),
+        }),
+        prisma.groupTimesheet.count({ where }),
+      ]);
+      const { items, nextCursor } = applyPaginationHeaders(res, rawItems, pagination.limit, total);
+      res.json({ items: maskEntity(items, role), nextCursor });
     } catch (e) {
       console.error(e);
       sendServerError(res, req, e, "Failed to load timesheets");
@@ -3679,14 +3726,22 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
       if (!record) return res.status(404).json({ error: "Requirement not found" });
 
       const requestedTrades = record.lines.map(l => l.trade);
-      
-      const matchingWorkers = await prisma.worker.findMany({
-        where: {
-          personnelDomain: MANPOWER_DOMAIN,
-          trade: { in: requestedTrades },
-          status: { in: ["ACTIVE", "STANDBY", "AVAILABLE"] }
-        }
-      });
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const where = {
+        personnelDomain: MANPOWER_DOMAIN,
+        trade: { in: requestedTrades },
+        status: { in: ["ACTIVE", "STANDBY", "AVAILABLE"] }
+      };
+
+      const [rawWorkers, total] = await Promise.all([
+        prisma.worker.findMany({
+          where,
+          orderBy: [{ code: "asc" }, { id: "asc" }],
+          ...paginationPrismaArgs(pagination),
+        }),
+        prisma.worker.count({ where }),
+      ]);
+      const { items: matchingWorkers } = applyPaginationHeaders(res, rawWorkers, pagination.limit, total);
 
       res.json(maskEntity(matchingWorkers, role));
     } catch (e: any) {
@@ -3705,10 +3760,18 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
     try {
       const id = req.params.id;
       const role = (req as any).user?.role as string;
-      const groups = await prisma.deploymentGroup.findMany({
-        where: { manpower_requirement_id: id },
-        include: { workers: { include: { worker: true } } }
-      });
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const where = { manpower_requirement_id: id };
+      const [rawGroups, total] = await Promise.all([
+        prisma.deploymentGroup.findMany({
+          where,
+          include: { workers: { include: { worker: true } } },
+          orderBy: [{ created_at: "desc" }, { id: "desc" }],
+          ...paginationPrismaArgs(pagination),
+        }),
+        prisma.deploymentGroup.count({ where }),
+      ]);
+      const { items: groups } = applyPaginationHeaders(res, rawGroups, pagination.limit, total);
       res.json(maskEntity(groups, role));
     } catch (e: any) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }

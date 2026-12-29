@@ -15,7 +15,7 @@ import { projectPersonnelRouter } from "./project-personnel";
 import { projectSubcontractActionsRouter } from './project-subcontract-actions';
 import { projectRequisitionsRouter } from "./project-requisitions";
 import express from "express";
-import { prisma, generateCode, hasPermission, shouldMask, maskEntity, logAudit, isSameActor, formatAuditUser, withSerializableTransaction, checkTransition, getSystemSettings, roundHalala, escapeHtml } from "../utils";
+import { prisma, generateCode, hasPermission, shouldMask, maskEntity, logAudit, isSameActor, formatAuditUser, withSerializableTransaction, checkTransition, getSystemSettings, roundHalala, escapeHtml, parsePagination, paginationPrismaArgs, applyPaginationHeaders } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { computeProjectCostControlLedger } from "../modules/projects/project-cost-control.service";
 import {
@@ -103,14 +103,21 @@ router.get("/managers", async (req, res) => {
     return res.status(403).json({ error: "Access denied" });
   }
   try {
-    const users = await prisma.user.findMany({
-      where: {
-        isActive: true,
-        role: { in: ["Project Manager", "MD / Executive Director", "Admin", "System Admin", "Supervisor", "Team Lead"] },
-      },
-      select: { id: true, name: true, role: true },
-      orderBy: { name: "asc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const where = {
+      isActive: true,
+      role: { in: ["Project Manager", "MD / Executive Director", "Admin", "System Admin", "Supervisor", "Team Lead"] },
+    };
+    const [rawUsers, total] = await Promise.all([
+      prisma.user.findMany({
+        where,
+        select: { id: true, name: true, role: true },
+        orderBy: [{ name: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.user.count({ where }),
+    ]);
+    const { items: users } = applyPaginationHeaders(res, rawUsers, pagination.limit, total);
     res.json(users);
   } catch {
     res.status(500).json({ error: "Failed to load project managers" });
@@ -320,50 +327,86 @@ router.get("/dashboard/stats", async (req, res) => {
   
   try {
     const dates = portfolioDates();
-    const projects = await prisma.project.findMany({
-      select: {
-        status:true, targetEndDate:true, contractValue:true, estimatedCost:true, actualCost:true, progress:true,
-        invoiceRequests: { select: { status:true, amount:true } }
-      }
-    });
-    const count = (...statuses:string[]) => projects.filter(p=>statuses.includes(p.status)).length;
-    const total=projects.length, active=count(...executing), notStarted=count(...planning),
-      onHold=count("ON_HOLD"), closing=count("CLOSING"), completed=count("COMPLETED");
-    const open = projects.filter(p=>!terminal.includes(p.status));
-    const overdue = open.filter(p=>p.targetEndDate && p.targetEndDate < dates.today).length;
-    const due = open.filter(p=>p.targetEndDate && p.targetEndDate >= dates.today && p.targetEndDate <= dates.through).length;
-    const undated = open.filter(p=>!p.targetEndDate).length;
     const maskFinancials = shouldMask(role, "projects");
 
-    let overallContractValue = 0;
-    let totalEstimatedCost = 0;
-    let totalActualCost = 0;
-    let totalProgressSum = 0;
+    const [
+      statusGroups,
+      agg,
+      overdue,
+      due,
+      undated,
+      invoiceGroups,
+      budgetCheckRows,
+    ] = await Promise.all([
+      prisma.project.groupBy({
+        by: ["status"],
+        _count: { _all: true },
+      }),
+      prisma.project.aggregate({
+        _sum: {
+          contractValue: true,
+          estimatedCost: true,
+          actualCost: true,
+          progress: true,
+        },
+        _count: { _all: true },
+      }),
+      prisma.project.count({
+        where: { status: { notIn: terminal }, targetEndDate: { lt: dates.today } },
+      }),
+      prisma.project.count({
+        where: { status: { notIn: terminal }, targetEndDate: { gte: dates.today, lte: dates.through } },
+      }),
+      prisma.project.count({
+        where: { status: { notIn: terminal }, targetEndDate: null },
+      }),
+      maskFinancials
+        ? Promise.resolve([] as Array<{ status: string; _sum: { amount: number | null } }>)
+        : prisma.invoiceRequest.groupBy({
+            by: ["status"],
+            where: { status: { in: ["INVOICED", "APPROVED"] } },
+            _sum: { amount: true },
+          }),
+      maskFinancials
+        ? Promise.resolve([] as Array<{ estimatedCost: number | null; actualCost: number | null }>)
+        : prisma.project.findMany({
+            where: { status: { not: "ON_HOLD" }, estimatedCost: { gt: 0 } },
+            select: { estimatedCost: true, actualCost: true },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            take: 5000,
+          }),
+    ]);
+
+    const statusCounts = new Map<string, number>();
+    for (const g of statusGroups) {
+      statusCounts.set(g.status, g._count._all);
+    }
+    const count = (...statuses: string[]) => statuses.reduce((sum, st) => sum + (statusCounts.get(st) || 0), 0);
+    const total = agg._count._all;
+    const active = count(...executing);
+    const notStarted = count(...planning);
+    const onHold = count("ON_HOLD");
+    const closing = count("CLOSING");
+    const completed = count("COMPLETED");
+
+    const overallContractValue = Number(agg._sum.contractValue || 0);
+    const totalEstimatedCost = Number(agg._sum.estimatedCost || 0);
+    const totalActualCost = Number(agg._sum.actualCost || 0);
+    const totalProgressSum = Number(agg._sum.progress || 0);
+
     let totalInvoiced = 0;
     let totalApprovedClaims = 0;
-    let atRiskProjects = 0;
+    for (const ig of invoiceGroups) {
+      if (ig.status === "INVOICED") totalInvoiced += Number(ig._sum.amount || 0);
+      else if (ig.status === "APPROVED") totalApprovedClaims += Number(ig._sum.amount || 0);
+    }
 
-    projects.forEach(p => {
-      const cv = Number(p.contractValue || 0);
-      const est = Number(p.estimatedCost || 0);
-      const act = Number(p.actualCost || 0);
-      overallContractValue += cv;
-      totalEstimatedCost += est;
-      totalActualCost += act;
-      totalProgressSum += (p.progress || 0);
-      if (p.status === "ON_HOLD" || (!maskFinancials && est > 0 && act > est)) {
-        atRiskProjects++;
-      }
-      p.invoiceRequests.forEach(ir => {
-        if (ir.status === "INVOICED") {
-          totalInvoiced += (ir.amount || 0);
-        } else if (ir.status === "APPROVED") {
-          totalApprovedClaims += (ir.amount || 0);
-        }
-      });
-    });
+    const overBudgetCount = budgetCheckRows.filter(
+      (p) => Number(p.estimatedCost || 0) > 0 && Number(p.actualCost || 0) > Number(p.estimatedCost || 0)
+    ).length;
+    const atRiskProjects = onHold + overBudgetCount;
 
-    const averageProgress = projects.length > 0 ? roundHalala(totalProgressSum / projects.length) : 0;
+    const averageProgress = total > 0 ? roundHalala(totalProgressSum / total) : 0;
     const grossMargin = roundHalala(overallContractValue - totalActualCost);
     const grossMarginPct = overallContractValue > 0 ? roundHalala((grossMargin / overallContractValue) * 100) : 0;
     const budgetUtilizationPct = totalEstimatedCost > 0 ? roundHalala((totalActualCost / totalEstimatedCost) * 100) : 0;
@@ -1563,10 +1606,17 @@ router.get("/:id/wip-runs", async (req, res) => {
     return res.status(403).json({ error: "Access denied" });
   }
   try {
-    const runs = await prisma.projectWipRun.findMany({
-      where: { projectId: req.params.id },
-      orderBy: { periodMonth: "desc" },
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const where = { projectId: req.params.id };
+    const [rawRuns, total] = await Promise.all([
+      prisma.projectWipRun.findMany({
+        where,
+        orderBy: [{ periodMonth: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.projectWipRun.count({ where }),
+    ]);
+    const { items: runs } = applyPaginationHeaders(res, rawRuns, pagination.limit, total);
     res.json(shouldMask(role, "projects") ? runs.map((r) => ({ ...r, contractValue: "Restricted", earnedRevenueToDate: "Restricted", billedRevenueToDate: "Restricted", wipAmount: "Restricted" })) : runs);
   } catch (error: any) {
     projectError(res, error);

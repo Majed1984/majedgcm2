@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { prisma, logAudit, roundHalala, getSystemSettings } from "../utils";
 import type { AuditUserActor } from "../../src/lib/erp-engines";
+import { postJournalEntry } from "./journal-posting";
 
 export interface GrnPostingParams {
   txClient?: any;
@@ -458,58 +459,29 @@ export class AccountingAutomationService {
     const jvCode = await this.generateJvCode("JV-GRN", db);
     const entryDate = new Date();
 
-    const post = async (tx: any) => {
-      await this.assertAccountingPeriodOpen(entryDate, tx);
-      const entry = await tx.journalEntry.create({
-        data: {
-          code: jvCode,
-          entryDate,
-          description: `Automated Goods Receipt accrual for GRN ${grn.code} (PO ${grn.po.code})`,
-          referenceType: "GRN",
-          referenceId: grn.id,
-          status: "POSTED",
-          totalDebit,
-          totalCredit,
-          lines: {
-            create: [
-              {
-                accountId: debitAccount.id,
-                debit: totalDebit,
-                credit: 0,
-                description: `Debit ${debitAccount.code} (${debitAccount.name}): Received goods for PO ${grn.po.code} under GRN ${grn.code}`,
-              },
-              {
-                accountId: creditAccount.id,
-                debit: 0,
-                credit: totalCredit,
-                description: `Credit ${creditAccount.code} (${creditAccount.name}): Liability accrual for GRN ${grn.code} (PO ${grn.po.code})`,
-              },
-            ],
-          },
+    const journalEntry = await postJournalEntry(db, {
+      code: jvCode,
+      entryDate,
+      description: `Automated Goods Receipt accrual for GRN ${grn.code} (PO ${grn.po.code})`,
+      referenceType: "GRN",
+      referenceId: grn.id,
+      lines: [
+        {
+          accountId: debitAccount.id,
+          debit: totalDebit,
+          credit: 0,
+          description: `Debit ${debitAccount.code} (${debitAccount.name}): Received goods for PO ${grn.po.code} under GRN ${grn.code}`,
         },
-        include: { lines: { include: { account: true } } },
-      });
-
-      await tx.account.update({
-        where: { id: debitAccount.id },
-        data: { balance: { increment: totalDebit } },
-      });
-      await tx.account.update({
-        where: { id: creditAccount.id },
-        data: { balance: { increment: totalCredit } },
-      });
-
-      return entry;
-    };
-    const journalEntry = await post(db);
-
-    await logAudit(
-      "CREATE",
-      "JournalEntry",
-      journalEntry.id,
-      `Posted automated GL journal ${journalEntry.code} for GRN ${grn.code}: SAR ${postingAmount.toLocaleString()} (Dr ${debitAccount.code} / Cr ${creditAccount.code}).`,
-      performedByRole, db
-    );
+        {
+          accountId: creditAccount.id,
+          debit: 0,
+          credit: totalCredit,
+          description: `Credit ${creditAccount.code} (${creditAccount.name}): Liability accrual for GRN ${grn.code} (PO ${grn.po.code})`,
+        },
+      ],
+      actor: performedByRole,
+      auditDetails: `Posted automated GL journal ${jvCode} for GRN ${grn.code}: SAR ${postingAmount.toLocaleString()} (Dr ${debitAccount.code} / Cr ${creditAccount.code}).`,
+    });
 
     return journalEntry;
   }
@@ -815,32 +787,17 @@ export class AccountingAutomationService {
 
     const jvCode = await this.generateJvCode("JV-INV", db);
     const entryDate = paramEntryDate || new Date();
-    await this.assertAccountingPeriodOpen(entryDate, db);
 
-    const journalEntry = await db.journalEntry.create({
-      data: {
-        code: jvCode,
-        entryDate,
-        description: `Automated SOCPA GL & ZATCA Phase 2 posting for Customer Invoice ${invoice.code} (${invoice.client?.name || "Client"})`,
-        referenceType: "INVOICE",
-        referenceId: invoice.id,
-        status: "POSTED",
-        totalDebit,
-        totalCredit,
-        lines: {
-          create: linesToCreate,
-        },
-      },
-      include: { lines: { include: { account: true } } },
+    const journalEntry = await postJournalEntry(db, {
+      code: jvCode,
+      entryDate,
+      description: `Automated SOCPA GL & ZATCA Phase 2 posting for Customer Invoice ${invoice.code} (${invoice.client?.name || "Client"})`,
+      referenceType: "INVOICE",
+      referenceId: invoice.id,
+      lines: linesToCreate,
+      actor: performedByRole,
+      auditDetails: `Posted automated GL journal ${jvCode} for Invoice ${invoice.code} (${requestType || "STANDARD"}): Dr ${totalDebit.toLocaleString()} / Cr ${totalCredit.toLocaleString()}.`,
     });
-
-    for (const item of accountBalanceDeltas) {
-      if (Math.abs(item.delta) < 0.0001) continue;
-      await db.account.update({
-        where: { id: item.accountId },
-        data: { balance: { increment: roundHalala(item.delta) } },
-      });
-    }
 
     // Auto-sync ContractBillingLedger when an IPC/Advance/Retention invoice is linked to a Contract
     const resolvedContractId =
@@ -871,15 +828,6 @@ export class AccountingAutomationService {
         });
       }
     }
-
-    await logAudit(
-      "CREATE",
-      "JournalEntry",
-      journalEntry.id,
-      `Posted automated GL journal ${journalEntry.code} for Invoice ${invoice.code} (${requestType || "STANDARD"}): Dr ${totalDebit.toLocaleString()} / Cr ${totalCredit.toLocaleString()}.`,
-      performedByRole,
-      db
-    );
 
     return journalEntry;
   }
@@ -1022,61 +970,30 @@ export class AccountingAutomationService {
 
     const jvCode = await this.generateJvCode("JV-PAY", db);
     const entryDate = new Date();
-    await this.assertAccountingPeriodOpen(entryDate, db);
 
-    const journalEntry = await db.journalEntry.create({
-      data: {
-        code: jvCode,
-        entryDate,
-        description: `Automated payroll disbursement for Batch ${batch.code} (${batch.name})`,
-        referenceType: "PAYROLL_BATCH",
-        referenceId: batch.id,
-        status: "POSTED",
-        totalDebit,
-        totalCredit,
-        lines: {
-          create: [
-            {
-              accountId: debitAccount.id,
-              debit: postAmount,
-              credit: 0,
-              description: `Debit ${debitAccount.code} (${debitAccount.name}) for Payroll Batch ${batch.code}`,
-            },
-            {
-              accountId: creditAccount.id,
-              debit: 0,
-              credit: postAmount,
-              description: `Credit ${creditAccount.code} (${creditAccount.name}) for Payroll Batch ${batch.code}`,
-            },
-          ],
+    const journalEntry = await postJournalEntry(db, {
+      code: jvCode,
+      entryDate,
+      description: `Automated payroll disbursement for Batch ${batch.code} (${batch.name})`,
+      referenceType: "PAYROLL_BATCH",
+      referenceId: batch.id,
+      lines: [
+        {
+          accountId: debitAccount.id,
+          debit: postAmount,
+          credit: 0,
+          description: `Debit ${debitAccount.code} (${debitAccount.name}) for Payroll Batch ${batch.code}`,
         },
-      },
-      include: { lines: { include: { account: true } } },
+        {
+          accountId: creditAccount.id,
+          debit: 0,
+          credit: postAmount,
+          description: `Credit ${creditAccount.code} (${creditAccount.name}) for Payroll Batch ${batch.code}`,
+        },
+      ],
+      actor: performedBy,
+      auditDetails: `Posted automated GL journal ${jvCode} for Payroll Batch ${batch.code}: SAR ${postAmount.toFixed(2)} (Dr ${debitAccount.code} / Cr ${creditAccount.code}).`,
     });
-
-    const applyAccountDelta = async (account: { id: string; type: string }, debit: number, credit: number) => {
-      const isDebitNormal = account.type === "ASSET" || account.type === "EXPENSE";
-      const delta = roundHalala(isDebitNormal ? debit - credit : credit - debit);
-      if (delta === 0) return;
-      await db.account.update({
-        where: { id: account.id },
-        data: {
-          balance: delta > 0 ? { increment: delta } : { decrement: Math.abs(delta) },
-        },
-      });
-    };
-
-    await applyAccountDelta(debitAccount, postAmount, 0);
-    await applyAccountDelta(creditAccount, 0, postAmount);
-
-    await logAudit(
-      "CREATE",
-      "JournalEntry",
-      journalEntry.id,
-      `Posted automated GL journal ${journalEntry.code} for Payroll Batch ${batch.code}: SAR ${postAmount.toFixed(2)} (Dr ${debitAccount.code} / Cr ${creditAccount.code}).`,
-      performedBy,
-      db
-    );
 
     return journalEntry;
   }
@@ -1249,50 +1166,22 @@ export class AccountingAutomationService {
       paramEntryDate instanceof Date && !Number.isNaN(paramEntryDate.getTime())
         ? paramEntryDate
         : new Date();
-    await this.assertAccountingPeriodOpen(entryDate, db);
-    const journalEntry = await db.journalEntry.create({
-      data: {
-        code: jvCode,
-        entryDate,
-        description: `Stage 1 Payroll Accrual (Salaries, GOSI, EOSB & Loan Recovery) for Batch ${batch.code}`,
-        referenceType: "PAYROLL_ACCRUAL",
-        referenceId: batch.id,
-        status: "POSTED",
-        totalDebit,
-        totalCredit,
-        lines: {
-          create: linesToCreate.map((l) => ({
-            accountId: l.account.id,
-            debit: l.debit,
-            credit: l.credit,
-            description: l.description,
-          })),
-        },
-      },
-      include: { lines: { include: { account: true } } },
+
+    const journalEntry = await postJournalEntry(db, {
+      code: jvCode,
+      entryDate,
+      description: `Stage 1 Payroll Accrual (Salaries, GOSI, EOSB & Loan Recovery) for Batch ${batch.code}`,
+      referenceType: "PAYROLL_ACCRUAL",
+      referenceId: batch.id,
+      lines: linesToCreate.map((l) => ({
+        accountId: l.account.id,
+        debit: l.debit,
+        credit: l.credit,
+        description: l.description,
+      })),
+      actor: performedBy,
+      auditDetails: `Posted Stage 1 Payroll Accrual JV ${jvCode} for Batch ${batch.code}: Total Expense SAR ${totalExpenseDebit.toFixed(2)} (Net Payable SAR ${netPayable.toFixed(2)}, GOSI SAR ${totalGosi.toFixed(2)}, EOSB SAR ${totalEosb.toFixed(2)}, Loan Recovery SAR ${totalLoanRecovery.toFixed(2)})`,
     });
-
-    for (const line of linesToCreate) {
-      const isDebitNormal = line.account.type === "ASSET" || line.account.type === "EXPENSE";
-      const delta = roundHalala(isDebitNormal ? line.debit - line.credit : line.credit - line.debit);
-      if (delta !== 0) {
-        await db.account.update({
-          where: { id: line.account.id },
-          data: {
-            balance: delta > 0 ? { increment: delta } : { decrement: Math.abs(delta) },
-          },
-        });
-      }
-    }
-
-    await logAudit(
-      "CREATE",
-      "JournalEntry",
-      journalEntry.id,
-      `Posted Stage 1 Payroll Accrual JV ${journalEntry.code} for Batch ${batch.code}: Total Expense SAR ${totalExpenseDebit.toFixed(2)} (Net Payable SAR ${netPayable.toFixed(2)}, GOSI SAR ${totalGosi.toFixed(2)}, EOSB SAR ${totalEosb.toFixed(2)}, Loan Recovery SAR ${totalLoanRecovery.toFixed(2)})`,
-      performedBy,
-      db
-    );
 
     return journalEntry;
   }
@@ -1346,53 +1235,29 @@ export class AccountingAutomationService {
     );
 
     const jvCode = await this.generateJvCode("JV-MAT", db);
-    const journalEntry = await db.journalEntry.create({
-      data: {
-        code: jvCode,
-        entryDate,
-        description: `Warehouse Material Issue ${params.movementCode} (${params.materialName}) to Project ${params.projectCode}`,
-        referenceType: "MATERIAL_ISSUE",
-        referenceId: params.movementId,
-        status: "POSTED",
-        totalDebit: issueAmount,
-        totalCredit: issueAmount,
-        lines: {
-          create: [
-            {
-              accountId: cogsAccount.id,
-              debit: issueAmount,
-              credit: 0,
-              description: `Dr 5010 Direct Project Material Cost: ${params.materialName} -> ${params.projectCode}`,
-            },
-            {
-              accountId: invAccount.id,
-              debit: 0,
-              credit: issueAmount,
-              description: `Cr 1300 Inventory Stock Issued: ${params.movementCode}`,
-            },
-          ],
+    const journalEntry = await postJournalEntry(db, {
+      code: jvCode,
+      entryDate,
+      description: `Warehouse Material Issue ${params.movementCode} (${params.materialName}) to Project ${params.projectCode}`,
+      referenceType: "MATERIAL_ISSUE",
+      referenceId: params.movementId,
+      lines: [
+        {
+          accountId: cogsAccount.id,
+          debit: issueAmount,
+          credit: 0,
+          description: `Dr 5010 Direct Project Material Cost: ${params.materialName} -> ${params.projectCode}`,
         },
-      },
-      include: { lines: true },
+        {
+          accountId: invAccount.id,
+          debit: 0,
+          credit: issueAmount,
+          description: `Cr 1300 Inventory Stock Issued: ${params.movementCode}`,
+        },
+      ],
+      actor: params.performedBy,
+      auditDetails: `Posted Material Issue GL ${jvCode} (${params.movementCode} -> ${params.projectCode}): Dr 5010 / Cr 1300 SAR ${issueAmount.toFixed(2)}.`,
     });
-
-    await db.account.update({
-      where: { id: cogsAccount.id },
-      data: { balance: { increment: issueAmount } },
-    });
-    await db.account.update({
-      where: { id: invAccount.id },
-      data: { balance: { decrement: issueAmount } },
-    });
-
-    await logAudit(
-      "CREATE",
-      "JournalEntry",
-      journalEntry.id,
-      `Posted Material Issue GL ${journalEntry.code} (${params.movementCode} -> ${params.projectCode}): Dr 5010 / Cr 1300 SAR ${issueAmount.toFixed(2)}.`,
-      params.performedBy,
-      db
-    );
     return journalEntry;
   }
 }

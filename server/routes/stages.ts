@@ -3,7 +3,7 @@ import { createWork, updateWork, projectError, lockProject, recalculateCosts, fi
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, withSerializableTransaction, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type } from "../utils";
+import { prisma, withSerializableTransaction, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, ai, Type, parsePagination, paginationPrismaArgs, applyPaginationHeaders } from "../utils";
 
 const router = express.Router();
 
@@ -27,10 +27,13 @@ router.get("/:id/line-items", async (req, res) => {
     return res.status(403).json({ error: "Access denied" });
   }
   try {
-    const items = await prisma.stageCostLineItem.findMany({
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const rows = await prisma.stageCostLineItem.findMany({
       where: { stageId: req.params.id },
-      orderBy: { createdAt: "desc" }
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...paginationPrismaArgs(pagination),
     });
+    const { items } = applyPaginationHeaders(res, rows, pagination.limit);
     res.json(maskEntity(items, role));
   } catch (e) {
     sendServerError(res, req, e, "Failed to fetch stage line items");

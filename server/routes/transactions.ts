@@ -14,7 +14,10 @@ import {
   notifyApproverRoles,
   validateApprover,
   isSameActor,
-  withSerializableTransaction
+  withSerializableTransaction,
+  parsePagination,
+  paginationPrismaArgs,
+  applyPaginationHeaders
 } from "../utils";
 
 const router = express.Router();
@@ -190,16 +193,22 @@ router.get("/", async (req, res) => {
   }
 
   try {
-    const transactions = await prisma.transactionHeader.findMany({
-      include: {
-        client: true,
-        lineItems: { orderBy: { itemNumber: "asc" } },
-        financialSummary: true,
-        terms: true,
-        versions: { orderBy: { revisionNumber: "desc" } }
-      },
-      orderBy: { createdAt: "desc" }
-    });
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const [rows, total] = await Promise.all([
+      prisma.transactionHeader.findMany({
+        include: {
+          client: true,
+          lineItems: { orderBy: { itemNumber: "asc" } },
+          financialSummary: true,
+          terms: true,
+          versions: { orderBy: { revisionNumber: "desc" } }
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.transactionHeader.count(),
+    ]);
+    const { items: transactions } = applyPaginationHeaders(res, rows, pagination.limit, total);
     const enriched = await enrichTransactionsList(transactions);
     res.json(maskEntity(enriched, role));
   } catch (e: any) {

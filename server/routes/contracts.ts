@@ -2,7 +2,7 @@ import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { roundHalala, prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, notifyApproverRoles, ai, Type, isSameActor, withSerializableTransaction, isUniqueConstraintViolation } from "../utils";
+import { roundHalala, prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, sendNotification, notifyApproverRoles, ai, Type, isSameActor, withSerializableTransaction, isUniqueConstraintViolation, parsePagination, paginationPrismaArgs, applyPaginationHeaders } from "../utils";
 import { APPROVAL_ROUTING_MATRIX } from "../../src/lib/approvalRouting";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generateContractHtml } from "../lib/templates/contractPdfTemplate";
@@ -371,14 +371,17 @@ const router = express.Router();
       return res.status(403).json({ error: "Access denied" });
     }
     try {
-      const logs = await prisma.auditLog.findMany({
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const rows = await prisma.auditLog.findMany({
         where: {
           entity: "Contract",
           entityId: req.params.id
         },
-        orderBy: { createdAt: "desc" }
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
       });
-      res.json(sanitizeAuditLogsForRole(logs, role));
+      const { items } = applyPaginationHeaders(res, rows, pagination.limit);
+      res.json(sanitizeAuditLogsForRole(items, role));
     } catch(e) {
       sendServerError(res, req, e, "Failed to fetch contract approval history");
     }

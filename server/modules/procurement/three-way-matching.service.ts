@@ -14,6 +14,7 @@ import {projectOperation} from '../../services/project-operation';
 
 import { prisma, roundHalala, getSystemSettings, withSerializableTransaction, logAudit } from "../../utils";
 import { AccountingAutomationService } from "../../services/accounting-automation.service";
+import { postJournalEntry } from "../../services/journal-posting";
 
 export interface PoItemMatchInput {
   id: string;
@@ -757,7 +758,6 @@ export class ThreeWayMatchingService {
         credit: Math.max(0, variance),
         description: "Purchase price variance for " + createdBill.code,
       });
-      await tx.account.update({ where: { id: expenseAcc.id }, data: { balance: { decrement: variance } } });
     }
     if (useVatInput && vatInputAcc) {
       jvLines.push({
@@ -775,37 +775,14 @@ export class ThreeWayMatchingService {
       description: `Credit Trade Accounts Payable (2010) to ${createdBill.supplierName} for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
     });
 
-    const journalEntry = await tx.journalEntry.create({
-      data: {
-        code: jvCode,
-        entryDate: postingDate,
-        description: `${isOverride ? "Override-Approved" : "3-Way Matched"} Vendor Bill ${createdBill.code} (Supplier Inv: ${cleanBillNo}) for PO ${po.code}`,
-        referenceType: "VENDOR_BILL",
-        referenceId: createdBill.id,
-        status: "POSTED",
-        totalDebit: roundHalala(totalAmount + Math.max(0, variance)),
-        totalCredit: roundHalala(totalAmount + Math.max(0, variance)),
-        lines: { create: jvLines },
-      },
-      include: { lines: true },
-    });
-
-    const isDebitNormalTarget = debitTargetAcc.type === "ASSET" || debitTargetAcc.type === "EXPENSE";
-    await tx.account.update({
-      where: { id: debitTargetAcc.id },
-      data: {
-        balance: isDebitNormalTarget ? { increment: debitBaseAmt } : { decrement: debitBaseAmt },
-      },
-    });
-    if (useVatInput && vatInputAcc) {
-      await tx.account.update({
-        where: { id: vatInputAcc.id },
-        data: { balance: { increment: vatAmount } },
-      });
-    }
-    await tx.account.update({
-      where: { id: apAcc.id },
-      data: { balance: { increment: totalAmount } },
+    const journalEntry = await postJournalEntry(tx, {
+      code: jvCode,
+      entryDate: postingDate,
+      description: `${isOverride ? "Override-Approved" : "3-Way Matched"} Vendor Bill ${createdBill.code} (Supplier Inv: ${cleanBillNo}) for PO ${po.code}`,
+      referenceType: "VENDOR_BILL",
+      referenceId: createdBill.id,
+      lines: jvLines,
+      actor: (params as any).actor || createdBill.approvedBy || "Finance Manager",
     });
 
     const projectOrigin = po.requisitionId

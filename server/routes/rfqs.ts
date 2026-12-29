@@ -5,7 +5,7 @@ import { classificationError, enquiryCategorySchema, projectDisciplineSchema } f
 import express from "express";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
-import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, notifyApproverRoles, ai, Type, isSameActor, withSerializableTransaction } from "../utils";
+import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, notifyApproverRoles, ai, Type, isSameActor, withSerializableTransaction, parsePagination, paginationPrismaArgs, applyPaginationHeaders } from "../utils";
 import {
   listRfqVendorBids,
   createRfqVendorBid,
@@ -365,11 +365,14 @@ const router = express.Router();
     const role = (req as any).user?.role as string;
     if (!hasPermission(role, "rfqs", "view")) return res.status(403).json({ error: "Access denied" });
     try {
-      const messages = await prisma.rfqMessage.findMany({
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const rows = await prisma.rfqMessage.findMany({
         where: { rfqId: req.params.id },
-        orderBy: { createdAt: 'asc' }
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
       });
-      res.json(messages);
+      const { items } = applyPaginationHeaders(res, rows, pagination.limit);
+      res.json(items);
     } catch(e) {
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       sendServerError(res, req, e, "Failed to load messages");
