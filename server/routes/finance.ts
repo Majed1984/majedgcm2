@@ -3712,4 +3712,71 @@ router.get("/statements/vat-return", async (req, res) => {
   }
 });
 
+router.get("/journal-balance-exceptions", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied: finance:view permission required." });
+    }
+
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const statusFilter = typeof req.query.status === "string" ? req.query.status.trim().toLowerCase() : "";
+    const where =
+      statusFilter === "unresolved"
+        ? { resolvedAt: null }
+        : statusFilter === "resolved"
+        ? { resolvedAt: { not: null } }
+        : undefined;
+
+    const [rawRows, total] = await Promise.all([
+      prisma.journalBalanceException.findMany({
+        where,
+        orderBy: [{ detectedAt: "desc" }, { journalEntryId: "desc" }],
+        take: pagination.take,
+        ...(pagination.cursor
+          ? { cursor: { journalEntryId: pagination.cursor.id }, skip: 1 }
+          : {}),
+      }),
+      prisma.journalBalanceException.count({ where }),
+    ]);
+
+    const entryIds = rawRows.map((r) => r.journalEntryId);
+    const entries =
+      entryIds.length > 0
+        ? await prisma.journalEntry.findMany({
+            where: { id: { in: entryIds } },
+            select: { id: true, code: true, entryDate: true, status: true, description: true },
+          })
+        : [];
+    const entryMap = new Map(entries.map((e) => [e.id, e]));
+
+    const enriched = rawRows.map((row) => {
+      const entry = entryMap.get(row.journalEntryId);
+      const totalDebit = roundHalala(Number(row.totalDebit || 0));
+      const totalCredit = roundHalala(Number(row.totalCredit || 0));
+      return {
+        id: row.journalEntryId,
+        journalEntryId: row.journalEntryId,
+        code: row.code || entry?.code || null,
+        entryDate: entry?.entryDate || null,
+        entryStatus: entry?.status || null,
+        description: entry?.description || null,
+        totalDebit,
+        totalCredit,
+        difference: roundHalala(totalDebit - totalCredit),
+        lineCount: row.lineCount,
+        detectedAt: row.detectedAt,
+        resolvedAt: row.resolvedAt,
+        resolvedById: row.resolvedById,
+        resolutionNote: row.resolutionNote,
+      };
+    });
+
+    const { items } = applyPaginationHeaders(res, enriched, pagination.limit, total);
+    res.json(maskEntity(items, role));
+  } catch (e: any) {
+    sendServerError(res, req, e, "Failed to list journal balance exceptions");
+  }
+});
+
 export default router;

@@ -73,6 +73,7 @@ export const numericFields = {
   Account: {"finance_totals": ["balance"]},
   JournalEntry: {"finance_totals": ["totalDebit", "totalCredit"]},
   JournalEntryLine: {"finance_totals": ["debit", "credit"]},
+  JournalBalanceException: {"finance_totals": ["totalDebit", "totalCredit"], "public": ["lineCount"]},
   WarehouseStock: {"public": ["quantity", "reservedQuantity"], "procurement_costs": ["avgUnitCost"]},
   StockTransfer: {"public": ["quantity"]},
   StockAdjustment: {"public": ["quantityDelta"], "procurement_costs": ["unitCost", "totalValue"]},

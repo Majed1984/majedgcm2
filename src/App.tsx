@@ -350,7 +350,9 @@ function Layout({ children, role, user, onLogout }: LayoutProps) {
 
   useEffect(() => {
     let active = true;
+    let rateLimitedUntil = 0;
     const fetchCount = () => {
+      if (document.visibilityState === "hidden" || Date.now() < rateLimitedUntil) return;
       axios
         .get("/api/dashboard/approvals-count")
         .then((res) => {
@@ -358,10 +360,14 @@ function Layout({ children, role, user, onLogout }: LayoutProps) {
             setPendingApprovalsCount(res.data.actionRequiredCount);
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          if (err?.response?.status === 429) {
+            rateLimitedUntil = Date.now() + 60000;
+          }
+        });
     };
     fetchCount();
-    const timer = setInterval(fetchCount, 30000);
+    const timer = setInterval(fetchCount, 60000);
     const handleRefreshEvent = () => fetchCount();
     window.addEventListener("gcm:approvals-updated", handleRefreshEvent);
     return () => {
@@ -369,7 +375,7 @@ function Layout({ children, role, user, onLogout }: LayoutProps) {
       clearInterval(timer);
       window.removeEventListener("gcm:approvals-updated", handleRefreshEvent);
     };
-  }, [role, location.pathname]);
+  }, [role]);
 
   useEffect(() => {
     setIsMobileMenuOpen(false);

@@ -4035,11 +4035,14 @@ model ProjectCloseoutChecklist {
 }
 
 model JournalBalanceException {
-  journalEntryId String   @id
+  journalEntryId String    @id
   code           String?
   totalDebit     Float
   totalCredit    Float
-  lineCount      Int      @default(0)
-  detectedAt     DateTime @default(now())
+  lineCount      Int       @default(0)
+  detectedAt     DateTime  @default(now())
+  resolvedAt     DateTime?
+  resolvedById   String?
+  resolutionNote String?
 }
 

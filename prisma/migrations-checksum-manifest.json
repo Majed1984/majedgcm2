@@ -276,6 +276,11 @@
       "id": "M55",
       "name": "20270107000000_journal_balance_trigger",
       "sha256": "562afab7820c90573e0ba6b9ee151605fb57bdd43ed1b25c7ee705c06df05556"
+    },
+    {
+      "id": "M56",
+      "name": "20270108000000_journal_insert_trigger_and_quarantine_review",
+      "sha256": "7658813fd44d0f3ef6828fb4d13ad4dcc6c14663517f6aa1f4b030369405cf70"
     }
   ],
   "historicalMigrationCompatibility": {

@@ -23,7 +23,7 @@ export interface PostJournalEntryInput {
   codePrefix?: string;
   entryDate?: Date;
   description: string;
-  referenceType?: string | null;
+  referenceType: string;
   referenceId?: string | null;
   status?: string;
   lines: JournalLineInput[];
@@ -97,6 +97,11 @@ export async function postJournalEntry(tx: any, input: PostJournalEntryInput) {
   const description = String(input.description || "").trim();
   if (!description) {
     throw new JournalPostingError("Journal entry description is required.", 400, "MISSING_DESCRIPTION");
+  }
+
+  const referenceType = String(input.referenceType || "").trim();
+  if (!referenceType) {
+    throw new JournalPostingError("Journal entry referenceType is required.", 400, "MISSING_REFERENCE_TYPE");
   }
 
   const entryDate = input.entryDate instanceof Date ? input.entryDate : new Date(input.entryDate || Date.now());
@@ -210,7 +215,7 @@ export async function postJournalEntry(tx: any, input: PostJournalEntryInput) {
 
   if (discrepancy > 0.005) {
     throw new JournalPostingError(
-      `Unbalanced journal entry (${input.referenceType || "GL"}): Total Debits (${totalDebit}) !== Total Credits (${totalCredit}), discrepancy ${discrepancy}.`,
+      `Unbalanced journal entry (${referenceType}): Total Debits (${totalDebit}) !== Total Credits (${totalCredit}), discrepancy ${discrepancy}.`,
       409,
       "UNBALANCED_JOURNAL_ENTRY",
       { totalDebit, totalCredit, discrepancy }
@@ -277,7 +282,7 @@ export async function postJournalEntry(tx: any, input: PostJournalEntryInput) {
       code,
       entryDate,
       description,
-      referenceType: input.referenceType ?? null,
+      referenceType,
       referenceId: input.referenceId ?? null,
       status,
       totalDebit,
@@ -324,7 +329,7 @@ export async function postJournalEntry(tx: any, input: PostJournalEntryInput) {
   if (input.writeAuditLog !== false) {
     const auditDetails =
       input.auditDetails ||
-      `Posted journal entry ${createdEntry.code} (${input.referenceType || "GL"}: SAR ${totalDebit.toFixed(2)}) — ${description}`;
+      `Posted journal entry ${createdEntry.code} (${referenceType}: SAR ${totalDebit.toFixed(2)}) — ${description}`;
     await logAudit(
       input.auditAction || "CREATE",
       "JournalEntry",

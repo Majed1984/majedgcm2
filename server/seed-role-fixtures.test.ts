@@ -34,6 +34,7 @@ describe('reseeded role fixtures', () => {
       'ConsumedDownloadToken',
       'FiscalDocument',
       'FiscalSequence',
+      'JournalBalanceException',
       'MfaChallenge',
       'MfaCredential',
       'PaymentIdempotencyRecord',

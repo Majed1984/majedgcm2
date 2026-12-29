@@ -84,10 +84,11 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     "20270104000000_payment_posting",
     "20270105000000_active_requisition_po",
     "20270106000000_native_schema_parity",
-    "20270107000000_journal_balance_trigger"
+    "20270107000000_journal_balance_trigger",
+    "20270108000000_journal_insert_trigger_and_quarantine_review"
 ];
 
-  it("1. Tests a fresh PostgreSQL installation applying all 55 migrations sequentially", async () => {
+  it("1. Tests a fresh PostgreSQL installation applying all 56 migrations sequentially", async () => {
     const pg = new PGlite();
 
     for (const dir of migrationDirs) {
@@ -531,20 +532,42 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       await pg.exec(sql);
     }
 
-    // First insert succeeds
+    // Seed baseline accounts for balanced POSTED journal entry (required by M56 deferred trigger)
     await pg.query(`
+      INSERT INTO "Account" ("id", "code", "name", "nameAr", "type", "category", "currency", "balance", "isActive", "createdAt")
+      VALUES
+        ('acc-uniq-1200', '1200', 'Accounts Receivable', 'ذمم مدينة', 'ASSET', 'CURRENT_ASSETS', 'SAR', 0, true, NOW()),
+        ('acc-uniq-4010', '4010', 'Sales Revenue', 'إيرادات', 'REVENUE', 'REVENUE', 'SAR', 0, true, NOW())
+      ON CONFLICT DO NOTHING;
+    `);
+
+    // First balanced POSTED insert succeeds inside a transaction
+    await pg.exec(`
+      BEGIN;
       INSERT INTO "JournalEntry" ("id", "code", "entryDate", "description", "referenceType", "referenceId", "status", "totalDebit", "totalCredit", "createdAt")
       VALUES ('jv-unique-1', 'JV-UNIQ-001', NOW(), 'First Posting', 'INVOICE', 'INV-DEDUP-001', 'POSTED', 1000, 1000, NOW());
+      INSERT INTO "JournalEntryLine" ("id", "journalEntryId", "accountId", "debit", "credit", "description")
+      VALUES
+        ('jvl-unique-1a', 'jv-unique-1', 'acc-uniq-1200', 1000, 0, 'AR Debit'),
+        ('jvl-unique-1b', 'jv-unique-1', 'acc-uniq-4010', 0, 1000, 'Revenue Credit');
+      COMMIT;
     `);
 
     // Duplicate insert on same (referenceType, referenceId) must be rejected by PostgreSQL unique constraint
     let duplicateRejected = false;
     try {
-      await pg.query(`
+      await pg.exec(`
+        BEGIN;
         INSERT INTO "JournalEntry" ("id", "code", "entryDate", "description", "referenceType", "referenceId", "status", "totalDebit", "totalCredit", "createdAt")
         VALUES ('jv-unique-2', 'JV-UNIQ-002', NOW(), 'Duplicate Replay Posting', 'INVOICE', 'INV-DEDUP-001', 'POSTED', 1000, 1000, NOW());
+        INSERT INTO "JournalEntryLine" ("id", "journalEntryId", "accountId", "debit", "credit", "description")
+        VALUES
+          ('jvl-unique-2a', 'jv-unique-2', 'acc-uniq-1200', 1000, 0, 'AR Debit'),
+          ('jvl-unique-2b', 'jv-unique-2', 'acc-uniq-4010', 0, 1000, 'Revenue Credit');
+        COMMIT;
       `);
     } catch (err: any) {
+      await pg.exec("ROLLBACK;").catch(() => {});
       duplicateRejected = true;
       expect(err.message).toMatch(/duplicate key|unique constraint/i);
     }
@@ -605,16 +628,16 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       ON CONFLICT DO NOTHING;
     `);
 
-    // Existing authoritative POSTED bill liability (Dr 5010 70k, Cr 2010 70k)
-    await pg.query(`
+    // Existing authoritative POSTED bill liability (Dr 5010 70k, Cr 2010 70k) committed atomically (M56 deferred trigger)
+    await pg.exec(`
+      BEGIN;
       INSERT INTO "JournalEntry" ("id", "code", "entryDate", "description", "referenceType", "referenceId", "status", "totalDebit", "totalCredit", "createdAt")
       VALUES ('jv-bak-posted', 'JV-BAK-P1', NOW(), 'Authoritative Live Bill 70k', 'VENDOR_BILL', 'vb-live-001', 'POSTED', 70000.00, 70000.00, NOW());
-    `);
-    await pg.query(`
       INSERT INTO "JournalEntryLine" ("id", "journalEntryId", "accountId", "debit", "credit", "description")
       VALUES 
         ('jvl-bak-p1', 'jv-bak-posted', 'acc-bak-5010', 70000.00, 0.00, 'Direct Cost'),
         ('jvl-bak-p2', 'jv-bak-posted', 'acc-bak-2010', 0.00, 70000.00, 'Accounts Payable');
+      COMMIT;
     `);
 
     // Operator executes supported backup recovery path for conflicting split-line entry:
@@ -1023,6 +1046,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       "20270105000000_active_requisition_po": "4e74be6b65156b497587aaadb7b5ec38bae85ff77ff41c20b852e8038eccf111",
       "20270106000000_native_schema_parity": "78d12e75591faa4ba4307c4529ed703d0cf2f040df598011272b568b6bf354c4",
       "20270107000000_journal_balance_trigger": "562afab7820c90573e0ba6b9ee151605fb57bdd43ed1b25c7ee705c06df05556",
+      "20270108000000_journal_insert_trigger_and_quarantine_review": "7658813fd44d0f3ef6828fb4d13ad4dcc6c14663517f6aa1f4b030369405cf70",
       "20261225000000_payroll_payment_bank": "2469f949195653bb630cf2fd97d41f083fbd2dd506edbde73bb1133bd784247f",
       "20261224000000_project_planning_execution_claims": "6ec697579ce226d0664cafcab5f3b08ce9c46e55c5ae298c7bc83cc9f34c1d46",
 

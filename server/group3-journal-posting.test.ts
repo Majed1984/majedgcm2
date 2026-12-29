@@ -225,6 +225,7 @@ describe("Seventh Review Group 3: Unified Journal Posting & M55 PostgreSQL Balan
         postJournalEntry(tx, {
           code: `JV-${tag}-NEG`,
           description: "Negative line",
+          referenceType: "TEST_VALIDATION",
           lines: [
             { accountId: debitAccId, debit: -10, credit: 0 },
             { accountId: creditAccId, debit: 0, credit: -10 },
@@ -239,6 +240,7 @@ describe("Seventh Review Group 3: Unified Journal Posting & M55 PostgreSQL Balan
         postJournalEntry(tx, {
           code: `JV-${tag}-ZERO`,
           description: "Zero line",
+          referenceType: "TEST_VALIDATION",
           lines: [
             { accountId: debitAccId, debit: 100, credit: 0 },
             { accountId: creditAccId, debit: 0, credit: 100 },
@@ -254,6 +256,7 @@ describe("Seventh Review Group 3: Unified Journal Posting & M55 PostgreSQL Balan
         postJournalEntry(tx, {
           code: `JV-${tag}-DUAL`,
           description: "Dual-sided line",
+          referenceType: "TEST_VALIDATION",
           lines: [
             { accountId: debitAccId, debit: 100, credit: 50 },
             { accountId: creditAccId, debit: 0, credit: 50 },
@@ -268,6 +271,7 @@ describe("Seventh Review Group 3: Unified Journal Posting & M55 PostgreSQL Balan
         postJournalEntry(tx, {
           code: `JV-${tag}-UNK`,
           description: "Unknown account",
+          referenceType: "TEST_VALIDATION",
           lines: [
             { accountId: "non-existent-account-id", debit: 100, credit: 0 },
             { accountId: creditAccId, debit: 0, credit: 100 },
@@ -282,6 +286,7 @@ describe("Seventh Review Group 3: Unified Journal Posting & M55 PostgreSQL Balan
         postJournalEntry(tx, {
           code: `JV-${tag}-INACT`,
           description: "Inactive account",
+          referenceType: "TEST_VALIDATION",
           lines: [
             { accountId: inactiveAccId, debit: 100, credit: 0 },
             { accountId: creditAccId, debit: 0, credit: 100 },
@@ -296,6 +301,7 @@ describe("Seventh Review Group 3: Unified Journal Posting & M55 PostgreSQL Balan
         postJournalEntry(tx, {
           code: `JV-${tag}-CTRL`,
           description: "Control account blocked",
+          referenceType: "TEST_VALIDATION",
           forbidControlAccounts: true,
           lines: [
             { accountId: controlAccId, debit: 100, credit: 0 },
@@ -312,6 +318,7 @@ describe("Seventh Review Group 3: Unified Journal Posting & M55 PostgreSQL Balan
           code: `JV-${tag}-LOCK`,
           entryDate: new Date("2019-01-15T12:00:00.000Z"),
           description: "Closed period posting",
+          referenceType: "TEST_VALIDATION",
           lines: [
             { accountId: debitAccId, debit: 100, credit: 0 },
             { accountId: creditAccId, debit: 0, credit: 100 },
@@ -328,9 +335,10 @@ describe("Seventh Review Group 3: Unified Journal Posting & M55 PostgreSQL Balan
 
     try {
       // Apply M1..M54 first
-      const m1ToM54 = manifest.migrations.filter((m) => m.id !== "M55");
-      const m55 = manifest.migrations.find((m) => m.id === "M55");
-      expect(m55).toBeDefined();
+      const m55Idx = manifest.migrations.findIndex((m) => m.id === "M55");
+      expect(m55Idx).toBeGreaterThan(0);
+      const m1ToM54 = manifest.migrations.slice(0, m55Idx);
+      const m55AndLater = manifest.migrations.slice(m55Idx);
 
       for (const m of m1ToM54) {
         const sql = fs.readFileSync(path.join(migrationsRoot, m.name, "migration.sql"), "utf8");
@@ -353,9 +361,11 @@ describe("Seventh Review Group 3: Unified Journal Posting & M55 PostgreSQL Balan
           ('legacy-ln-2', 'legacy-unbal-1', 'pg-acc-2', 0, 90);
       `);
 
-      // Apply M55 — must succeed without failing on the pre-existing unbalanced row
-      const m55Sql = fs.readFileSync(path.join(migrationsRoot, m55!.name, "migration.sql"), "utf8");
-      await pg.exec(m55Sql);
+      // Apply M55..M56 — must succeed without failing on the pre-existing unbalanced row
+      for (const m of m55AndLater) {
+        const sql = fs.readFileSync(path.join(migrationsRoot, m.name, "migration.sql"), "utf8");
+        await pg.exec(sql);
+      }
 
       // Verify pre-existing row was recorded in JournalBalanceException
       const excRes = await pg.query<{ journalEntryId: string; totalDebit: number; totalCredit: number }>(
@@ -445,4 +455,48 @@ describe("Seventh Review Group 3: Unified Journal Posting & M55 PostgreSQL Balan
       await pg.close();
     }
   }, 90000);
+
+  it("6. Eighth Review Group 3: requires referenceType at compile-time and runtime, and removes unused applyAccountDelta helpers", async () => {
+    // Compile-time check: omitting referenceType MUST fail typechecking (`npm run lint` / `tsc --noEmit`)
+    await expect(
+      withSerializableTransaction((tx) =>
+        // @ts-expect-error referenceType is required in PostJournalEntryInput
+        postJournalEntry(tx, {
+          code: `JV-${tag}-NOREF`,
+          description: "Missing referenceType must fail",
+          lines: [
+            { accountId: debitAccId, debit: 100, credit: 0 },
+            { accountId: creditAccId, debit: 0, credit: 100 },
+          ],
+        })
+      )
+    ).rejects.toMatchObject({ httpStatus: 400, code: "MISSING_REFERENCE_TYPE" });
+
+    // Runtime check: blank whitespace referenceType is rejected
+    await expect(
+      withSerializableTransaction((tx) =>
+        postJournalEntry(tx, {
+          code: `JV-${tag}-BLANKREF`,
+          description: "Blank referenceType must fail",
+          referenceType: "   ",
+          lines: [
+            { accountId: debitAccId, debit: 100, credit: 0 },
+            { accountId: creditAccId, debit: 0, credit: 100 },
+          ],
+        })
+      )
+    ).rejects.toMatchObject({ httpStatus: 400, code: "MISSING_REFERENCE_TYPE" });
+
+    // Dead-code removal guard: unused applyAccountDelta helpers must stay removed
+    const manpowerSvc = fs.readFileSync(
+      path.join(process.cwd(), "server/modules/manpower/manpower-enterprise.service.ts"),
+      "utf8"
+    );
+    const fleetSvc = fs.readFileSync(
+      path.join(process.cwd(), "server/modules/fleet/fleet-accounting.service.ts"),
+      "utf8"
+    );
+    expect(manpowerSvc).not.toMatch(/\bapplyAccountDelta\b/);
+    expect(fleetSvc).not.toMatch(/\bapplyAccountDelta\b/);
+  });
 });

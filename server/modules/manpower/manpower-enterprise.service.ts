@@ -88,14 +88,6 @@ async function resolveManpowerBankAndCashAccount(tx: any, bankAccountId: string 
   return { ba, accCash };
 }
 
-async function applyAccountDelta(tx: any, accountId: string, accountType: string, debit: number, credit: number) {
-  const normalDebit = ["ASSET", "EXPENSE"].includes(String(accountType || "").toUpperCase());
-  const delta = normalDebit ? roundHalala(debit - credit) : roundHalala(credit - debit);
-  if (Math.abs(delta) > 0.001) {
-    await tx.account.update({ where: { id: accountId }, data: { balance: { increment: delta } } });
-  }
-}
-
 // ============================================================================
 // WAVE M6: 1. OUTSOURCED / VENDOR-SUPPLIED MANPOWER AP ACCRUALS
 // ============================================================================

@@ -568,6 +568,12 @@ async function startServer() {
     max: 300,
     standardHeaders: true,
     legacyHeaders: false,
+    skip: (req) => req.path === "/health/ready",
+    validate: {
+      xForwardedForHeader: false,
+      trustProxy: false,
+      forwardedHeader: false,
+    },
     message: {
       error: "API rate limit exceeded. Please throttle requests.",
       code: "API_RATE_LIMITED"
@@ -701,8 +707,12 @@ async function startServer() {
   const hasPublicDist = fs.existsSync(path.join(publicDistPath, "index.html"));
   const staticRoot = hasPublicDist ? publicDistPath : distPath;
   const isCompiledBundle = Boolean(process.argv[1] && process.argv[1].endsWith("server.cjs"));
+  const isStaticPreviewMode =
+    process.env.DISABLE_HMR === "true" &&
+    fs.existsSync(path.join(staticRoot, "index.html"));
   const shouldServeStaticDist =
     process.env.NODE_ENV === "production" ||
+    isStaticPreviewMode ||
     (isCompiledBundle && fs.existsSync(path.join(staticRoot, "index.html")));
 
   let viteServer: { close: () => Promise<void> } | null = null;
@@ -725,8 +735,21 @@ async function startServer() {
       }
       return next();
     });
-    app.use(express.static(staticRoot));
-    app.get("*", (req, res) => {
+    app.use(
+      "/assets",
+      express.static(path.join(staticRoot, "assets"), {
+        maxAge: "1y",
+        immutable: true,
+      })
+    );
+    app.use(
+      express.static(staticRoot, {
+        index: false,
+        maxAge: "1h",
+      })
+    );
+    app.get("*", (_req, res) => {
+      res.setHeader("Cache-Control", "no-cache");
       res.sendFile(path.join(staticRoot, "index.html"));
     });
   }

@@ -97,18 +97,6 @@ async function ensureFleetAccount(tx: any, meta: CoaMeta) {
   return account;
 }
 
-async function applyAccountDelta(tx: any, account: { id: string; type: string }, debit: number, credit: number) {
-  const isDebitNormal = account.type === "ASSET" || account.type === "EXPENSE";
-  const delta = roundHalala(isDebitNormal ? debit - credit : credit - debit);
-  if (delta === 0) return;
-  await tx.account.update({
-    where: { id: account.id },
-    data: {
-      balance: delta > 0 ? { increment: delta } : { decrement: Math.abs(delta) },
-    },
-  });
-}
-
 async function postTwoLineFleetJournal(
   tx: any,
   params: {

@@ -58,8 +58,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
           setBrowserBootstrapEnabled(data.browserBootstrapEnabled === true);
           setPreviewMode(data.previewMode === true);
           setDemoAccountsEnabled(
-            !isProdBundle &&
-              data.demoAccountsEnabled === true &&
+            data.demoAccountsEnabled === true &&
               data.previewMode !== true &&
               data.needsInitialAdmin !== true
           );
@@ -278,7 +277,7 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
 
   const normalizedInputEmail = email ? normalizeEmail(email) : "";
   const selectedDemoAccount = DEMO_ACCOUNTS.find((acc) => acc.email === normalizedInputEmail) || null;
-  const allowIframeFallback = previewMode || (!isProdBundle && demoAccountsEnabled);
+  const allowIframeFallback = previewMode || demoAccountsEnabled;
   const showAuthorizedBootstrapForm = needsInitialAdmin && browserBootstrapEnabled;
   const showBootstrapDisabledNotice = needsInitialAdmin && !browserBootstrapEnabled;
   const showDemoQuickPicker = demoAccountsEnabled && !previewMode && !needsInitialAdmin;

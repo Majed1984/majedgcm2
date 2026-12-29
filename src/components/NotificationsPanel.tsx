@@ -13,9 +13,15 @@ export default function NotificationsPanel() {
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState<any[]>([]);
 
+  const rateLimitedUntilRef = React.useRef(0);
+
   useEffect(() => {
     fetchNotifications();
-    const interval = setInterval(fetchNotifications, 15000);
+    const interval = setInterval(() => {
+      if (document.visibilityState !== "hidden") {
+        fetchNotifications();
+      }
+    }, 60000);
     const onApprovalsUpdated = () => fetchNotifications();
     window.addEventListener("gcm:approvals-updated", onApprovalsUpdated);
     return () => {
@@ -26,6 +32,7 @@ export default function NotificationsPanel() {
 
   useEffect(() => {
     if (!open) return;
+    fetchNotifications();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
@@ -34,6 +41,7 @@ export default function NotificationsPanel() {
   }, [open]);
 
   const fetchNotifications = async () => {
+    if (Date.now() < rateLimitedUntilRef.current) return;
     try {
       const res = await axios.get('/api/notifications');
       if (Array.isArray(res.data)) {
@@ -41,7 +49,11 @@ export default function NotificationsPanel() {
       } else {
         setNotifications([]);
       }
-    } catch (err) {
+    } catch (err: any) {
+      if (err?.response?.status === 429) {
+        rateLimitedUntilRef.current = Date.now() + 60000;
+        return;
+      }
       console.warn(err);
     }
   };
