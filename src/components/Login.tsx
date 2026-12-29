@@ -4,6 +4,7 @@ import axios from "axios";
 import { ShieldCheck, Loader2, KeyRound, UserCheck, Globe, AlertTriangle, Lock, Terminal, Eye, EyeOff, Check } from "lucide-react";
 import { useLanguage, translateTerm } from "../lib/i18n";
 import { normalizeEmail, validateCanonicalEmail } from "../lib/emailValidation";
+import { fetchSetupStatusCached } from "../lib/clientRequestCache";
 
 const DEMO_ACCOUNTS = [
   { label: "Admin", email: "admin@gcm.com", role: "Admin" },
@@ -51,9 +52,8 @@ export default function Login({ onLogin }: { onLogin: (token: string, user: any,
         }
         if (!active) return;
         try {
-          const res = await axios.get("/api/auth/setup-status");
+          const data = await fetchSetupStatusCached({ forceFresh: attempt > 0 });
           if (!active) return;
-          const data = res.data || {};
           setNeedsInitialAdmin(data.needsInitialAdmin === true);
           setBrowserBootstrapEnabled(data.browserBootstrapEnabled === true);
           setPreviewMode(data.previewMode === true);

@@ -373,6 +373,86 @@ router.post("/cleanup-consumed-tokens", async (_req: Request, res: Response) => 
 });
 
 /**
+ * POST /api/cron/journal-exceptions-check
+ * Daily check for unresolved quarantined JournalBalanceException entries.
+ * Dispatches one deduplicated notification to finance approvers when unresolvedCount > 0.
+ */
+router.post("/journal-exceptions-check", async (_req: Request, res: Response) => {
+  const startTime = Date.now();
+  try {
+    const cutoff30d = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const [unresolvedCount, agedOver30DaysCount] = await Promise.all([
+      prisma.journalBalanceException.count({ where: { resolvedAt: null } }),
+      prisma.journalBalanceException.count({
+        where: { resolvedAt: null, detectedAt: { lt: cutoff30d } },
+      }),
+    ]);
+
+    let notificationCreated = false;
+    if (unresolvedCount > 0) {
+      const notifTitle = `Quarantined Journal Exceptions Pending (${unresolvedCount})`;
+      const existingUnread = await prisma.notification.findFirst({
+        where: {
+          role: "Finance Manager",
+          title: notifTitle,
+          isRead: false,
+        },
+      });
+
+      if (!existingUnread) {
+        const notifCode = `NOTIF-JEX-${Date.now().toString().slice(-6)}-${randomUUID().slice(0, 4).toUpperCase()}`;
+        await prisma.notification.create({
+          data: {
+            code: notifCode,
+            role: "Finance Manager",
+            title: notifTitle,
+            message: `${unresolvedCount} unresolved quarantined journal balance exception(s) require finance approver review (${agedOver30DaysCount} older than 30 days).`,
+            isRead: false,
+          },
+        });
+        notificationCreated = true;
+      }
+    }
+
+    const auditCode = `AUD-CRON-JEX-${Date.now()}-${randomUUID().slice(0, 6)}`;
+    await prisma.auditLog.create({
+      data: {
+        code: auditCode,
+        actorId: "SYSTEM_CRON",
+        action: "CRON_JOURNAL_EXCEPTIONS_CHECK",
+        entity: "JournalBalanceException",
+        entityId: "DAILY_CHECK",
+        details: `Daily journal balance exceptions check completed. Unresolved: ${unresolvedCount}, Older than 30d: ${agedOver30DaysCount}, Notification created: ${notificationCreated}.`,
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      timestamp: new Date().toISOString(),
+      task: "journal-exceptions-check",
+      durationMs: Date.now() - startTime,
+      unresolvedCount,
+      agedOver30DaysCount,
+      notificationCreated,
+      details: {
+        unresolvedCount,
+        agedOver30DaysCount,
+        notificationCreated,
+        auditCode,
+      },
+    });
+  } catch (err: any) {
+    console.error("[CRON ERROR] Journal exceptions check failed:", err);
+    return res.status(500).json({
+      success: false,
+      timestamp: new Date().toISOString(),
+      task: "journal-exceptions-check",
+      error: "Failed to check quarantined journal balance exceptions",
+    });
+  }
+});
+
+/**
  * GET /api/cron/status
  * Telemetry endpoint providing status of background cron workers
  */

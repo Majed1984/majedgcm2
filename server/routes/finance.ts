@@ -4,6 +4,7 @@ import { submitFiscalDocument } from "../services/fiscal-documents";
 import { sanitizeAuditLogsForRole } from "./audit";
 import express from "express";
 import crypto from "crypto";
+import { z } from "zod";
 import {
   prisma,
   hasPermission,
@@ -3750,10 +3751,13 @@ router.get("/journal-balance-exceptions", async (req, res) => {
         : [];
     const entryMap = new Map(entries.map((e) => [e.id, e]));
 
+    const nowMs = Date.now();
     const enriched = rawRows.map((row) => {
       const entry = entryMap.get(row.journalEntryId);
       const totalDebit = roundHalala(Number(row.totalDebit || 0));
       const totalCredit = roundHalala(Number(row.totalCredit || 0));
+      const detectedMs = row.detectedAt ? new Date(row.detectedAt).getTime() : nowMs;
+      const ageDays = Math.max(0, Math.floor((nowMs - detectedMs) / (24 * 60 * 60 * 1000)));
       return {
         id: row.journalEntryId,
         journalEntryId: row.journalEntryId,
@@ -3766,6 +3770,7 @@ router.get("/journal-balance-exceptions", async (req, res) => {
         difference: roundHalala(totalDebit - totalCredit),
         lineCount: row.lineCount,
         detectedAt: row.detectedAt,
+        ageDays,
         resolvedAt: row.resolvedAt,
         resolvedById: row.resolvedById,
         resolutionNote: row.resolutionNote,
@@ -3776,6 +3781,253 @@ router.get("/journal-balance-exceptions", async (req, res) => {
     res.json(maskEntity(items, role));
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to list journal balance exceptions");
+  }
+});
+
+const JOURNAL_EXCEPTION_ADMIN_ROLES = new Set(["Admin", "System Admin"]);
+const JOURNAL_EXCEPTION_SYSTEM_ACTORS = new Set(["system", "system_cron", "anonymous", ""]);
+
+const journalExceptionNoteSchema = z
+  .object({
+    note: z
+      .string()
+      .transform((val) => val.trim())
+      .refine((val) => val.length >= 10 && val.length <= 1000, {
+        message: "note must be between 10 and 1000 characters after trimming.",
+      }),
+  })
+  .strict();
+
+function isAdminUserRole(role: unknown): boolean {
+  return typeof role === "string" && JOURNAL_EXCEPTION_ADMIN_ROLES.has(role);
+}
+
+async function resolveJournalEntryCreatorId(tx: any, journalEntryId: string, entry: any): Promise<string | null> {
+  if (entry && typeof entry.createdById === "string" && entry.createdById.trim()) {
+    const id = entry.createdById.trim();
+    if (!JOURNAL_EXCEPTION_SYSTEM_ACTORS.has(id.toLowerCase())) {
+      return id;
+    }
+  }
+
+  const creationAudit = await tx.auditLog.findFirst({
+    where: {
+      entity: "JournalEntry",
+      entityId: journalEntryId,
+      action: { in: ["CREATE", "POST", "CREATE_JOURNAL", "JOURNAL_CREATED"] },
+    },
+    orderBy: { createdAt: "asc" },
+    select: { actorId: true },
+  });
+
+  const auditRecord =
+    creationAudit ||
+    (await tx.auditLog.findFirst({
+      where: {
+        entity: "JournalEntry",
+        entityId: journalEntryId,
+      },
+      orderBy: { createdAt: "asc" },
+      select: { actorId: true },
+    }));
+
+  const rawActorId = typeof auditRecord?.actorId === "string" ? auditRecord.actorId.trim() : "";
+  if (rawActorId && !JOURNAL_EXCEPTION_SYSTEM_ACTORS.has(rawActorId.toLowerCase())) {
+    return rawActorId;
+  }
+  return null;
+}
+
+router.post("/journal-balance-exceptions/:journalEntryId/resolve", async (req, res) => {
+  try {
+    const actor = (req as any).user;
+    if (!actor?.id || !hasPermission(actor.role, "finance", "approve")) {
+      return res.status(403).json({ error: "Access denied: finance:approve permission required." });
+    }
+
+    const parsed = journalExceptionNoteSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: "Invalid request body: note must be a string between 10 and 1000 characters with no extra fields.",
+        code: "INVALID_RESOLUTION_NOTE",
+      });
+    }
+    const { note } = parsed.data;
+    const journalEntryId = String(req.params.journalEntryId || "").trim();
+    if (!journalEntryId) {
+      return res.status(400).json({ error: "journalEntryId is required." });
+    }
+
+    const result = await withSerializableTransaction(async (tx) => {
+      const exception = await tx.journalBalanceException.findUnique({
+        where: { journalEntryId },
+      });
+      if (!exception) {
+        return { kind: "not_found" as const };
+      }
+      if (exception.resolvedAt !== null) {
+        return { kind: "already_resolved" as const };
+      }
+
+      const entry = await tx.journalEntry.findUnique({
+        where: { id: journalEntryId },
+        include: { lines: true },
+      });
+
+      const creatorId = await resolveJournalEntryCreatorId(tx, journalEntryId, entry);
+      if (creatorId) {
+        if (creatorId === actor.id) {
+          return { kind: "sod_self" as const };
+        }
+      } else if (!isAdminUserRole(actor.role)) {
+        return { kind: "unknown_creator_admin_required" as const };
+      }
+
+      const lines = entry?.lines || [];
+      const lineCount = lines.length;
+      const totalDebit = roundHalala(lines.reduce((sum, l) => sum + Number(l.debit || 0), 0));
+      const totalCredit = roundHalala(lines.reduce((sum, l) => sum + Number(l.credit || 0), 0));
+      const difference = roundHalala(Math.abs(totalDebit - totalCredit));
+
+      if (entry && entry.status === "POSTED" && (lineCount === 0 || difference > 0.005)) {
+        return {
+          kind: "still_unbalanced" as const,
+          totalDebit,
+          totalCredit,
+          difference,
+          lineCount,
+          status: entry.status,
+        };
+      }
+
+      const now = new Date();
+      const updated = await tx.journalBalanceException.update({
+        where: { journalEntryId },
+        data: {
+          resolvedAt: now,
+          resolvedById: actor.id,
+          resolutionNote: note,
+        },
+      });
+
+      const entryCode = exception.code || entry?.code || journalEntryId;
+      await logAudit(
+        "RESOLVE_JOURNAL_BALANCE_EXCEPTION",
+        "JournalBalanceException",
+        journalEntryId,
+        `Resolved journal balance exception for ${entryCode} (${journalEntryId}): ${note}`,
+        actor,
+        tx
+      );
+
+      return { kind: "resolved" as const, updated };
+    });
+
+    if (result.kind === "not_found") {
+      return res.status(404).json({ error: "Journal balance exception not found.", code: "EXCEPTION_NOT_FOUND" });
+    }
+    if (result.kind === "already_resolved") {
+      return res.status(409).json({
+        error: "Journal balance exception is already resolved.",
+        code: "EXCEPTION_ALREADY_RESOLVED",
+      });
+    }
+    if (result.kind === "sod_self") {
+      return res.status(403).json({
+        error: "Separation of duties violation: the user who created the journal entry cannot resolve its exception.",
+        code: "SOD_SELF_RESOLUTION_FORBIDDEN",
+      });
+    }
+    if (result.kind === "unknown_creator_admin_required") {
+      return res.status(403).json({
+        error: "Journal entry creator is unknown; an Admin is required to resolve this exception.",
+        code: "ADMIN_REQUIRED_UNKNOWN_CREATOR",
+      });
+    }
+    if (result.kind === "still_unbalanced") {
+      return res.status(409).json({
+        error: "Correct or reverse the entry first.",
+        code: "JOURNAL_ENTRY_STILL_UNBALANCED",
+        totalDebit: result.totalDebit,
+        totalCredit: result.totalCredit,
+        difference: result.difference,
+        lineCount: result.lineCount,
+        status: result.status,
+      });
+    }
+
+    return res.status(200).json(maskEntity(result.updated, actor.role));
+  } catch (e: any) {
+    sendServerError(res, req, e, "Failed to resolve journal balance exception");
+  }
+});
+
+router.post("/journal-balance-exceptions/:journalEntryId/reopen", async (req, res) => {
+  try {
+    const actor = (req as any).user;
+    if (!actor?.id || !isAdminUserRole(actor.role)) {
+      return res.status(403).json({ error: "Access denied: Admin permission required to reopen a resolved exception." });
+    }
+
+    const parsed = journalExceptionNoteSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: "Invalid request body: note must be a string between 10 and 1000 characters with no extra fields.",
+        code: "INVALID_REOPEN_NOTE",
+      });
+    }
+    const { note } = parsed.data;
+    const journalEntryId = String(req.params.journalEntryId || "").trim();
+    if (!journalEntryId) {
+      return res.status(400).json({ error: "journalEntryId is required." });
+    }
+
+    const result = await withSerializableTransaction(async (tx) => {
+      const exception = await tx.journalBalanceException.findUnique({
+        where: { journalEntryId },
+      });
+      if (!exception) {
+        return { kind: "not_found" as const };
+      }
+      if (exception.resolvedAt === null) {
+        return { kind: "not_resolved" as const };
+      }
+
+      const updated = await tx.journalBalanceException.update({
+        where: { journalEntryId },
+        data: {
+          resolvedAt: null,
+          resolvedById: null,
+          resolutionNote: null,
+        },
+      });
+
+      const entryCode = exception.code || journalEntryId;
+      await logAudit(
+        "REOPEN_JOURNAL_BALANCE_EXCEPTION",
+        "JournalBalanceException",
+        journalEntryId,
+        `Reopened journal balance exception for ${entryCode} (${journalEntryId}): ${note}`,
+        actor,
+        tx
+      );
+
+      return { kind: "reopened" as const, updated };
+    });
+
+    if (result.kind === "not_found") {
+      return res.status(404).json({ error: "Journal balance exception not found.", code: "EXCEPTION_NOT_FOUND" });
+    }
+    if (result.kind === "not_resolved") {
+      return res.status(409).json({
+        error: "Journal balance exception is already unresolved.",
+        code: "EXCEPTION_NOT_RESOLVED",
+      });
+    }
+
+    return res.status(200).json(maskEntity(result.updated, actor.role));
+  } catch (e: any) {
+    sendServerError(res, req, e, "Failed to reopen journal balance exception");
   }
 });
 

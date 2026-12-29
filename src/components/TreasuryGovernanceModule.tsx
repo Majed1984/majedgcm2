@@ -3,6 +3,7 @@ import { hasPermission, shouldMask } from "../lib/erp-engines";
 import { exportCsvSafe } from "../lib/csvExport";
 import React, { useState, useEffect, useCallback } from "react";
 import axios from "axios";
+import { runWithConcurrency } from "../lib/clientRequestCache";
 import {
   Landmark,
   FileCheck,
@@ -85,20 +86,20 @@ export default function TreasuryGovernanceModule() {
     setLoading(true);
     setError(null);
     try {
-      const [bRes, rRes, pRes, cRes, aRes, fxRes, fyRes, budRes, accRes, taxRes, cblRes, conRes] = await Promise.all([
-        axios.get("/api/treasury/banks").catch(() => ({ data: [] })),
-        axios.get("/api/treasury/reconciliations").catch(() => ({ data: [] })),
-        axios.get("/api/treasury/pdcs").catch(() => ({ data: [] })),
-        axios.get("/api/treasury/cod").catch(() => ({ data: [] })),
-        axios.get("/api/treasury/adjustments").catch(() => ({ data: [] })),
-        axios.get("/api/treasury/currencies").catch(() => ({ data: { rates: [], settlements: [] } })),
-        axios.get("/api/treasury/fiscal-years").catch(() => ({ data: [] })),
-        axios.get("/api/treasury/budgets/variance").catch(() => ({ data: null })),
-        axios.get("/api/finance/accounts").catch(() => ({ data: [] })),
-        axios.get("/api/treasury/tax-codes").catch(() => ({ data: [] })),
-        axios.get("/api/treasury/contract-billing").catch(() => ({ data: [] })),
-        axios.get("/api/contracts").catch(() => ({ data: [] })),
-      ]);
+      const [bRes, rRes, pRes, cRes, aRes, fxRes, fyRes, budRes, accRes, taxRes, cblRes, conRes] = await runWithConcurrency([
+        () => axios.get("/api/treasury/banks").catch(() => ({ data: [] })),
+        () => axios.get("/api/treasury/reconciliations").catch(() => ({ data: [] })),
+        () => axios.get("/api/treasury/pdcs").catch(() => ({ data: [] })),
+        () => axios.get("/api/treasury/cod").catch(() => ({ data: [] })),
+        () => axios.get("/api/treasury/adjustments").catch(() => ({ data: [] })),
+        () => axios.get("/api/treasury/currencies").catch(() => ({ data: { rates: [], settlements: [] } })),
+        () => axios.get("/api/treasury/fiscal-years").catch(() => ({ data: [] })),
+        () => axios.get("/api/treasury/budgets/variance").catch(() => ({ data: null })),
+        () => axios.get("/api/finance/accounts").catch(() => ({ data: [] })),
+        () => axios.get("/api/treasury/tax-codes").catch(() => ({ data: [] })),
+        () => axios.get("/api/treasury/contract-billing").catch(() => ({ data: [] })),
+        () => axios.get("/api/contracts").catch(() => ({ data: [] })),
+      ], 3);
       const bankList = Array.isArray(bRes.data) ? bRes.data : [];
       const fyList = Array.isArray(fyRes.data) ? fyRes.data : [];
       const conList = Array.isArray(conRes.data) ? conRes.data : (conRes.data?.items || []);

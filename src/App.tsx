@@ -7,6 +7,14 @@ import React, { useState, useEffect, useRef, Suspense, useCallback } from "react
 import { BrowserRouter, Routes, Route, Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { isTokenExpired, clearAuthStorage } from "./lib/authUtils";
 import { installAuthAxiosInterceptors, shouldHandleAuthLogoutEvent } from "./lib/authSessionOwnership";
+import {
+  fetchApprovalsCountCached,
+  fetchSetupStatusCached,
+  invalidateApprovalsCountCache,
+  isRateLimited,
+  markRateLimited,
+  resetClientRequestCaches,
+} from "./lib/clientRequestCache";
 import { 
   LayoutDashboard, Users, FileText, Briefcase, FileCode2, HardHat, 
   History, DollarSign, Clock, Bot, Send, Loader2, ArrowRight,
@@ -333,10 +341,9 @@ function Layout({ children, role, user, onLogout }: LayoutProps) {
 
   useEffect(() => {
     let active = true;
-    axios
-      .get("/api/auth/setup-status")
-      .then((res) => {
-        if (active && res.data?.previewMode === true) {
+    fetchSetupStatusCached()
+      .then((data) => {
+        if (active && data?.previewMode === true) {
           setPreviewMode(true);
         }
       })
@@ -350,25 +357,26 @@ function Layout({ children, role, user, onLogout }: LayoutProps) {
 
   useEffect(() => {
     let active = true;
-    let rateLimitedUntil = 0;
-    const fetchCount = () => {
-      if (document.visibilityState === "hidden" || Date.now() < rateLimitedUntil) return;
-      axios
-        .get("/api/dashboard/approvals-count")
-        .then((res) => {
-          if (active && typeof res.data?.actionRequiredCount === "number") {
-            setPendingApprovalsCount(res.data.actionRequiredCount);
+    const fetchCount = (forceFresh = false) => {
+      if (document.visibilityState === "hidden" || isRateLimited()) return;
+      if (forceFresh) {
+        invalidateApprovalsCountCache();
+      }
+      fetchApprovalsCountCached(role, { forceFresh })
+        .then((data) => {
+          if (active && typeof data?.actionRequiredCount === "number") {
+            setPendingApprovalsCount(data.actionRequiredCount);
           }
         })
         .catch((err) => {
           if (err?.response?.status === 429) {
-            rateLimitedUntil = Date.now() + 60000;
+            markRateLimited(err?.response?.headers?.["retry-after"]);
           }
         });
     };
-    fetchCount();
-    const timer = setInterval(fetchCount, 60000);
-    const handleRefreshEvent = () => fetchCount();
+    fetchCount(false);
+    const timer = setInterval(() => fetchCount(true), 120000);
+    const handleRefreshEvent = () => fetchCount(true);
     window.addEventListener("gcm:approvals-updated", handleRefreshEvent);
     return () => {
       active = false;
@@ -927,9 +935,11 @@ export default function App() {
   // 4f: Session token is held in HttpOnly Secure SameSite=Strict cookie; role & user stay in React state/context only.
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<any>(null);
+  const [hydratingSession, setHydratingSession] = useState<boolean>(() => hasSessionCsrfCookie());
 
   const authSessionGenRef = useRef(0);
   const activeTokenRef = useRef<string | null>(token);
+  const skipNextMeHydrationRef = useRef(false);
 
   const role = user?.role || "Viewer";
 
@@ -939,12 +949,15 @@ export default function App() {
     setSigningOut(true);
     authSessionGenRef.current += 1;
     activeTokenRef.current = null;
+    skipNextMeHydrationRef.current = false;
+    resetClientRequestCaches();
     delete axios.defaults.headers.common["Authorization"];
     void cookieFetch("/api/auth/logout", {method:"POST", keepalive:true, signal:AbortSignal.timeout(8000)})
       .then(response => { if (!response.ok) throw new Error(); })
       .catch(() => console.warn("Signed out locally. Server session revocation could not be confirmed."))
       .finally(()=>setSigningOut(false));
     clearAuthStorage();
+    setHydratingSession(false);
     setToken(null);
     setUser(null);
   }, []);
@@ -952,11 +965,14 @@ export default function App() {
   const handleLogin = (newToken: string, newUser: any, preview: boolean) => {
     authSessionGenRef.current += 1;
     activeTokenRef.current = "cookie-session";
+    skipNextMeHydrationRef.current = true;
+    invalidateApprovalsCountCache();
     clearAuthStorage();
     beginPreviewSession(newToken, preview);
     const assignedRole = newUser?.role || "Viewer";
     const normalizedUser = { ...newUser, role: assignedRole };
     delete axios.defaults.headers.common["Authorization"];
+    setHydratingSession(false);
     setToken("cookie-session");
     bindUser(normalizedUser);
     setUser(normalizedUser);
@@ -971,8 +987,34 @@ export default function App() {
     const isStillActiveSession = () =>
       !cancelled && authSessionGenRef.current === sessionGen;
 
+    const onAuthLogout = (event: Event) => {
+      const epoch = String(sessionEpoch());
+      if (!activeTokenRef.current || !shouldHandleAuthLogoutEvent((event as CustomEvent).detail, epoch, epoch)) return;
+      handleLogout();
+    };
+    window.addEventListener("gcm:auth_logout", onAuthLogout);
+
+    // Avoid redundant /api/auth/me immediately after login or initial hydration already populated user state.
+    if (token && skipNextMeHydrationRef.current) {
+      skipNextMeHydrationRef.current = false;
+      setHydratingSession(false);
+      return () => {
+        cancelled = true;
+        controller.abort();
+        window.removeEventListener("gcm:auth_logout", onAuthLogout);
+      };
+    }
+
     // Hydrate on initial mount or sign-in only. Do not restore a retiring session or probe without a session cookie.
-    if (!token && (signingOut || !hasSessionCsrfCookie())) return () => controller.abort();
+    if (!token && (signingOut || !hasSessionCsrfCookie())) {
+      setHydratingSession(false);
+      return () => {
+        cancelled = true;
+        controller.abort();
+        window.removeEventListener("gcm:auth_logout", onAuthLogout);
+      };
+    }
+
     // Validate HttpOnly cookie session and hydrate authoritative server-side user & role into React state
     axios
       .get("/api/auth/me", {
@@ -986,10 +1028,14 @@ export default function App() {
         if (res.data?.user) {
           const authoritativeRole = res.data.user.role || "Viewer";
           const refreshedUser = { ...res.data.user, role: authoritativeRole };
+          if (!token) {
+            skipNextMeHydrationRef.current = true;
+          }
           setToken("cookie-session");
           bindUser(refreshedUser);
           setUser(refreshedUser);
         }
+        setHydratingSession(false);
       })
       .catch((err) => {
         if (axios.isCancel(err) || err?.code === "ERR_CANCELED" || err?.name === "CanceledError") {
@@ -1003,14 +1049,8 @@ export default function App() {
           setToken(null);
           setUser(null);
         }
+        setHydratingSession(false);
       });
-
-    const onAuthLogout = (event: Event) => {
-      const epoch = String(sessionEpoch());
-      if (!activeTokenRef.current || !shouldHandleAuthLogoutEvent((event as CustomEvent).detail, epoch, epoch)) return;
-      handleLogout();
-    };
-    window.addEventListener("gcm:auth_logout", onAuthLogout);
 
     return () => {
       cancelled = true;
@@ -1021,7 +1061,12 @@ export default function App() {
 
   return (
     <LanguageProvider>
-      {signingOut ? <div role="status" className="p-6">Signing out…</div> : !token || !user ? (
+      {signingOut ? <div role="status" className="p-6">Signing out…</div> : hydratingSession ? (
+        <div role="status" className="min-h-screen flex items-center justify-center bg-slate-50 gap-2">
+          <Loader2 size={18} className="animate-spin text-brand-purple" />
+          <span className="text-sm text-slate-500">Loading workspace...</span>
+        </div>
+      ) : !token || !user ? (
         <Login onLogin={handleLogin} />
       ) : (
         <RoleContext.Provider value={role}><BrowserRouter key={user.id}>

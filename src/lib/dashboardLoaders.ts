@@ -1,4 +1,5 @@
 import { hasPermission, shouldMask } from './erp-engines';
+import { runWithConcurrency } from './clientRequestCache';
 type Get = (url: string) => Promise<{ data: any }>;
 const empty = () => Promise.resolve({ data: [] });
 export async function loadPayrollData(role: string, get: Get) {
@@ -12,11 +13,15 @@ export async function loadPayrollData(role: string, get: Get) {
 export async function loadFinanceData(role: string, get: Get) {
   if (!hasPermission(role, 'finance', 'view')) throw new Error('Finance access denied');
   const procurement = hasPermission(role, 'procurement', 'view');
-  return Promise.all([
-    get('/api/finance/invoices'), get('/api/invoice-ready'),
-    procurement ? get('/api/procurement/pos') : empty(),
-    get('/api/audit'), get('/api/finance/accounts'), get('/api/finance/journal-entries'),
-    procurement ? get('/api/procurement/vendor-bills') : empty(),
-    get('/api/treasury/banks'), get('/api/finance/aging'),
-  ]);
+  return runWithConcurrency([
+    () => get('/api/finance/invoices'),
+    () => get('/api/invoice-ready'),
+    () => (procurement ? get('/api/procurement/pos') : empty()),
+    () => get('/api/audit'),
+    () => get('/api/finance/accounts'),
+    () => get('/api/finance/journal-entries'),
+    () => (procurement ? get('/api/procurement/vendor-bills') : empty()),
+    () => get('/api/treasury/banks'),
+    () => get('/api/finance/aging'),
+  ], 3);
 }

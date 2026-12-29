@@ -1,5 +1,7 @@
 import { liveFiscalError } from "./lib/live-fiscal-config";
 import { resolveSqliteDbFilePath } from "./lib/sqlite-path";
+import { resolveTrustProxyHops } from "./lib/trust-proxy";
+export { resolveTrustProxyHops } from "./lib/trust-proxy";
 import "dotenv/config";
 import crypto from "crypto";
 import fs from "fs";
@@ -248,6 +250,7 @@ function validateOptionalBootstrapConfig(env: NodeJS.ProcessEnv, failures: strin
 }
 
 export function validateStartupEnv(env: NodeJS.ProcessEnv = process.env): void {
+  resolveTrustProxyHops(env);
   const isProd = env.NODE_ENV === "production";
   const rawPreviewFlag = (env.GCM_ALLOW_EPHEMERAL_PREVIEW || "").trim().toLowerCase();
 

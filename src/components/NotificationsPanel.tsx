@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import clsx from 'clsx';
 import { useLanguage, translateTerm } from '../lib/i18n';
 import { resolveNotificationTargetRoute } from '../lib/approvalRouting';
+import { isRateLimited, markRateLimited } from '../lib/clientRequestCache';
 
 export default function NotificationsPanel() {
   const { language, isRtl } = useLanguage();
@@ -13,16 +14,16 @@ export default function NotificationsPanel() {
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState<any[]>([]);
 
-  const rateLimitedUntilRef = React.useRef(0);
+  const lastFetchedAtRef = React.useRef(0);
 
   useEffect(() => {
-    fetchNotifications();
+    fetchNotifications(true);
     const interval = setInterval(() => {
       if (document.visibilityState !== "hidden") {
-        fetchNotifications();
+        fetchNotifications(true);
       }
-    }, 60000);
-    const onApprovalsUpdated = () => fetchNotifications();
+    }, 120000);
+    const onApprovalsUpdated = () => fetchNotifications(true);
     window.addEventListener("gcm:approvals-updated", onApprovalsUpdated);
     return () => {
       clearInterval(interval);
@@ -32,7 +33,7 @@ export default function NotificationsPanel() {
 
   useEffect(() => {
     if (!open) return;
-    fetchNotifications();
+    fetchNotifications(false);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") setOpen(false);
     };
@@ -40,10 +41,12 @@ export default function NotificationsPanel() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open]);
 
-  const fetchNotifications = async () => {
-    if (Date.now() < rateLimitedUntilRef.current) return;
+  const fetchNotifications = async (force = false) => {
+    if (isRateLimited()) return;
+    if (!force && Date.now() - lastFetchedAtRef.current < 15000) return;
     try {
       const res = await axios.get('/api/notifications');
+      lastFetchedAtRef.current = Date.now();
       if (Array.isArray(res.data)) {
         setNotifications(res.data);
       } else {
@@ -51,7 +54,7 @@ export default function NotificationsPanel() {
       }
     } catch (err: any) {
       if (err?.response?.status === 429) {
-        rateLimitedUntilRef.current = Date.now() + 60000;
+        markRateLimited(err?.response?.headers?.["retry-after"]);
         return;
       }
       console.warn(err);

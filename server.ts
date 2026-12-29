@@ -11,7 +11,8 @@ import fs from "fs";
 import { spawn, ChildProcess } from "child_process";
 import rateLimit from "express-rate-limit";
 import { prisma, notificationsRouter, authenticateToken, startConsumedTokenCleanupScheduler, stopConsumedTokenCleanupScheduler } from "./server/utils";
-import { initializeDatabasePragmas } from "./server/db";
+import { initializeDatabasePragmas, resolveTrustProxyHops } from "./server/db";
+import { rateLimitClientKey } from "./server/lib/trust-proxy";
 import rbacRouter from "./server/routes/rbac";
 import invoice_readyRouter from "./server/routes/invoice_ready";
 import documentsRouter from "./server/routes/documents";
@@ -536,8 +537,10 @@ async function startServer() {
   }
 
   let listenConfig;
+  let trustProxyHops: number;
   try {
     listenConfig = resolveServerListenConfig(process.argv, process.env);
+    trustProxyHops = resolveTrustProxyHops(process.env);
   } catch (err: any) {
     if (err instanceof ServerCliConfigError) {
       console.error(`[SERVER CONFIG ERROR] (${err.code}) ${err.message}`);
@@ -554,7 +557,7 @@ async function startServer() {
     res.setHeader("X-Request-Id", crypto.randomUUID());
     next();
   });
-  app.set("trust proxy", 1);
+  app.set("trust proxy", trustProxyHops);
   app.disable("x-powered-by");
   const httpRuntime = createHttpRuntime({preview:resolvePreviewModePolicy(process.env).active});
   app.use(httpRuntime.middleware);
@@ -568,12 +571,8 @@ async function startServer() {
     max: 300,
     standardHeaders: true,
     legacyHeaders: false,
+    keyGenerator: rateLimitClientKey,
     skip: (req) => req.path === "/health/ready",
-    validate: {
-      xForwardedForHeader: false,
-      trustProxy: false,
-      forwardedHeader: false,
-    },
     message: {
       error: "API rate limit exceeded. Please throttle requests.",
       code: "API_RATE_LIMITED"
@@ -707,8 +706,9 @@ async function startServer() {
   const hasPublicDist = fs.existsSync(path.join(publicDistPath, "index.html"));
   const staticRoot = hasPublicDist ? publicDistPath : distPath;
   const isCompiledBundle = Boolean(process.argv[1] && process.argv[1].endsWith("server.cjs"));
+  const isAiStudioPreviewContainer = /^ais-(?:dev|pre)-/i.test(process.env.K_SERVICE || "");
   const isStaticPreviewMode =
-    process.env.DISABLE_HMR === "true" &&
+    (process.env.DISABLE_HMR === "true" || isAiStudioPreviewContainer) &&
     fs.existsSync(path.join(staticRoot, "index.html"));
   const shouldServeStaticDist =
     process.env.NODE_ENV === "production" ||

@@ -3,6 +3,7 @@ import { mfaRouter } from "./mfa";
 import { loginStep, validateMfaSession } from "../services/mfa";
 import express from "express";
 import rateLimit from "express-rate-limit";
+import { rateLimitClientKey } from "../lib/trust-proxy";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { authenticateToken, prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS, JWT_SECRET, sendNotification, ai, Type, createScopedDownloadToken, normalizeRole, cookieCsrf, parseCookieHeader, setAuthCookies, clearAuthCookies } from "../utils";
@@ -131,11 +132,7 @@ export const loginLimiter = rateLimit({
   skipSuccessfulRequests: true, // Only failed login attempts count against quota
   standardHeaders: true,
   legacyHeaders: false,
-  validate: {
-    xForwardedForHeader: false,
-    trustProxy: false,
-    forwardedHeader: false,
-  },
+  keyGenerator: rateLimitClientKey,
   handler: async (req, res, _next, options) => {
     const retryAfterSeconds = Math.ceil(options.windowMs / 1000);
     const retryAfterMinutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
@@ -173,11 +170,7 @@ export const bootstrapLimiter = rateLimit({
   max: 10, // Maximum 10 bootstrap attempts per IP per window
   standardHeaders: true,
   legacyHeaders: false,
-  validate: {
-    xForwardedForHeader: false,
-    trustProxy: false,
-    forwardedHeader: false,
-  },
+  keyGenerator: rateLimitClientKey,
   handler: (_req, res, _next, options) => {
     const retryAfterMinutes = Math.max(1, Math.ceil(options.windowMs / 60000));
     res.status(429).json({

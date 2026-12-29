@@ -1,3 +1,4 @@
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { prisma, roundHalala } from "../server/utils";
 
@@ -61,8 +62,48 @@ export function formatJournalBalanceExceptionsCsv(rows: JournalBalanceExceptionR
   return `${lines.join("\n")}\n`;
 }
 
-export async function reportJournalBalanceExceptions(db = prisma): Promise<JournalBalanceExceptionReportRow[]> {
+export interface JournalBalanceExceptionReportOptions {
+  unresolvedOlderThanDays?: number;
+  now?: Date;
+}
+
+export function parseUnresolvedOlderThanArg(argv: string[]): number | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith("--unresolved-older-than=")) {
+      const raw = arg.slice("--unresolved-older-than=".length).trim();
+      const days = Number(raw);
+      if (!raw || !Number.isFinite(days) || days < 0) {
+        throw new Error(`Invalid --unresolved-older-than value: ${raw}`);
+      }
+      return days;
+    }
+    if (arg === "--unresolved-older-than") {
+      const raw = (argv[i + 1] || "").trim();
+      const days = Number(raw);
+      if (!raw || !Number.isFinite(days) || days < 0) {
+        throw new Error(`Invalid --unresolved-older-than value: ${raw}`);
+      }
+      return days;
+    }
+  }
+  return undefined;
+}
+
+export async function reportJournalBalanceExceptions(
+  db = prisma,
+  options: JournalBalanceExceptionReportOptions = {}
+): Promise<JournalBalanceExceptionReportRow[]> {
+  const now = options.now ?? new Date();
+  const where: any = {};
+  if (options.unresolvedOlderThanDays !== undefined) {
+    const cutoff = new Date(now.getTime() - options.unresolvedOlderThanDays * 24 * 60 * 60 * 1000);
+    where.resolvedAt = null;
+    where.detectedAt = { lt: cutoff };
+  }
+
   const exceptions = await db.journalBalanceException.findMany({
+    where,
     orderBy: [{ detectedAt: "asc" }, { journalEntryId: "asc" }],
   });
   const entryIds = exceptions.map((e) => e.journalEntryId);
@@ -95,10 +136,21 @@ export async function reportJournalBalanceExceptions(db = prisma): Promise<Journ
   });
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  reportJournalBalanceExceptions()
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
+  let unresolvedOlderThanDays: number | undefined;
+  try {
+    unresolvedOlderThanDays = parseUnresolvedOlderThanArg(process.argv.slice(2));
+  } catch (err: any) {
+    console.error(err?.message || err);
+    process.exit(2);
+  }
+
+  reportJournalBalanceExceptions(prisma, { unresolvedOlderThanDays })
     .then((rows) => {
       process.stdout.write(formatJournalBalanceExceptionsCsv(rows));
+      if (unresolvedOlderThanDays !== undefined && rows.length > 0) {
+        process.exitCode = 1;
+      }
     })
     .catch((err) => {
       console.error("Failed to generate JournalBalanceException report:", err?.message || err);

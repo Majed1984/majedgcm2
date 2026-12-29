@@ -281,6 +281,11 @@
       "id": "M56",
       "name": "20270108000000_journal_insert_trigger_and_quarantine_review",
       "sha256": "7658813fd44d0f3ef6828fb4d13ad4dcc6c14663517f6aa1f4b030369405cf70"
+    },
+    {
+      "id": "M57",
+      "name": "20270109000000_journal_exception_resolved_enforcement",
+      "sha256": "97437f7295518a5f3792e40e3684412d520d041a9cc2cf189826db4b771a2f46"
     }
   ],
   "historicalMigrationCompatibility": {

@@ -5,6 +5,7 @@ import {
   getInMemoryAuthToken,
   hasSessionCsrfCookie,
 } from "./authUtils";
+import { markRateLimited } from "./clientRequestCache";
 import type { AxiosInstance } from "axios";
 
 export interface AuthLogoutEventDetail {
@@ -136,6 +137,14 @@ export function installAuthAxiosInterceptors(axiosInstance: AxiosInstance): {
       const ownsCurrentSession =
         Boolean(getAuthenticatedUser()) && reqConfig?.__sessionEpoch === sessionEpoch();
       const reqToken = String(reqConfig?.__sessionEpoch);
+
+      if (error?.response?.status === 429) {
+        const retryAfter =
+          typeof error.response.headers?.get === "function"
+            ? error.response.headers.get("retry-after")
+            : error.response.headers?.["retry-after"];
+        markRateLimited(retryAfter);
+      }
 
       if (
         !isPublic &&

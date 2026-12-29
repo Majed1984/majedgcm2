@@ -13,7 +13,6 @@ const router = express.Router();
     limit: 10,
     standardHeaders: true,
     legacyHeaders: false,
-    validate: { trustProxy: false, xForwardedForHeader: false, forwardedHeader: false },
     keyGenerator: (req) => String((req as any).user?.id || "anonymous"),
   });
 

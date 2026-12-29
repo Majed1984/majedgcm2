@@ -1,5 +1,6 @@
 import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import {sessionEpoch} from "../lib/authUtils";
+import { fetchApprovalsCountCached } from "../lib/clientRequestCache";
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import axios from "axios";
@@ -546,23 +547,23 @@ export default function UserDashboardPage({ role, activeTab: initialTab }: { rol
     let active = true;
     let sequence = 0;
     const owner = sessionEpoch();
-    const syncCount = () => {
+    const syncCount = (forceFresh = false) => {
       const request = ++sequence;
-      axios
-        .get("/api/dashboard/approvals-count")
-        .then((res) => {
-          if (active && request===sequence && owner===sessionEpoch() && typeof res.data?.actionRequiredCount === "number") {
-            setLiveApprovalsCount(res.data.actionRequiredCount);
-            setDeadlines({late:res.data.overdueCount||0,soon:res.data.atRiskCount||0});
+      fetchApprovalsCountCached(role, { forceFresh })
+        .then((data) => {
+          if (active && request===sequence && owner===sessionEpoch() && typeof data?.actionRequiredCount === "number") {
+            setLiveApprovalsCount(data.actionRequiredCount);
+            setDeadlines({late:data.overdueCount||0,soon:data.atRiskCount||0});
           }
         })
         .catch(() => {});
     };
-    syncCount();
-    window.addEventListener("gcm:approvals-updated", syncCount);
+    syncCount(false);
+    const onApprovalsUpdated = () => syncCount(true);
+    window.addEventListener("gcm:approvals-updated", onApprovalsUpdated);
     return () => {
       active = false;
-      window.removeEventListener("gcm:approvals-updated", syncCount);
+      window.removeEventListener("gcm:approvals-updated", onApprovalsUpdated);
     };
   }, [role]);
 

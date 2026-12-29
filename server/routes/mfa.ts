@@ -1,13 +1,14 @@
 import { sendRouteError } from "../lib/http-runtime";
 import express from 'express';
 import rateLimit from 'express-rate-limit';
+import { rateLimitClientKey } from '../lib/trust-proxy';
 import { prisma } from '../db';
 import { mfaActor, mfaRequired, startEnrollment, completeFactor, disableMfa } from '../services/mfa';
 import { cookieCsrf, parseCookieHeader, setAuthCookies } from '../utils';
 export const mfaRouter = express.Router();
 mfaRouter.use(cookieCsrf);
 mfaRouter.use((_req,res,next) => { res.setHeader('Cache-Control','no-store'); next(); });
-mfaRouter.use(rateLimit({ windowMs: 15*60*1000, limit: 20, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false, validate: { trustProxy: false, xForwardedForHeader: false, forwardedHeader: false } }));
+mfaRouter.use(rateLimit({ windowMs: 15*60*1000, limit: 20, skipSuccessfulRequests: true, standardHeaders: true, legacyHeaders: false, keyGenerator: rateLimitClientKey }));
 const token = (req: express.Request) => req.get('Authorization')?.replace(/^Bearer /,'') || parseCookieHeader(req.headers.cookie)['gcm_session'] || '';
 function endpoint(handler: (req: express.Request, actor: any) => Promise<any>, allowSession = true): express.RequestHandler {
   return async (req,res) => {

@@ -1,5 +1,7 @@
 import { resolveSqliteDbFilePath } from "./lib/sqlite-path";
 export { resolveSqliteDbFilePath };
+import { resolveTrustProxyHops } from "./lib/trust-proxy";
+export { resolveTrustProxyHops };
 import { installProjectAccess } from "./services/project-access";
 import { getPreviewDbRecoveryState } from "./init-env";
 import path from "path";
@@ -53,6 +55,7 @@ export function resolveDatasourceUrl(inputUrl?: string): string | undefined {
 }
 
 const resolvedUrl = resolveDatasourceUrl();
+resolveTrustProxyHops(process.env);
 
 function createPrismaInstance(): PrismaClient {
   const isPostgres =

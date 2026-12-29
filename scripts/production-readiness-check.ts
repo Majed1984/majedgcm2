@@ -28,6 +28,7 @@ import {validateProductionSecret} from '../server/lib/production-secrets';
 import { ROLES } from '../src/lib/erp-engines';
 import { documentStoragePolicy } from '../server/services/document-storage';
 import { computeDefaultMfaRequiredRoles, getMfaRequiredRoles } from '../server/services/mfa';
+import { resolveTrustProxyHops } from '../server/lib/trust-proxy';
 
 interface CheckResult {
   title: string;
@@ -375,6 +376,40 @@ export async function runReadinessCheck(options: { allowDev?: boolean; isolateDe
       : [allowDev
           ? "⚠️ DEV MODE: MFA_REQUIRED_ROLES is empty (allowed only in --allow-dev)."
           : "MFA_REQUIRED_ROLES resolved to an empty list in production. Configure privileged roles with finance, payroll, admin, or approval permissions."],
+  });
+
+  // --------------------------------------------------------------------------
+  // Check 9: Explicit TRUST_PROXY_HOPS Configuration
+  // --------------------------------------------------------------------------
+  const rawTrustProxyHops = process.env.TRUST_PROXY_HOPS;
+  let trustProxyPassed = false;
+  const trustProxyDetails: string[] = [];
+  if (rawTrustProxyHops === undefined || rawTrustProxyHops.trim() === "") {
+    if (allowDev) {
+      trustProxyPassed = true;
+      trustProxyDetails.push(
+        "⚠️ DEV MODE: TRUST_PROXY_HOPS is not explicitly set (defaults to 0 in dev; must be set explicitly in production)."
+      );
+    } else {
+      trustProxyPassed = false;
+      trustProxyDetails.push(
+        "TRUST_PROXY_HOPS must be set explicitly in production (integer 0..5). Set this to the number of proxies in front of the app (Cloud Run behind a load balancer is usually 1 or 2); too low makes every user share one limit, too high lets clients spoof their address."
+      );
+    }
+  } else {
+    try {
+      const hops = resolveTrustProxyHops(process.env);
+      trustProxyPassed = true;
+      trustProxyDetails.push(`✅ TRUST_PROXY_HOPS explicitly configured (${hops} hop(s)).`);
+    } catch (err: any) {
+      trustProxyPassed = false;
+      trustProxyDetails.push(err?.message || "Invalid TRUST_PROXY_HOPS value.");
+    }
+  }
+  results.push({
+    title: "Reverse Proxy Trust Configuration (TRUST_PROXY_HOPS)",
+    passed: trustProxyPassed,
+    details: trustProxyDetails,
   });
 
   // --------------------------------------------------------------------------

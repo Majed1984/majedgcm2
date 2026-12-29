@@ -85,10 +85,11 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     "20270105000000_active_requisition_po",
     "20270106000000_native_schema_parity",
     "20270107000000_journal_balance_trigger",
-    "20270108000000_journal_insert_trigger_and_quarantine_review"
+    "20270108000000_journal_insert_trigger_and_quarantine_review",
+    "20270109000000_journal_exception_resolved_enforcement"
 ];
 
-  it("1. Tests a fresh PostgreSQL installation applying all 56 migrations sequentially", async () => {
+  it("1. Tests a fresh PostgreSQL installation applying all 57 migrations sequentially", async () => {
     const pg = new PGlite();
 
     for (const dir of migrationDirs) {
@@ -1047,6 +1048,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       "20270106000000_native_schema_parity": "78d12e75591faa4ba4307c4529ed703d0cf2f040df598011272b568b6bf354c4",
       "20270107000000_journal_balance_trigger": "562afab7820c90573e0ba6b9ee151605fb57bdd43ed1b25c7ee705c06df05556",
       "20270108000000_journal_insert_trigger_and_quarantine_review": "7658813fd44d0f3ef6828fb4d13ad4dcc6c14663517f6aa1f4b030369405cf70",
+      "20270109000000_journal_exception_resolved_enforcement": "97437f7295518a5f3792e40e3684412d520d041a9cc2cf189826db4b771a2f46",
       "20261225000000_payroll_payment_bank": "2469f949195653bb630cf2fd97d41f083fbd2dd506edbde73bb1133bd784247f",
       "20261224000000_project_planning_execution_claims": "6ec697579ce226d0664cafcab5f3b08ce9c46e55c5ae298c7bc83cc9f34c1d46",
 
