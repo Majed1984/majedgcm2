@@ -13,7 +13,7 @@ export const numericFields = {
   Milestone: {"finance_totals": ["estimatedValue"], "procurement_costs": ["estimatedCost", "actualCost"], "public": ["weight", "progress", "approvedProgress"]},
   Stage: {"finance_totals": ["estimatedValue"], "procurement_costs": ["actualCost", "estMaterials", "actMaterials"], "public": ["progress", "weight", "approvedProgress"], "projects": ["estManpower", "estEquipment", "estSubcontractor", "estTransportation", "estOverhead", "estOtherCosts", "actManpower", "actEquipment", "actSubcontractor", "actTransportation", "actOverhead", "actOtherCosts"]},
   StageCostLineItem: {"public": ["quantity"], "trade": ["unitPrice"]},
-  InvoiceRequest: {"finance_totals": ["amount", "cumulativeWorkVal", "previousWorkVal", "currentWorkVal", "retentionRate", "retentionDeducted", "advanceDeducted", "netPayable"], "public": ["progressPercent", "quantity"]},
+  InvoiceRequest: {"finance_totals": ["amount", "cumulativeWorkVal", "previousWorkVal", "currentWorkVal", "retentionRate", "retentionDefaultRate", "retentionDeducted", "advanceDeducted", "netPayable"], "public": ["progressPercent", "quantity"]},
   FinanceInvoice: {"public": ["icv"], "finance_totals": ["amount", "vatAmount", "grossAmount"]},
   FinanceInvoiceLine: {"public": ["lineNumber", "quantity"], "trade": ["unitPrice"], "finance_totals": ["vatRate", "discountAmount", "lineExtensionAmount", "taxAmount", "roundingAmount"]},
   Payment: {"finance_totals": ["amount"]},

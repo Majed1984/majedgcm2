@@ -411,10 +411,14 @@ model InvoiceRequest {
   cumulativeWorkVal Float @default(0)
   previousWorkVal   Float @default(0)
   currentWorkVal    Float @default(0)
-  retentionRate     Float @default(10.0)
-  retentionDeducted Float @default(0)
-  advanceDeducted   Float @default(0)
-  netPayable        Float @default(0)
+  retentionRate                 Float   @default(10.0)
+  retentionDefaultRate          Float?
+  retentionOverrideReason       String?
+  retentionOverriddenById       String?
+  retentionOverrideApprovedById String?
+  retentionDeducted             Float   @default(0)
+  advanceDeducted               Float   @default(0)
+  netPayable                    Float   @default(0)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -3222,22 +3226,29 @@ model TaxCode {
 }
 
 model ContractBillingLedger {
-  id             String   @id @default(uuid())
-  code           String   @unique
+  id             String    @id @default(uuid())
+  code           String    @unique
   contractId     String
   clientId       String?
   entryType      String // ADVANCE_PAYMENT, IPC_PROGRESS, RETENTION_RELEASE
   invoiceId      String?
+  bankAccountId  String?
   amount         Float
-  vatAmount      Float    @default(0)
-  retentionPct   Float    @default(0)
-  retentionHeld  Float    @default(0)
-  progressPct    Float    @default(0)
-  status         String   @default("POSTED") // POSTED, RELEASED
+  vatAmount      Float     @default(0)
+  retentionPct   Float     @default(0)
+  retentionHeld  Float     @default(0)
+  progressPct    Float     @default(0)
+  status         String    @default("POSTED") // PENDING_APPROVAL, POSTED, RELEASED
   journalEntryId String?
   notes          String?
-  createdBy      String   @default("SYSTEM")
-  createdAt      DateTime @default(now())
+  createdBy      String    @default("SYSTEM")
+  createdById    String?
+  approvedById   String?
+  approvedBy     String?
+  approvedAt     DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([contractId])
 }
 
 

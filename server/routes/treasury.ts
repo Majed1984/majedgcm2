@@ -1,5 +1,7 @@
 import { sendRouteError, sendServerError } from "../lib/http-runtime";
+import crypto from "node:crypto";
 import express from "express";
+import { z } from "zod";
 import {
   prisma,
   generateCode,
@@ -11,10 +13,13 @@ import {
   parsePagination,
   paginationPrismaArgs,
   applyPaginationHeaders,
+  getSystemSettings,
+  formatZodValidationError,
 } from "../utils";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import { postJournalEntry } from "../services/journal-posting";
 import { postingBank } from "../services/posting-bank";
+import { getAvailableRetention } from "../services/contract-retention";
 
 const router = express.Router();
 
@@ -1734,111 +1739,617 @@ router.get("/contract-billing", async (req, res) => {
   }
 });
 
+const ContractBillingCreateSchema = z
+  .object({
+    contractId: z.string().trim().min(1, "contractId is required.").max(100),
+    clientId: z.string().trim().min(1).max(100).optional().nullable(),
+    entryType: z.preprocess(
+      (v) => (typeof v === "string" ? v.trim().toUpperCase() : v),
+      z.enum(["ADVANCE_PAYMENT", "IPC_PROGRESS", "RETENTION_RELEASE"])
+    ),
+    invoiceId: z.string().trim().min(1).max(100).optional().nullable(),
+    bankAccountId: z.string().trim().min(1).max(100).optional().nullable(),
+    amount: z
+      .number()
+      .finite("amount must be a finite number.")
+      .positive("amount must be greater than zero.")
+      .max(1e12, "amount exceeds maximum allowed limit.")
+      .refine((n) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6, {
+        message: "amount must have at most 2 decimal places.",
+      }),
+    // Accepted in schema so callers supplying vatRate have it explicitly ignored in favor of settings.vatRate
+    vatRate: z.unknown().optional(),
+    retentionPct: z.number().finite().min(0).max(50).optional(),
+    progressPct: z.number().finite().min(0).max(100).optional(),
+    notes: z.string().trim().max(1000).optional().nullable(),
+    legacyReason: z.string().trim().min(10, "legacyReason must be 10 to 500 characters.").max(500).optional(),
+  })
+  .strict();
+
+const ContractBillingApproveSchema = z
+  .object({
+    note: z.string().trim().max(500).optional(),
+  })
+  .strict();
+
+async function computeApprovedContractAdvances(tx: any, contractId: string, excludeLedgerId?: string): Promise<number> {
+  const [ledgerAdvances, linkedProjects] = await Promise.all([
+    tx.contractBillingLedger.findMany({
+      where: {
+        contractId,
+        entryType: "ADVANCE_PAYMENT",
+        status: "POSTED",
+        ...(excludeLedgerId ? { id: { not: excludeLedgerId } } : {}),
+      },
+      select: { amount: true, invoiceId: true },
+    }),
+    tx.project.findMany({
+      where: { contractId },
+      select: { id: true },
+    }),
+  ]);
+
+  let total = 0;
+  const ledgerInvoiceIds = new Set<string>();
+  for (const row of ledgerAdvances) {
+    total += Number(row.amount || 0);
+    if (row.invoiceId) ledgerInvoiceIds.add(row.invoiceId);
+  }
+
+  if (linkedProjects.length > 0) {
+    const claimAdvances = await tx.invoiceRequest.findMany({
+      where: {
+        projectId: { in: linkedProjects.map((p: any) => p.id) },
+        requestType: "ADVANCE_PAYMENT",
+        status: { in: ["APPROVED", "INVOICED"] },
+      },
+      select: {
+        amount: true,
+        invoices: { where: { status: { not: "CANCELLED" } }, select: { id: true } },
+      },
+    });
+    for (const claim of claimAdvances) {
+      const mirrored = (claim.invoices || []).some((inv: any) => inv?.id && ledgerInvoiceIds.has(inv.id));
+      if (!mirrored) {
+        total += Number(claim.amount || 0);
+      }
+    }
+  }
+
+  return roundHalala(total);
+}
+
 router.post("/contract-billing", async (req, res) => {
   try {
     const actor = (req as any).user;
     const role = actor?.role as string;
     if (!hasPermission(role, "finance", "edit")) return res.status(403).json({ error: "Access denied" });
 
-    const { contractId, clientId, entryType, invoiceId, amount, vatRate, retentionPct, progressPct, notes } = req.body;
-    const type = String(entryType || "").toUpperCase();
-    const baseAmt = roundHalala(Number(amount || 0));
-    if (!contractId || !["ADVANCE_PAYMENT", "IPC_PROGRESS", "RETENTION_RELEASE"].includes(type) || baseAmt <= 0) {
-      return res.status(400).json({ error: "contractId, entryType (ADVANCE_PAYMENT/IPC_PROGRESS/RETENTION_RELEASE), and positive amount are required." });
+    const parsedResult = ContractBillingCreateSchema.safeParse(req.body);
+    if (!parsedResult.success) {
+      return res.status(400).json({
+        error: formatZodValidationError(parsedResult.error),
+        code: "INVALID_CONTRACT_BILLING_INPUT",
+      });
     }
 
-    const rate = vatRate !== undefined ? Number(vatRate) : type === "RETENTION_RELEASE" ? 0 : 0.15;
-    const vatAmt = roundHalala(baseAmt * rate);
-    const grossAmt = roundHalala(baseAmt + vatAmt);
-    const rawRetPct = Number(retentionPct ?? 10);
-    if (!Number.isFinite(rawRetPct) || rawRetPct < 0 || rawRetPct > 50) {
-      return res.status(400).json({ error: "retentionPct must be a number between 0 and 50." });
-    }
-    const retPct = type === "IPC_PROGRESS" ? rawRetPct : 0;
-    const retentionHeld = type === "IPC_PROGRESS" ? roundHalala(baseAmt * (retPct / 100)) : 0;
+    const parsed = parsedResult.data;
+    const type = parsed.entryType;
+    const contractId = parsed.contractId;
+    const baseAmt = roundHalala(parsed.amount);
 
-    const code = await generateCode(type === "ADVANCE_PAYMENT" ? "ADV" : type === "IPC_PROGRESS" ? "IPC" : "RET", "treasury");
-    const result = await withSerializableTransaction(async (tx) => {
-      // Every billing entry locks the same parent, including concurrent releases.
-      const locked = await tx.contract.updateMany({ where: { id: String(contractId) }, data: { updatedAt: new Date() } });
-      if (!locked.count) throw Object.assign(new Error("Contract not found"), { httpStatus: 404 });
-      if (type === "RETENTION_RELEASE") {
-        const entries = await tx.contractBillingLedger.findMany({
-          where: { contractId: String(contractId), status: { in: ["POSTED", "RELEASED"] } },
-          select: { entryType: true, retentionHeld: true, amount: true },
+    const rawIdempotencyKey =
+      (req.headers["idempotency-key"] as string) ||
+      (req.headers["x-idempotency-key"] as string) ||
+      undefined;
+    const idempotencyKey = rawIdempotencyKey ? String(rawIdempotencyKey).trim() : undefined;
+
+    if (type === "ADVANCE_PAYMENT") {
+      if (!idempotencyKey || idempotencyKey.length > 200) {
+        return res.status(400).json({
+          error: "Supply an Idempotency-Key header (1-200 characters) for advance payments.",
+          code: "IDEMPOTENCY_KEY_REQUIRED",
         });
-        const available = roundHalala(entries.reduce((sum, entry) => sum + (
-          entry.entryType === "IPC_PROGRESS" ? entry.retentionHeld : entry.entryType === "RETENTION_RELEASE" ? -entry.amount : 0
-        ), 0));
-        if (baseAmt > available + 0.005) {
-          throw Object.assign(new Error("Retention release exceeds the contract's available held retention."), {
-            httpStatus: 400, code: "RETENTION_RELEASE_EXCEEDS_HELD",
-          });
+      }
+      if (!parsed.bankAccountId) {
+        return res.status(400).json({
+          error: "Select an active bankAccountId for advance payments.",
+          code: "BANK_ACCOUNT_REQUIRED",
+        });
+      }
+    } else if (idempotencyKey && idempotencyKey.length > 200) {
+      return res.status(400).json({
+        error: "Idempotency-Key must be at most 200 characters.",
+        code: "INVALID_IDEMPOTENCY_KEY",
+      });
+    }
+
+    // Always read VAT rate from system settings — ignore any vatRate supplied in the request body.
+    const settings = await getSystemSettings();
+    const systemVatRate = Number(settings.vatRate ?? 0.15);
+
+    const canonicalPayload = JSON.stringify({
+      contractId,
+      clientId: parsed.clientId ?? null,
+      entryType: type,
+      invoiceId: parsed.invoiceId ?? null,
+      bankAccountId: parsed.bankAccountId ?? null,
+      amount: baseAmt.toFixed(2),
+      retentionPct: parsed.retentionPct ?? null,
+      progressPct: parsed.progressPct ?? null,
+      notes: parsed.notes ?? null,
+      legacyReason: parsed.legacyReason ?? null,
+    });
+    const requestFingerprint = crypto.createHash("sha256").update(canonicalPayload).digest("hex");
+    const idemScope = "contract-billing";
+
+    const result = await withSerializableTransaction(async (tx) => {
+      // 1. Pre-lock idempotency lookup
+      if (idempotencyKey) {
+        const existingIdem = await tx.paymentIdempotencyRecord.findUnique({
+          where: {
+            invoiceId_idempotencyKey: {
+              invoiceId: idemScope,
+              idempotencyKey,
+            },
+          },
+        });
+        if (existingIdem) {
+          if (existingIdem.requestFingerprint !== requestFingerprint) {
+            throw Object.assign(
+              new Error(`Idempotency key '${idempotencyKey}' was already used with a different contract billing payload.`),
+              { httpStatus: 409, code: "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH" }
+            );
+          }
+          const stored = JSON.parse(existingIdem.responsePayload);
+          return { ...stored, idempotentReplay: true, _httpStatus: existingIdem.responseStatus || 201 };
         }
       }
+
+      // 2. Lock parent contract row to serialize concurrent advances and releases
+      const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
+      if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+        await tx.$executeRaw`SELECT "id" FROM "Contract" WHERE "id" = ${contractId} FOR UPDATE`;
+      }
+      const locked = await tx.contract.updateMany({ where: { id: contractId }, data: { updatedAt: new Date() } });
+      if (!locked.count) throw Object.assign(new Error("Contract not found"), { httpStatus: 404 });
+
+      // 3. Post-lock idempotency re-check to protect against concurrent races
+      if (idempotencyKey) {
+        const existingAfterLock = await tx.paymentIdempotencyRecord.findUnique({
+          where: {
+            invoiceId_idempotencyKey: {
+              invoiceId: idemScope,
+              idempotencyKey,
+            },
+          },
+        });
+        if (existingAfterLock) {
+          if (existingAfterLock.requestFingerprint !== requestFingerprint) {
+            throw Object.assign(
+              new Error(`Idempotency key '${idempotencyKey}' was already used with a different contract billing payload.`),
+              { httpStatus: 409, code: "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH" }
+            );
+          }
+          const stored = JSON.parse(existingAfterLock.responsePayload);
+          return { ...stored, idempotentReplay: true, _httpStatus: existingAfterLock.responseStatus || 201 };
+        }
+      }
+
+      const contract = await tx.contract.findUnique({
+        where: { id: contractId },
+        select: { id: true, code: true, clientId: true, value: true },
+      });
+      if (!contract) throw Object.assign(new Error("Contract not found"), { httpStatus: 404 });
+
+      // 4. Block IPC_PROGRESS and RETENTION_RELEASE bypasses; route to project claims workflow.
+      //    Only allow legacy path for Admin on a contract with NO linked Project AND a written legacyReason.
+      if (type === "IPC_PROGRESS" || type === "RETENTION_RELEASE") {
+        const linkedProjects = await tx.project.findMany({
+          where: { contractId },
+          select: { id: true },
+        });
+        const isAdmin = ["Admin", "System Admin"].includes(role);
+        if (linkedProjects.length > 0 || !isAdmin || !parsed.legacyReason) {
+          throw Object.assign(
+            new Error("Progress billing and retention release are created from the project claims workflow."),
+            { httpStatus: 409, code: "USE_PROJECT_CLAIMS" }
+          );
+        }
+
+        const vatAmt = type === "IPC_PROGRESS" ? roundHalala(baseAmt * systemVatRate) : 0;
+        const grossAmt = roundHalala(baseAmt + vatAmt);
+        const retPct = type === "IPC_PROGRESS" ? (parsed.retentionPct ?? 10) : 0;
+        const retentionHeld = type === "IPC_PROGRESS" ? roundHalala(baseAmt * (retPct / 100)) : 0;
+
+        if (type === "IPC_PROGRESS") {
+          if (!(contract.value > 0)) {
+            throw Object.assign(new Error("Contract value must be positive before posting progress billing."), {
+              httpStatus: 400,
+              code: "INVALID_CONTRACT_VALUE",
+            });
+          }
+          const existingIpcs = await tx.contractBillingLedger.findMany({
+            where: { contractId, entryType: "IPC_PROGRESS", status: { in: ["POSTED", "RELEASED"] } },
+            select: { amount: true },
+          });
+          const priorTotal = roundHalala(existingIpcs.reduce((s: number, e: any) => s + Number(e.amount || 0), 0));
+          if (priorTotal + baseAmt > contract.value + 0.005) {
+            throw Object.assign(
+              new Error("Progress billing exceeds the contract value."),
+              { httpStatus: 400, code: "IPC_EXCEEDS_CONTRACT_VALUE" }
+            );
+          }
+        } else {
+          const retention = await getAvailableRetention(tx, { contractId });
+          if (baseAmt > retention.available + 0.005) {
+            throw Object.assign(
+              new Error("Retention release exceeds the contract's available held retention."),
+              { httpStatus: 400, code: "RETENTION_RELEASE_EXCEEDS_HELD" }
+            );
+          }
+        }
+
+        const selectedBank = parsed.bankAccountId ? await postingBank(tx, parsed.bankAccountId) : null;
+        const combinedNotes = parsed.notes
+          ? `${parsed.notes} | [Legacy Admin Reason: ${parsed.legacyReason}]`
+          : `[Legacy Admin Reason: ${parsed.legacyReason}]`;
+        const code = await generateCode(type === "IPC_PROGRESS" ? "IPC" : "RET", "treasury", undefined, tx);
+        const rec = await tx.contractBillingLedger.create({
+          data: {
+            code,
+            contractId,
+            clientId: parsed.clientId || contract.clientId || null,
+            entryType: type,
+            invoiceId: parsed.invoiceId || null,
+            bankAccountId: selectedBank?.id || null,
+            amount: baseAmt,
+            vatAmount: vatAmt,
+            retentionPct: retPct,
+            retentionHeld,
+            progressPct: parsed.progressPct ?? 0,
+            status: type === "RETENTION_RELEASE" ? "RELEASED" : "POSTED",
+            notes: combinedNotes,
+            createdBy: actor?.name || actor?.email || role,
+            createdById: actor?.id || null,
+          },
+        });
+
+        let glLines: Array<{ accountCode: string; debit: number; credit: number; description: string }>;
+        if (type === "IPC_PROGRESS") {
+          const arCollectible = roundHalala(grossAmt - retentionHeld);
+          glLines = [
+            { accountCode: "1200", debit: arCollectible, credit: 0, description: `Legacy IPC Progress Receivable (${rec.code})` },
+            ...(retentionHeld > 0
+              ? [{ accountCode: "1260", debit: retentionHeld, credit: 0, description: `Contract Retention Holdback ${retPct}% (${rec.code})` }]
+              : []),
+            { accountCode: "4010", debit: 0, credit: baseAmt, description: `Legacy IPC Progress Revenue (${rec.code})` },
+            ...(vatAmt > 0 ? [{ accountCode: "2050", debit: 0, credit: vatAmt, description: `ZATCA IPC VAT Output (${rec.code})` }] : []),
+          ];
+        } else {
+          const debitAccountCode = selectedBank?.glAccount?.code || "1010";
+          glLines = [
+            { accountCode: debitAccountCode, debit: baseAmt, credit: 0, description: `Legacy Retention Cash Release (${rec.code})` },
+            { accountCode: "1260", debit: 0, credit: baseAmt, description: `Clear Contract Retention Receivable (${rec.code})` },
+          ];
+          if (selectedBank) {
+            await tx.bankAccount.update({
+              where: { id: selectedBank.id },
+              data: { currentBalance: { increment: baseAmt } },
+            });
+          }
+        }
+
+        const jv = await postBalancedGlInTx({
+          tx,
+          jvPrefix: "JV-CBL",
+          description: `Legacy Contract Billing (${type}) ${rec.code} — SAR ${baseAmt.toFixed(2)}`,
+          referenceType: "CONTRACT_BILLING",
+          referenceId: rec.id,
+          lines: glLines,
+          actor: actor || role,
+        });
+
+        const updated = await tx.contractBillingLedger.update({
+          where: { id: rec.id },
+          data: { journalEntryId: jv.id },
+        });
+        await logAudit(
+          "CREATE",
+          "ContractBillingLedger",
+          updated.id,
+          `Legacy projectless contract billing (${type}) ${updated.code} for contract ${contract.code}: ${parsed.legacyReason}`,
+          actor || role,
+          tx
+        );
+
+        const payload = { record: updated, journalEntry: jv };
+        if (idempotencyKey) {
+          await tx.paymentIdempotencyRecord.create({
+            data: {
+              invoiceId: idemScope,
+              idempotencyKey,
+              requestFingerprint,
+              status: "COMPLETED",
+              responseStatus: 201,
+              responsePayload: JSON.stringify(payload),
+            },
+          });
+        }
+        return { ...payload, _httpStatus: 201 };
+      }
+
+      // 5. ADVANCE_PAYMENT workflow: active bank account, system settings VAT, contract cap, PENDING_APPROVAL (no GL until second-person approval)
+      const bank = await postingBank(tx, parsed.bankAccountId);
+      if (!bank) {
+        throw Object.assign(new Error("Select an active bank account."), {
+          httpStatus: 400,
+          code: "BANK_ACCOUNT_REQUIRED",
+        });
+      }
+
+      if (!(contract.value > 0)) {
+        throw Object.assign(new Error("Contract value must be positive before recording an advance payment."), {
+          httpStatus: 400,
+          code: "INVALID_CONTRACT_VALUE",
+        });
+      }
+
+      const approvedAdvances = await computeApprovedContractAdvances(tx, contractId);
+      const remainingUncovered = roundHalala(Math.max(0, contract.value - approvedAdvances));
+      if (baseAmt > contract.value + 0.005 || baseAmt > remainingUncovered + 0.005) {
+        throw Object.assign(
+          new Error(
+            `Advance amount (SAR ${baseAmt.toFixed(2)}) exceeds remaining uncovered contract value (SAR ${remainingUncovered.toFixed(2)}).`
+          ),
+          { httpStatus: 400, code: "ADVANCE_EXCEEDS_CONTRACT_VALUE" }
+        );
+      }
+
+      const vatAmt = roundHalala(baseAmt * systemVatRate);
+      const code = await generateCode("ADV", "treasury", undefined, tx);
       const rec = await tx.contractBillingLedger.create({
         data: {
           code,
-          contractId: String(contractId),
-          clientId: clientId ? String(clientId) : null,
-          entryType: type,
-          invoiceId: invoiceId ? String(invoiceId) : null,
+          contractId,
+          clientId: parsed.clientId || contract.clientId || null,
+          entryType: "ADVANCE_PAYMENT",
+          invoiceId: parsed.invoiceId || null,
+          bankAccountId: bank.id,
           amount: baseAmt,
           vatAmount: vatAmt,
-          retentionPct: retPct,
-          retentionHeld,
-          progressPct: Number(progressPct || 0),
-          status: type === "RETENTION_RELEASE" ? "RELEASED" : "POSTED",
-          notes: notes ? String(notes).trim() : null,
+          retentionPct: 0,
+          retentionHeld: 0,
+          progressPct: parsed.progressPct ?? 0,
+          status: "PENDING_APPROVAL",
+          journalEntryId: null,
+          notes: parsed.notes || null,
           createdBy: actor?.name || actor?.email || role,
+          createdById: actor?.id || null,
         },
       });
 
-      let glLines: Array<{ accountCode: string; debit: number; credit: number; description: string }> = [];
-      if (type === "ADVANCE_PAYMENT") {
-        // Dr 1010 Cash (Gross) / Cr 2150 Customer Advances (Net) + Cr 2050 VAT Output
-        glLines = [
-          { accountCode: "1010", debit: grossAmt, credit: 0, description: `Customer Advance Received (${rec.code})` },
-          { accountCode: "2150", debit: 0, credit: baseAmt, description: `Unearned Customer Advance Liability (${rec.code})` },
-          ...(vatAmt > 0 ? [{ accountCode: "2050", debit: 0, credit: vatAmt, description: `ZATCA Advance VAT Output (${rec.code})` }] : []),
-        ];
-      } else if (type === "IPC_PROGRESS") {
-        // Dr 1200 AR (Gross - Retention) + Dr 1260 Contract Retention Receivable (Retention) / Cr 4010 Revenue (Net) + Cr 2050 VAT Output
-        const arCollectible = roundHalala(grossAmt - retentionHeld);
-        glLines = [
-          { accountCode: "1200", debit: arCollectible, credit: 0, description: `IPC Progress Receivable (${rec.code})` },
-          ...(retentionHeld > 0 ? [{ accountCode: "1260", debit: retentionHeld, credit: 0, description: `Contract Retention Holdback ${retPct}% (${rec.code})` }] : []),
-          { accountCode: "4010", debit: 0, credit: baseAmt, description: `IPC Progress Revenue (${rec.code})` },
-          ...(vatAmt > 0 ? [{ accountCode: "2050", debit: 0, credit: vatAmt, description: `ZATCA IPC VAT Output (${rec.code})` }] : []),
-        ];
-      } else {
-        // RETENTION_RELEASE: Dr 1010 Cash / Cr 1260 Contract Retention Receivable
-        glLines = [
-          { accountCode: "1010", debit: baseAmt, credit: 0, description: `Retention Cash Release (${rec.code})` },
-          { accountCode: "1260", debit: 0, credit: baseAmt, description: `Clear Contract Retention Receivable (${rec.code})` },
-        ];
+      await logAudit(
+        "CREATE",
+        "ContractBillingLedger",
+        rec.id,
+        `Created pending advance payment ${rec.code} on contract ${contract.code} (SAR ${baseAmt.toFixed(2)} + VAT SAR ${vatAmt.toFixed(2)}, bank ${bank.code}) awaiting second-person approval`,
+        actor || role,
+        tx
+      );
+
+      const responsePayload = { record: rec, journalEntry: null };
+      await tx.paymentIdempotencyRecord.create({
+        data: {
+          invoiceId: idemScope,
+          idempotencyKey: idempotencyKey!,
+          requestFingerprint,
+          status: "COMPLETED",
+          responseStatus: 201,
+          responsePayload: JSON.stringify(responsePayload),
+        },
+      });
+
+      return { ...responsePayload, _httpStatus: 201 };
+    });
+
+    const httpStatus = (result as any)._httpStatus || 201;
+    const { _httpStatus, ...body } = result as any;
+    res.status(httpStatus).json(maskEntity(body, role));
+  } catch (e: any) {
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to process contract billing entry", () => ({
+      error: e.message || "Failed to process contract billing entry",
+      ...(e.code ? { code: e.code } : {}),
+    }));
+  }
+});
+
+router.post("/contract-billing/:id/approve", async (req, res) => {
+  try {
+    const actor = (req as any).user;
+    const role = actor?.role as string;
+    if (!hasPermission(role, "finance", "approve")) {
+      return res.status(403).json({ error: "Finance approval authority is required." });
+    }
+
+    const bodyCheck = ContractBillingApproveSchema.safeParse(req.body ?? {});
+    if (!bodyCheck.success) {
+      return res.status(400).json({
+        error: formatZodValidationError(bodyCheck.error),
+        code: "INVALID_APPROVAL_INPUT",
+      });
+    }
+
+    const entryId = String(req.params.id || "").trim();
+    if (!entryId) {
+      return res.status(400).json({ error: "Contract billing entry ID is required." });
+    }
+
+    const result = await withSerializableTransaction(async (tx) => {
+      const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
+      if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+        await tx.$executeRaw`SELECT "id" FROM "ContractBillingLedger" WHERE "id" = ${entryId} FOR UPDATE`;
+      }
+
+      const existing = await tx.contractBillingLedger.findUnique({ where: { id: entryId } });
+      if (!existing) {
+        throw Object.assign(new Error("Contract billing entry not found."), { httpStatus: 404 });
+      }
+      if (existing.entryType !== "ADVANCE_PAYMENT") {
+        throw Object.assign(new Error("Only pending advance payment entries can be approved here."), {
+          httpStatus: 400,
+          code: "INVALID_ENTRY_TYPE",
+        });
+      }
+      if (existing.status !== "PENDING_APPROVAL") {
+        throw Object.assign(new Error(`Advance payment ${existing.code} has already been processed (${existing.status}).`), {
+          httpStatus: 409,
+          code: "ALREADY_PROCESSED",
+        });
+      }
+
+      // Segregation of Duties: approver must be a different authenticated user than the creator
+      const actorId = actor?.id ? String(actor.id) : null;
+      const sameCreatorById = Boolean(actorId && existing.createdById && actorId === existing.createdById);
+      const sameCreatorByIdentity = Boolean(
+        !existing.createdById &&
+          ((actor?.email && existing.createdBy === actor.email) || (actor?.name && existing.createdBy === actor.name))
+      );
+      if (!actorId || sameCreatorById || sameCreatorByIdentity) {
+        throw Object.assign(
+          new Error("Segregation of Duties: the creator of an advance payment cannot approve it."),
+          { httpStatus: 403, code: "SOD_VIOLATION" }
+        );
+      }
+
+      // Lock parent contract before re-checking remaining uncovered contract value
+      if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+        await tx.$executeRaw`SELECT "id" FROM "Contract" WHERE "id" = ${existing.contractId} FOR UPDATE`;
+      }
+      const lockedContract = await tx.contract.updateMany({
+        where: { id: existing.contractId },
+        data: { updatedAt: new Date() },
+      });
+      if (!lockedContract.count) {
+        throw Object.assign(new Error("Parent contract not found."), { httpStatus: 404 });
+      }
+
+      const contract = await tx.contract.findUnique({
+        where: { id: existing.contractId },
+        select: { id: true, code: true, value: true },
+      });
+      if (!contract || !(contract.value > 0)) {
+        throw Object.assign(new Error("Parent contract has no valid positive contract value."), {
+          httpStatus: 409,
+          code: "INVALID_CONTRACT_VALUE",
+        });
+      }
+
+      const approvedAdvances = await computeApprovedContractAdvances(tx, existing.contractId, existing.id);
+      const remainingUncovered = roundHalala(Math.max(0, contract.value - approvedAdvances));
+      if (existing.amount > contract.value + 0.005 || existing.amount > remainingUncovered + 0.005) {
+        throw Object.assign(
+          new Error(
+            `Advance amount (SAR ${existing.amount.toFixed(2)}) exceeds remaining uncovered contract value (SAR ${remainingUncovered.toFixed(2)}).`
+          ),
+          { httpStatus: 409, code: "ADVANCE_EXCEEDS_CONTRACT_VALUE" }
+        );
+      }
+
+      const bank = await postingBank(tx, existing.bankAccountId);
+      if (!bank) {
+        throw Object.assign(new Error("Advance payment requires an active bank account before posting."), {
+          httpStatus: 409,
+          code: "BANK_ACCOUNT_REQUIRED",
+        });
+      }
+
+      const baseAmt = roundHalala(existing.amount);
+      const vatAmt = roundHalala(existing.vatAmount || 0);
+      const grossAmt = roundHalala(baseAmt + vatAmt);
+
+      const glLines = [
+        {
+          accountCode: bank.glAccount.code,
+          debit: grossAmt,
+          credit: 0,
+          description: `Customer Advance Received in Bank ${bank.code} (${existing.code})`,
+        },
+        {
+          accountCode: "2150",
+          debit: 0,
+          credit: baseAmt,
+          description: `Unearned Customer Advance Liability (${existing.code})`,
+        },
+        ...(vatAmt > 0
+          ? [{ accountCode: "2050", debit: 0, credit: vatAmt, description: `ZATCA Advance VAT Output (${existing.code})` }]
+          : []),
+      ];
+
+      const approvalNote = bodyCheck.data.note;
+      const updatedNotes = approvalNote
+        ? existing.notes
+          ? `${existing.notes} | [Approval Note: ${approvalNote}]`
+          : `[Approval Note: ${approvalNote}]`
+        : existing.notes;
+
+      const claimed = await tx.contractBillingLedger.updateMany({
+        where: { id: existing.id, status: "PENDING_APPROVAL" },
+        data: {
+          status: "POSTED",
+          approvedById: actorId,
+          approvedBy: actor?.name || actor?.email || role,
+          approvedAt: new Date(),
+          notes: updatedNotes,
+        },
+      });
+      if (claimed.count !== 1) {
+        throw Object.assign(new Error(`Advance payment ${existing.code} has already been processed.`), {
+          httpStatus: 409,
+          code: "ALREADY_PROCESSED",
+        });
       }
 
       const jv = await postBalancedGlInTx({
         tx,
         jvPrefix: "JV-CBL",
-        description: `Contract Billing (${type}) ${rec.code} — SAR ${baseAmt.toFixed(2)}`,
+        description: `Contract Advance Payment ${existing.code} — SAR ${baseAmt.toFixed(2)} (Bank ${bank.code})`,
         referenceType: "CONTRACT_BILLING",
-        referenceId: rec.id,
+        referenceId: existing.id,
         lines: glLines,
         actor: actor || role,
       });
 
-      const updated = await tx.contractBillingLedger.update({
-        where: { id: rec.id },
-        data: { journalEntryId: jv.id },
+      await tx.bankAccount.update({
+        where: { id: bank.id },
+        data: { currentBalance: { increment: grossAmt } },
       });
+
+      const updated = await tx.contractBillingLedger.update({
+        where: { id: existing.id },
+        data: {
+          journalEntryId: jv.id,
+        },
+      });
+
+      await logAudit(
+        "APPROVE",
+        "ContractBillingLedger",
+        updated.id,
+        `Approved and posted advance payment ${updated.code} (SAR ${baseAmt.toFixed(2)} + VAT SAR ${vatAmt.toFixed(2)}) to bank ${bank.code} (GL ${bank.glAccount.code}, JV ${jv.code})`,
+        actor || role,
+        tx
+      );
+
       return { record: updated, journalEntry: jv };
     });
 
-    res.status(201).json(maskEntity(result, role));
+    res.status(200).json(maskEntity(result, role));
   } catch (e: any) {
-    sendRouteError(res, req, e, e?.httpStatus, "Failed to post contract billing entry", () => ({ error: e.message || "Failed to post contract billing entry", ...(e.code ? { code: e.code } : {}) }));
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to approve contract advance payment", () => ({
+      error: e.message || "Failed to approve contract advance payment",
+      ...(e.code ? { code: e.code } : {}),
+    }));
   }
 });
 

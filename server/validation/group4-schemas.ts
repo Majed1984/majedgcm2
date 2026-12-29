@@ -390,6 +390,7 @@ export const InvoiceRequestCreateSchema = z
     previousWorkVal: optionalFiniteNumber({ min: 0, max: MAX_MONETARY }),
     currentWorkVal: optionalFiniteNumber({ min: 0, max: MAX_MONETARY }),
     retentionRate: optionalFiniteNumber({ min: 0, max: 100 }),
+    retentionOverrideReason: optionalStr(500),
     retentionDeducted: optionalFiniteNumber({ min: 0, max: MAX_MONETARY }),
     advanceDeducted: optionalFiniteNumber({ min: 0, max: MAX_MONETARY }),
     netPayable: optionalFiniteNumber({ min: 0, max: MAX_MONETARY }),

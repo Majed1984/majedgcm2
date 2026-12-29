@@ -521,9 +521,16 @@ describe("AMOAGC Projects Module SS-611 & SS-16 E2E Acceptance Suite", () => {
     const claim1Reloaded = await prisma.invoiceRequest.findUniqueOrThrow({ where: { id: claim1.data.claim.id } });
     expect(claim1Reloaded.status).toBe("REJECTED");
 
-    const zeroNetClaim = await api("POST", `/api/projects/${projectId}/claims-queue/reserve`, "pm", {
+    const unauthorizedOverride = await api("POST", `/api/projects/${projectId}/claims-queue/reserve`, "pm", {
       allocations: [{ measurementEntryId: approvedExcavEntryId, claimQty: 100 }],
       retentionRate: 100,
+    });
+    expect(unauthorizedOverride.status).toBe(403);
+
+    const zeroNetClaim = await api("POST", `/api/projects/${projectId}/claims-queue/reserve`, "admin", {
+      allocations: [{ measurementEntryId: approvedExcavEntryId, claimQty: 100 }],
+      retentionRate: 100,
+      retentionOverrideReason: "Full retention holdback test authorization",
     });
     expect(zeroNetClaim.status).toBe(201);
     expect(zeroNetClaim.data.claim.netPayable).toBe(0);

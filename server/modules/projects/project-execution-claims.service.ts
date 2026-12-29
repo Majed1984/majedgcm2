@@ -10,18 +10,8 @@ import {
 } from "../../utils";
 import { lockProject, projectFault, finiteNumber, validDate } from "../../services/project-controls";
 import { releaseRejectedClaim } from "../../services/project-claims";
+import { getAvailableRetention, resolveClaimRetentionPolicy } from "../../services/contract-retention";
 import { computeBoqCertifiedQty } from "./project-boq-wbs.service";
-
-const DEFAULT_RETENTION_RATE = 10;
-
-/** Default retention rate: closeout checklist retentionPct when set, otherwise 10. */
-async function resolveDefaultRetentionRate(db: any, projectId: string): Promise<number> {
-  const checklist = await db.projectCloseoutChecklist.findUnique({ where: { projectId } });
-  const pct = checklist?.retentionPct;
-  return pct !== null && pct !== undefined && Number.isFinite(Number(pct)) && Number(pct) >= 0 && Number(pct) <= 100
-    ? Number(pct)
-    : DEFAULT_RETENTION_RATE;
-}
 
 export async function createLocation(projectId: string, body: any, actor: any) {
   const code = String(body.code || "").trim().toUpperCase();
@@ -940,6 +930,7 @@ export async function createClaimFromMeasurementQueue(
     allocations: Array<{ measurementEntryId: string; claimQty: number }>;
     description?: string;
     retentionRate?: number;
+    retentionOverrideReason?: string;
     advanceDeducted?: number;
     submissionKey?: string;
 
@@ -962,7 +953,7 @@ export async function createClaimFromMeasurementQueue(
 
   return withSerializableTransaction(async (tx) => {
     const project = await lockProject(tx, projectId);
-    const defaultRetentionRate = await resolveDefaultRetentionRate(tx, projectId);
+    const retentionPolicy = await resolveClaimRetentionPolicy(tx, projectId, body, actor);
     const boqReservedInClaim = new Map<string, number>();
     let replayCode: string | undefined;
     let requestFingerprint: string | undefined;
@@ -971,8 +962,8 @@ export async function createClaimFromMeasurementQueue(
         throw projectFault("Invalid submission key.");
       const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
       replayCode = "BREQ-Q-" + digest([projectId,actor.id,body.submissionKey]).slice(0,32);
-      requestFingerprint = digest([allocations.map(l=>[l.measurementEntryId,l.claimQty]),body.retentionRate ?? defaultRetentionRate,
-        body.advanceDeducted ?? 0,body.description ?? ""]);
+      requestFingerprint = digest([allocations.map(l=>[l.measurementEntryId,l.claimQty]),retentionPolicy.retentionRate,
+        body.advanceDeducted ?? 0,body.description ?? "",retentionPolicy.overrideReason ?? ""]);
       const claim = await tx.invoiceRequest.findUnique({where:{code:replayCode}});
       if (claim) {
         if (claim.requestFingerprint !== requestFingerprint || claim.status === "REJECTED")
@@ -1074,7 +1065,7 @@ export async function createClaimFromMeasurementQueue(
 
     const grossAmount = roundHalala(resolvedLines.reduce((s, l) => s + l.amount, 0));
     const totalQtyReserved = roundHalala(resolvedLines.reduce((s, l) => s + l.claimQty, 0));
-    const retentionRate = body.retentionRate !== undefined ? finiteNumber(body.retentionRate, "retentionRate", 100) : defaultRetentionRate;
+    const retentionRate = retentionPolicy.retentionRate;
     const advanceDeducted = body.advanceDeducted !== undefined ? roundHalala(finiteNumber(body.advanceDeducted, "advanceDeducted")) : 0;
     const retentionDeducted = roundHalala((grossAmount * retentionRate) / 100);
     if (retentionDeducted + advanceDeducted > grossAmount + 0.001) {
@@ -1120,6 +1111,9 @@ export async function createClaimFromMeasurementQueue(
         quantity: totalQtyReserved,
         currentWorkVal: grossAmount,
         retentionRate,
+        retentionDefaultRate: retentionPolicy.defaultRetentionRate,
+        retentionOverrideReason: retentionPolicy.overrideReason,
+        retentionOverriddenById: retentionPolicy.overriddenById,
         retentionDeducted,
         advanceDeducted,
         netPayable,
@@ -1158,6 +1152,16 @@ export async function createClaimFromMeasurementQueue(
       tx
     );
     await logAudit("CREATE", "InvoiceRequest", claim.id, `Created quantity-reserved claim ${claim.code}`, actor, tx);
+    if (retentionPolicy.isOverride) {
+      await logAudit(
+        "RETENTION_OVERRIDE",
+        "InvoiceRequest",
+        claim.id,
+        `Overrode retention rate on ${claim.code} from default ${retentionPolicy.defaultRetentionRate}% to ${retentionPolicy.retentionRate}%${retentionPolicy.overrideReason ? ` (Reason: ${retentionPolicy.overrideReason})` : ""}`,
+        actor,
+        tx
+      );
+    }
 
     return { claim, reservations: createdReservations };
   });
@@ -1272,6 +1276,18 @@ export async function updateCloseoutChecklist(projectId: string, body: any, acto
     }
     if (!canApprove && (body.finalAcceptanceStatus !== undefined || body.finalAcceptanceDate !== undefined || body.retentionReleaseStatus !== undefined))
       throw projectFault("Project or finance approval required.",403);
+    if (!canApprove && body.retentionPct !== undefined) {
+      const nextRetention = finiteNumber(body.retentionPct, "retentionPct", 100);
+      if (existing?.retentionPct === null || existing?.retentionPct === undefined || Math.abs(nextRetention - Number(existing.retentionPct)) > 1e-6) {
+        throw projectFault("Project or finance approval required to change project retention rate.", 403, "RETENTION_OVERRIDE_FORBIDDEN");
+      }
+    }
+    if (!canApprove && body.advancePaymentPct !== undefined) {
+      const nextAdv = finiteNumber(body.advancePaymentPct, "advancePaymentPct", 100);
+      if (existing?.advancePaymentPct === null || existing?.advancePaymentPct === undefined || Math.abs(nextAdv - Number(existing.advancePaymentPct)) > 1e-6) {
+        throw projectFault("Project or finance approval required to change project advance payment rate.", 403);
+      }
+    }
     if (existing?.retentionReleaseStatus === "COLLECTED" && retentionReleaseStatus !== "COLLECTED")
       throw projectFault("Collected retention cannot be reopened from the checklist.",409);
     if (retentionReleaseStatus === "COLLECTED" && !["APPROVED","COLLECTED"].includes(existing?.retentionReleaseStatus ?? ""))
@@ -1302,21 +1318,13 @@ export async function updateCloseoutChecklist(projectId: string, body: any, acto
     if (body.retentionReleaseAmount !== undefined) {
       const requestedRelease = finiteNumber(body.retentionReleaseAmount, "retentionReleaseAmount");
       const linkedClaimId = body.retentionClaimId !== undefined ? body.retentionClaimId : existing?.retentionClaimId;
-      const claimRows = await tx.invoiceRequest.findMany({
-        where: { projectId, status: { not: "REJECTED" } },
-        select: { id: true, requestType: true, status: true, retentionDeducted: true, amount: true },
+      const retentionSummary = await getAvailableRetention(tx, {
+        projectId,
+        excludeClaimId: linkedClaimId || null,
       });
-      const held = claimRows
-        .filter((c: any) => ["APPROVED", "INVOICED"].includes(c.status))
-        .reduce((n: number, c: any) => n + Number(c.retentionDeducted || 0), 0);
-      // Releases already booked, excluding the claim this checklist entry is itself describing.
-      const priorReleased = claimRows
-        .filter((c: any) => c.requestType === "RETENTION_RELEASE" && c.id !== linkedClaimId)
-        .reduce((n: number, c: any) => n + Number(c.amount || 0), 0);
-      const available = roundHalala(Math.max(0, held - priorReleased));
-      if (requestedRelease > available + 0.001) {
+      if (requestedRelease > retentionSummary.available + 0.001) {
         throw projectFault(
-          `Retention release (SAR ${requestedRelease.toFixed(2)}) exceeds retention actually held (SAR ${available.toFixed(2)}).`,
+          `Retention release (SAR ${requestedRelease.toFixed(2)}) exceeds retention actually held (SAR ${retentionSummary.available.toFixed(2)}).`,
           409,
           "RETENTION_RELEASE_EXCEEDS_HELD"
         );

@@ -424,22 +424,81 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
 
     const anyContract = await prisma.contract.findFirstOrThrow();
     const contractId = anyContract.id;
+    const activeBank = await prisma.bankAccount.findFirstOrThrow({
+      where: { isActive: true },
+      include: { glAccount: true },
+    });
+    const approverUser = await prisma.user.create({
+      data: {
+        email: `w5-approver-${suffix}@test.invalid`,
+        name: "Wave5 Finance Approver",
+        role: "Finance Manager",
+        passwordHash: "fixture",
+        isActive: true,
+      },
+    });
+    const approverAuth = `Bearer ${jwt.sign(
+      { id: approverUser.id, email: approverUser.email, name: approverUser.name, role: approverUser.role },
+      secret,
+      { expiresIn: "1h" }
+    )}`;
 
     const advRes = await fetch(`${baseUrl}/treasury/contract-billing`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
-      body: JSON.stringify({ contractId, entryType: "ADVANCE_PAYMENT", amount: 100000 }),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: adminAuth,
+        "Idempotency-Key": `w5-adv-${suffix}`,
+      },
+      body: JSON.stringify({ contractId, entryType: "ADVANCE_PAYMENT", bankAccountId: activeBank.id, amount: 100000 }),
     });
     expect(advRes.status).toBe(201);
-    const adv = await advRes.json();
-    expect(adv.journalEntry.lines.some((l: any) => l.account.code === "1010" && l.debit === 115000)).toBe(true);
+    const advCreated = await advRes.json();
+    expect(advCreated.record.status).toBe("PENDING_APPROVAL");
+    expect(advCreated.journalEntry).toBeNull();
+
+    const advApproveRes = await fetch(`${baseUrl}/treasury/contract-billing/${advCreated.record.id}/approve`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: approverAuth },
+      body: JSON.stringify({ note: "Wave 5 second-person advance approval" }),
+    });
+    expect(advApproveRes.status).toBe(200);
+    const adv = await advApproveRes.json();
+    expect(adv.journalEntry.lines.some((l: any) => l.account.code === activeBank.glAccount.code && l.debit === 115000)).toBe(true);
     expect(adv.journalEntry.lines.some((l: any) => l.account.code === "2150" && l.credit === 100000)).toBe(true);
     expect(adv.journalEntry.lines.some((l: any) => l.account.code === "2050" && l.credit === 15000)).toBe(true);
+
+    // Direct IPC_PROGRESS on project-linked contract is blocked with 409 USE_PROJECT_CLAIMS
+    const blockedIpcRes = await fetch(`${baseUrl}/treasury/contract-billing`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: adminAuth },
+      body: JSON.stringify({ contractId, entryType: "IPC_PROGRESS", amount: 200000, retentionPct: 10, progressPct: 40 }),
+    });
+    expect(blockedIpcRes.status).toBe(409);
+
+    // Projectless standalone contract allows Admin legacy path with explicit legacyReason
+    const standaloneContract = await prisma.contract.create({
+      data: {
+        code: `W5-STANDALONE-${suffix}`,
+        title: "Wave5 Standalone Contract",
+        clientId: anyContract.clientId,
+        value: 500000,
+        status: "ACTIVE",
+      },
+    });
+    const legacyReason = "Wave5 standalone projectless contract billing verification";
 
     const ipcRes = await fetch(`${baseUrl}/treasury/contract-billing`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminAuth },
-      body: JSON.stringify({ contractId, entryType: "IPC_PROGRESS", amount: 200000, retentionPct: 10, progressPct: 40 }),
+      body: JSON.stringify({
+        contractId: standaloneContract.id,
+        entryType: "IPC_PROGRESS",
+        amount: 200000,
+        retentionPct: 10,
+        progressPct: 40,
+        legacyReason,
+      }),
     });
     expect(ipcRes.status).toBe(201);
     const ipc = await ipcRes.json();
@@ -452,7 +511,12 @@ describe("Phase 1 Wave 5: Treasury Banks/Reconciliation, PDC, COD Settlement, Re
     const retRelRes = await fetch(`${baseUrl}/treasury/contract-billing`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminAuth },
-      body: JSON.stringify({ contractId, entryType: "RETENTION_RELEASE", amount: 20000 }),
+      body: JSON.stringify({
+        contractId: standaloneContract.id,
+        entryType: "RETENTION_RELEASE",
+        amount: 20000,
+        legacyReason,
+      }),
     });
     expect(retRelRes.status).toBe(201);
     const retRel = await retRelRes.json();

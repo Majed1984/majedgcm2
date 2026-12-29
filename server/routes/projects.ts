@@ -8,6 +8,7 @@ import { projectControlsRouter } from './project-controls';
 import { projectPlanningRouter } from './project-planning';
 import { sanitizeAuditLogsForRole } from './audit';
 import { assertProjectClaimApproval, createProjectClaim } from '../services/project-claims';
+import { resolveProjectRetentionRate } from '../services/contract-retention';
 import { mutateProjectScope, updateProjectDetails, createWork, updateWork, projectError, lockProject, recalculateCosts, finiteNumber, validDate, normalizeCostCategory, assertWithinContractValue, projectFault } from '../services/project-controls';
 import { projectMembershipsRouter } from "./project-memberships";
 import { enrichMaterialBudgets } from "../services/material-budget";
@@ -641,10 +642,12 @@ router.get("/:id", async (req, res) => {
     let historyTotal=workspace==='costs'?Math.max(project._count.costs,project._count.amendments):workspace==='billing'?project._count.invoiceRequests:workspace==='approval'?Math.max(pendingBillingCount,pendingVariationCount):0;
     if(['documents','report'].includes(workspace))historyTotal=Math.max(project._count.documents,await prisma.document.count({where:{entityType:'Project',entityId:project.id}}));
     if(workspace==='timeline')historyTotal=Math.max(project._count.audits,Math.ceil((await prisma.auditLog.count({where:{entityId:{in:childEntityIds}}}))/2));
+    const defaultRetentionRate = shouldMask(role, "projects") ? null : await resolveProjectRetentionRate(prisma, project.id);
     const enrichedProject = {
       ...project,
       _pagination: {page,pageSize,total:historyTotal},
       pendingBillingCount,pendingVariationCount,pendingStageCount,claimSummary,hasPendingIpc:pendingIpcs>0,
+      defaultRetentionRate,
       invoiceRequests: enrichedInvoiceRequests,
       audits: mergedAudits,
       documents: mergedDocuments,
@@ -870,9 +873,19 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
       const baseAmount = roundHalala(Number(fresh.amount) || 0);
       const vatAmount = roundHalala(baseAmount * configuredVatRate);
       const totalAmount = roundHalala(baseAmount + vatAmount);
+      const hasRetentionOverride = Boolean(
+        fresh.retentionOverriddenById ||
+          (fresh.retentionDefaultRate !== null &&
+            fresh.retentionDefaultRate !== undefined &&
+            Math.abs(Number(fresh.retentionRate) - Number(fresh.retentionDefaultRate)) > 1e-6)
+      );
       const claim = await tx.invoiceRequest.updateMany({
         where: { id: req.params.reqId, projectId: req.params.id, status: "PENDING" },
-        data: { status: "APPROVED", approvedById: user.id }
+        data: {
+          status: "APPROVED",
+          approvedById: user.id,
+          ...(hasRetentionOverride ? { retentionOverrideApprovedById: user.id } : {}),
+        }
       });
       if (claim.count === 0) {
         const current = await tx.invoiceRequest.findUnique({ where: { id: req.params.reqId } });
@@ -954,8 +967,11 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
         data: { status: "CERTIFIED" },
       });
 
-      await logAudit("UPDATE", "Project", req.params.id, `Billing request ${fresh.code} approved. Invoice Ready ${newIr.code} generated.`, user || role, tx);
-      await logAudit("approve", "InvoiceRequest", fresh.id, `Billing request approved by ${role}`, user || role, tx);
+      const overrideAuditSuffix = hasRetentionOverride
+        ? ` (Approved retention override: default ${fresh.retentionDefaultRate ?? 10}% -> ${fresh.retentionRate}%${fresh.retentionOverrideReason ? `, reason: ${fresh.retentionOverrideReason}` : ""})`
+        : "";
+      await logAudit("UPDATE", "Project", req.params.id, `Billing request ${fresh.code} approved. Invoice Ready ${newIr.code} generated.${overrideAuditSuffix}`, user || role, tx);
+      await logAudit("approve", "InvoiceRequest", fresh.id, `Billing request approved by ${role}${overrideAuditSuffix}`, user || role, tx);
 
       return { updatedRecord: updated, ir: newIr, idempotent: false };
     });

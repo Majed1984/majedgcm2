@@ -286,6 +286,16 @@
       "id": "M57",
       "name": "20270109000000_journal_exception_resolved_enforcement",
       "sha256": "97437f7295518a5f3792e40e3684412d520d041a9cc2cf189826db4b771a2f46"
+    },
+    {
+      "id": "M58",
+      "name": "20270110000000_contract_billing_advance_approval",
+      "sha256": "df840309fb88f00fdfb1047cb1525b379733ea7078357af5a60e79493388e03a"
+    },
+    {
+      "id": "M59",
+      "name": "20270111000000_claim_retention_override_audit",
+      "sha256": "70f0cebeab0f33ec27588220895b47269c988d43e9d42a8a12321da14a5de6d6"
     }
   ],
   "historicalMigrationCompatibility": {

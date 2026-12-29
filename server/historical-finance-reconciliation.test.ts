@@ -44,12 +44,21 @@ it('prevents deactivating a control account carrying a balance and validates boo
   expect((await request('/finance/accounts/' + cash.id, { isActive: 'false' }, 'PUT')).status).toBe(400);
 });
 
-it('honors explicit zero retention and serializes competing releases against the held amount', async () => {
-  const zero = await request('/treasury/contract-billing', { contractId: contract.id, entryType: 'IPC_PROGRESS', amount: 1000, retentionPct: 0 });
+it('gates direct progress/retention billing and honors explicit zero retention & serialized releases on projectless admin legacy path', async () => {
+  const blockedIpc = await request('/treasury/contract-billing', { contractId: contract.id, entryType: 'IPC_PROGRESS', amount: 1000, retentionPct: 0 });
+  expect(blockedIpc.status).toBe(409);
+  expect(blockedIpc.data.code).toBe('USE_PROJECT_CLAIMS');
+
+  const blockedRelease = await request('/treasury/contract-billing', { contractId: contract.id, entryType: 'RETENTION_RELEASE', amount: 75 });
+  expect(blockedRelease.status).toBe(409);
+  expect(blockedRelease.data.code).toBe('USE_PROJECT_CLAIMS');
+
+  const legacyReason = 'Historical projectless contract reconciliation adjustment';
+  const zero = await request('/treasury/contract-billing', { contractId: contract.id, entryType: 'IPC_PROGRESS', amount: 1000, retentionPct: 0, legacyReason });
   expect(zero.status).toBe(201); expect(zero.data.record.retentionHeld).toBe(0);
-  const held = await request('/treasury/contract-billing', { contractId: contract.id, entryType: 'IPC_PROGRESS', amount: 1000, retentionPct: 10 });
+  const held = await request('/treasury/contract-billing', { contractId: contract.id, entryType: 'IPC_PROGRESS', amount: 1000, retentionPct: 10, legacyReason });
   expect(held.status).toBe(201); expect(held.data.record.retentionHeld).toBe(100);
-  const results = await Promise.all([1, 2].map(() => request('/treasury/contract-billing', { contractId: contract.id, entryType: 'RETENTION_RELEASE', amount: 75 })));
+  const results = await Promise.all([1, 2].map(() => request('/treasury/contract-billing', { contractId: contract.id, entryType: 'RETENTION_RELEASE', amount: 75, legacyReason })));
   expect(results.map(r => r.status).sort()).toEqual([201, 400]);
   expect(results.find(r => r.status === 400)?.data.code).toBe('RETENTION_RELEASE_EXCEEDS_HELD');
   const released = await prisma.contractBillingLedger.aggregate({ where: { contractId: contract.id, entryType: 'RETENTION_RELEASE' }, _sum: { amount: true } });

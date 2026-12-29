@@ -79,7 +79,10 @@ export default function TreasuryGovernanceModule() {
   const [fyYearInput, setFyYearInput] = useState(String(new Date().getFullYear() + 1));
   const [budgetForm, setBudgetForm] = useState({ fiscalYearId: "", accountId: "", annualAmount: "500000", notes: "" });
   const [taxForm, setTaxForm] = useState({ code: "WHT-5", name: "Withholding Tax 5% (Technical Services)", taxType: "WHT", rate: "0.05", zatcaCategory: "", glAccountCode: "2050" });
-  const [cblForm, setCblForm] = useState({ contractId: "", entryType: "IPC_PROGRESS", amount: "100000", retentionPct: "10", progressPct: "25", notes: "" });
+  const [cblForm, setCblForm] = useState({ contractId: "", bankAccountId: "", amount: "100000", notes: "" });
+  const [cblIdempotencyKey, setCblIdempotencyKey] = useState(() => `cbl-adv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+  const [submittingCbl, setSubmittingCbl] = useState(false);
+  const [approvingCblId, setApprovingCblId] = useState<string | null>(null);
   const [codSettleFees, setCodSettleFees] = useState<Record<string, string>>({});
 
   const loadAll = useCallback(async () => {
@@ -117,9 +120,13 @@ export default function TreasuryGovernanceModule() {
       setContractLedger(Array.isArray(cblRes.data) ? cblRes.data : []);
       setContracts(conList);
 
+      const activeBanks = bankList.filter((b: any) => b.isActive !== false);
       if (bankList.length > 0) {
         setReconForm((f) => (f.bankAccountId ? f : { ...f, bankAccountId: bankList[0].id }));
         setPdcForm((f) => (f.bankAccountId ? f : { ...f, bankAccountId: bankList[0].id }));
+      }
+      if (activeBanks.length > 0) {
+        setCblForm((f) => (f.bankAccountId ? f : { ...f, bankAccountId: activeBanks[0].id }));
       }
       if (fyList.length > 0) {
         setBudgetForm((f) => (f.fiscalYearId ? f : { ...f, fiscalYearId: fyList[0].id }));
@@ -906,50 +913,153 @@ export default function TreasuryGovernanceModule() {
 
               <div className="bg-white rounded-xl border border-brand-border p-5 space-y-4">
                 <h3 className="text-sm font-bold uppercase flex items-center gap-2">
-                  <FileCheck size={16} className="text-brand-purple" /> Advance Payments, IPC Progress Billing & Retention Sub-Ledger
+                  <FileCheck size={16} className="text-brand-purple" /> Customer Advance Payments & Contract Billing Sub-Ledger
                 </h3>
+                <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+                  Progress billing and retention release are created from the project claims workflow. Use this form only to record customer advance payments for second-person Finance approval.
+                </div>
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
+                    if (submittingCbl) return;
+                    setSubmittingCbl(true);
                     handleAction(async () => {
-                      const res = await axios.post("/api/treasury/contract-billing", {
-                        ...cblForm,
-                        amount: Number(cblForm.amount),
-                        retentionPct: Number(cblForm.retentionPct),
-                        progressPct: Number(cblForm.progressPct),
-                      });
-                      return `Posted ${res.data.record.entryType} ${res.data.record.code} (GL: ${res.data.journalEntry?.code}).`;
+                      try {
+                        const res = await axios.post(
+                          "/api/treasury/contract-billing",
+                          {
+                            contractId: cblForm.contractId,
+                            entryType: "ADVANCE_PAYMENT",
+                            bankAccountId: cblForm.bankAccountId,
+                            amount: Number(cblForm.amount),
+                            notes: cblForm.notes || undefined,
+                          },
+                          {
+                            headers: { "Idempotency-Key": cblIdempotencyKey },
+                          }
+                        );
+                        setCblForm((f) => ({ ...f, notes: "" }));
+                        setCblIdempotencyKey(`cbl-adv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+                        return `Recorded advance payment ${res.data.record.code} (Pending Finance Approval — no GL posted yet).`;
+                      } finally {
+                        setSubmittingCbl(false);
+                      }
                     });
                   }}
                   className="grid grid-cols-2 gap-2 p-3 bg-slate-50 rounded-xl border text-xs"
                 >
-                  <select value={cblForm.contractId} onChange={(e) => setCblForm({ ...cblForm, contractId: e.target.value })} className="col-span-2 px-3 py-2 border rounded-lg bg-white" required>
+                  <select
+                    value={cblForm.contractId}
+                    onChange={(e) => {
+                      setCblForm({ ...cblForm, contractId: e.target.value });
+                      setCblIdempotencyKey(`cbl-adv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+                    }}
+                    className="col-span-2 px-3 py-2 border rounded-lg bg-white"
+                    required
+                  >
                     <option value="">Select Contract...</option>
-                    {contracts.map((c) => <option key={c.id} value={c.id}>{c.code} — {c.title}</option>)}
+                    {contracts.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.code} — {c.title}
+                      </option>
+                    ))}
                   </select>
-                  <select value={cblForm.entryType} onChange={(e) => setCblForm({ ...cblForm, entryType: e.target.value })} className="col-span-2 px-3 py-2 border rounded-lg bg-white">
-                    <option value="ADVANCE_PAYMENT">Customer Advance Payment (Cr 2150 + 2050 VAT)</option>
-                    <option value="IPC_PROGRESS">IPC Progress Billing with Retention Holdback (Dr 1260)</option>
-                    <option value="RETENTION_RELEASE">Retention Cash Release (Dr 1010 / Cr 1260)</option>
+                  <select
+                    value={cblForm.bankAccountId}
+                    onChange={(e) => {
+                      setCblForm({ ...cblForm, bankAccountId: e.target.value });
+                      setCblIdempotencyKey(`cbl-adv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+                    }}
+                    className="col-span-2 px-3 py-2 border rounded-lg bg-white"
+                    required
+                  >
+                    <option value="">Select Receiving Bank Account...</option>
+                    {banks
+                      .filter((b) => b.isActive !== false)
+                      .map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.code} — {b.bankName} ({b.accountName})
+                        </option>
+                      ))}
                   </select>
-                  <input type="number" step="0.01" placeholder="Base Amount SAR" value={cblForm.amount} onChange={(e) => setCblForm({ ...cblForm, amount: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" required />
-                  <input type="number" step="1" placeholder="Retention % (IPC)" value={cblForm.retentionPct} onChange={(e) => setCblForm({ ...cblForm, retentionPct: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" />
-                  <input placeholder="IPC / Milestone Notes" value={cblForm.notes} onChange={(e) => setCblForm({ ...cblForm, notes: e.target.value })} className="col-span-2 px-3 py-2 border rounded-lg bg-white" />
-                  <div className="col-span-2"><ActionButton type="submit" variant="primary" className="w-full justify-center text-xs">Post Contract Sub-Ledger & GL</ActionButton></div>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    placeholder="Advance Base Amount SAR (VAT applied from system settings)"
+                    value={cblForm.amount}
+                    onChange={(e) => {
+                      setCblForm({ ...cblForm, amount: e.target.value });
+                      setCblIdempotencyKey(`cbl-adv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+                    }}
+                    className="col-span-2 px-3 py-2 border rounded-lg bg-white"
+                    required
+                  />
+                  <input
+                    placeholder="Advance Payment Reference / Notes"
+                    value={cblForm.notes}
+                    onChange={(e) => {
+                      setCblForm({ ...cblForm, notes: e.target.value });
+                      setCblIdempotencyKey(`cbl-adv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+                    }}
+                    className="col-span-2 px-3 py-2 border rounded-lg bg-white"
+                  />
+                  <div className="col-span-2">
+                    <ActionButton
+                      type="submit"
+                      variant="primary"
+                      disabled={submittingCbl || !canEditReconciliation}
+                      className="w-full justify-center text-xs"
+                    >
+                      {submittingCbl ? "Submitting Advance..." : "Record Advance Payment (For Approval)"}
+                    </ActionButton>
+                  </div>
                 </form>
 
                 <div className="space-y-2 max-h-64 overflow-y-auto">
-                  {contractLedger.map((item) => (
-                    <div key={item.id} className="p-2.5 bg-slate-50 rounded-xl border text-xs flex justify-between items-center">
-                      <div>
-                        <div className="font-bold"><span className="font-mono text-brand-purple">{item.code}</span> • {item.entryType}</div>
-                        <div className="text-[11px] font-mono text-slate-600">
-                          Amt: {formatSAR(item.amount)} {item.vatAmount > 0 ? `+ VAT ${formatSAR(item.vatAmount)}` : ""} {item.retentionHeld > 0 ? `• Retention Held: ${formatSAR(item.retentionHeld)} (${item.retentionPct}%)` : ""}
+                  {contractLedger.map((item) => {
+                    const isPendingAdvance = item.entryType === "ADVANCE_PAYMENT" && item.status === "PENDING_APPROVAL";
+                    return (
+                      <div key={item.id} className="p-2.5 bg-slate-50 rounded-xl border text-xs flex justify-between items-center gap-2">
+                        <div className="min-w-0">
+                          <div className="font-bold">
+                            <span className="font-mono text-brand-purple">{item.code}</span> • {item.entryType}
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-600">
+                            Amt: {formatSAR(item.amount)} {item.vatAmount > 0 ? `+ VAT ${formatSAR(item.vatAmount)}` : ""}{" "}
+                            {item.retentionHeld > 0 ? `• Retention Held: ${formatSAR(item.retentionHeld)} (${item.retentionPct}%)` : ""}
+                          </div>
+                          {item.approvedBy && (
+                            <div className="text-[10px] text-slate-500">Approved by {item.approvedBy}</div>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {isPendingAdvance && canApproveReconciliation && (
+                            <ActionButton
+                              type="button"
+                              variant="primary"
+                              disabled={approvingCblId === item.id}
+                              onClick={() => {
+                                setApprovingCblId(item.id);
+                                handleAction(async () => {
+                                  try {
+                                    const res = await axios.post(`/api/treasury/contract-billing/${item.id}/approve`, {});
+                                    return `Approved & posted advance ${res.data.record.code} (GL: ${res.data.journalEntry?.code}).`;
+                                  } finally {
+                                    setApprovingCblId(null);
+                                  }
+                                });
+                              }}
+                              className="text-[11px] px-2.5 py-1"
+                            >
+                              {approvingCblId === item.id ? "Posting..." : "Approve & Post GL"}
+                            </ActionButton>
+                          )}
+                          <StatusBadge status={item.status} variant={isPendingAdvance ? "warning" : "success"} />
                         </div>
                       </div>
-                      <StatusBadge status={item.status} variant="success" />
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>

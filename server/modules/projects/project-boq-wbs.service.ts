@@ -425,7 +425,8 @@ export async function generateIpcFromBoq(
       {
         requestType: "PROGRESS_BILLING",
         cumulativeWorkVal: certifiedCumulative,
-        retentionRate: body.retentionRate !== undefined ? Number(body.retentionRate) : 10,
+        ...(body.retentionRate !== undefined ? { retentionRate: Number(body.retentionRate) } : {}),
+        ...(body.retentionOverrideReason !== undefined ? { retentionOverrideReason: body.retentionOverrideReason } : {}),
         advanceDeducted: body.advanceDeducted !== undefined ? Number(body.advanceDeducted) : 0,
         description:
           body.description ||

@@ -74,6 +74,9 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
     0
   );
 
+  const defaultRetentionRate = Number(project.defaultRetentionRate ?? 10);
+  const canOverrideRetention = hasPermission(role, "projects", "approve") || hasPermission(role, "finance", "approve");
+
   const [formData, setFormData] = useState({
     milestoneId: "",
     stageId: "",
@@ -82,11 +85,13 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
     progressPercent: "",
     description: "",
     cumulativeWorkVal: "",
-    retentionRate: "10.0",
+    retentionRate: String(defaultRetentionRate),
+    retentionOverrideReason: "",
     advanceDeducted: "0",
   });
 
-  const retRateNum = formData.retentionRate === "" ? 10 : Number(formData.retentionRate);
+  const retRateNum = formData.retentionRate === "" ? defaultRetentionRate : Number(formData.retentionRate);
+  const isRetentionOverridden = Math.abs(retRateNum - defaultRetentionRate) > 1e-6;
   const advanceDeducted = parseFloat(formData.advanceDeducted) || 0;
 
   const handleGenerateBoqIpc = async () => {
@@ -98,6 +103,9 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
         headers: { "Content-Type": "application/json", "Idempotency-Key": crypto.randomUUID() },
         body: JSON.stringify({
           retentionRate: retRateNum,
+          ...(isRetentionOverridden && formData.retentionOverrideReason.trim()
+            ? { retentionOverrideReason: formData.retentionOverrideReason.trim() }
+            : {}),
           advanceDeducted,
         }),
       });
@@ -159,6 +167,9 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
           body: JSON.stringify({
             cumulativeWorkVal: cumValNum,
             retentionRate: retRateNum,
+            ...(isRetentionOverridden && formData.retentionOverrideReason.trim()
+              ? { retentionOverrideReason: formData.retentionOverrideReason.trim() }
+              : {}),
             advanceDeducted,
             milestoneId: formData.milestoneId || undefined,
             stageId: formData.stageId || undefined,
@@ -200,7 +211,8 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
         progressPercent: "",
         description: "",
         cumulativeWorkVal: "",
-        retentionRate: "10.0",
+        retentionRate: String(defaultRetentionRate),
+        retentionOverrideReason: "",
         advanceDeducted: "0",
       });
       onUpdate();
@@ -395,20 +407,42 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1">Retention Deduction Rate (%)</label>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Retention Deduction Rate (%) <span className="font-normal text-slate-400">(Default: {defaultRetentionRate}%)</span>
+                  </label>
                   <input
                     type="number"
                     step="0.5"
                     min="0"
                     max="100"
-                    readOnly={!hasPermission(role,"projects","approve")}
-                    placeholder="10.0"
+                    readOnly={!canOverrideRetention}
+                    placeholder={String(defaultRetentionRate)}
                     value={formData.retentionRate}
                     onChange={(e) => setFormData({ ...formData, retentionRate: e.target.value })}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple"
+                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-xs font-mono font-medium text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-purple/20 focus:border-brand-purple read-only:bg-slate-100 read-only:text-slate-600"
                   />
-                  <span className="text-[11px] text-slate-400 mt-0.5 block">{hasPermission(role,"projects","approve") ? "Confirm the contractual rate with Finance" : "Changing the 10% rate requires a project approver."}</span>
+                  <span className="text-[11px] text-slate-400 mt-0.5 block">
+                    {canOverrideRetention
+                      ? `Default contractual rate is ${defaultRetentionRate}%. Overrides are audited and require second-person approval.`
+                      : `Locked at project default (${defaultRetentionRate}%). Changing retention requires Project or Finance approval authority.`}
+                  </span>
                 </div>
+
+                {canOverrideRetention && isRetentionOverridden && (
+                  <div className="md:col-span-2">
+                    <label className="block text-xs font-bold text-amber-800 mb-1">
+                      Retention Override Reason (Default {defaultRetentionRate}% → {retRateNum}%)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={500}
+                      placeholder="Document contractual addendum or executive authorization for retention change..."
+                      value={formData.retentionOverrideReason}
+                      onChange={(e) => setFormData({ ...formData, retentionOverrideReason: e.target.value })}
+                      className="w-full px-3 py-2 bg-amber-50/40 border border-amber-300 rounded-lg text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-300"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Advance Payment Recovery (SAR)</label>
@@ -686,9 +720,23 @@ export default function BillingTab({ project, onUpdate }: { project: any; onUpda
                                   <span>SAR {Number(r.currentWorkVal || r.amount).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                                 </div>
                                 <div className="flex justify-between text-amber-700">
-                                  <span>Less: Retention ({Number(r.retentionRate ?? 10)}%):</span>
+                                  <span>
+                                    Less: Retention ({Number(r.retentionRate ?? 10)}%):
+                                    {r.retentionDefaultRate !== null &&
+                                      r.retentionDefaultRate !== undefined &&
+                                      Math.abs(Number(r.retentionRate) - Number(r.retentionDefaultRate)) > 1e-6 && (
+                                        <span className="ml-1.5 text-[10px] font-semibold text-amber-900">
+                                          [Override from {Number(r.retentionDefaultRate)}%]
+                                        </span>
+                                      )}
+                                  </span>
                                   <span>- SAR {Number(r.retentionDeducted || 0).toLocaleString(undefined, { minimumFractionDigits: 2 })}</span>
                                 </div>
+                                {r.retentionOverrideReason && (
+                                  <div className="text-[10px] text-amber-800 italic">
+                                    Override reason: {r.retentionOverrideReason}
+                                  </div>
+                                )}
                                 {Number(r.advanceDeducted || 0) > 0 && (
                                   <div className="flex justify-between text-purple-700">
                                     <span>Less: Advance Payment Recovery:</span>

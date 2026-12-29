@@ -57,8 +57,10 @@ it('PostgreSQL receipts replay one identity and roll stock back on journal failu
 it(`${process.env.NATIVE_TEST_POSTGRES_URL?'Native':'Embedded (not native)'} PostgreSQL prevents concurrent retention over-release across two OS processes`,async()=>{
  const client=await db.client.create({data:{code:'RECON-PG-C',name:'Retention fixture'}});
  const contract=await db.contract.create({data:{code:'RECON-PG-CON',title:'Retention fixture',clientId:client.id,value:10000,status:'ACTIVE'}});
- const held=await request(0,'/treasury/contract-billing',{contractId:contract.id,entryType:'IPC_PROGRESS',amount:1000,retentionPct:10});expect(held.status,JSON.stringify(held)).toBe(201);
- const releases=await Promise.all([0,1].map(i=>request(i,'/treasury/contract-billing',{contractId:contract.id,entryType:'RETENTION_RELEASE',amount:75})));
+ const blocked=await request(0,'/treasury/contract-billing',{contractId:contract.id,entryType:'IPC_PROGRESS',amount:1000,retentionPct:10});expect(blocked.status).toBe(409);expect(blocked.data.code).toBe('USE_PROJECT_CLAIMS');
+ const legacyReason='Projectless contract concurrent retention serialization test';
+ const held=await request(0,'/treasury/contract-billing',{contractId:contract.id,entryType:'IPC_PROGRESS',amount:1000,retentionPct:10,legacyReason});expect(held.status,JSON.stringify(held)).toBe(201);
+ const releases=await Promise.all([0,1].map(i=>request(i,'/treasury/contract-billing',{contractId:contract.id,entryType:'RETENTION_RELEASE',amount:75,legacyReason})));
  expect(releases.map(r=>r.status).sort(),JSON.stringify(releases)).toEqual([201,400]);
  expect(releases.find(r=>r.status===400)?.data.code).toBe('RETENTION_RELEASE_EXCEEDS_HELD');
  const total=await db.contractBillingLedger.aggregate({where:{contractId:contract.id,entryType:'RETENTION_RELEASE'},_sum:{amount:true}});expect(total._sum.amount).toBe(75);

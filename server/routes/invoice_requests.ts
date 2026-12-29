@@ -115,9 +115,19 @@ const router = express.Router();
       const settings = await getSystemSettings();
       const configuredVatRate = Number(settings.vatRate ?? 0.15);
 
+      const hasRetentionOverride = Boolean(
+        current.retentionOverriddenById ||
+          (current.retentionDefaultRate !== null &&
+            current.retentionDefaultRate !== undefined &&
+            Math.abs(Number(current.retentionRate) - Number(current.retentionDefaultRate)) > 1e-6)
+      );
+
       const safeUpdateData: Record<string, any> = {};
       if (validation.data.status !== undefined) safeUpdateData.status = validation.data.status;
-      if(validation.data.status === "APPROVED")safeUpdateData.approvedById=user.id;
+      if (validation.data.status === "APPROVED") {
+        safeUpdateData.approvedById = user.id;
+        if (hasRetentionOverride) safeUpdateData.retentionOverrideApprovedById = user.id;
+      }
       if (validation.data.description !== undefined) safeUpdateData.description = validation.data.description;
 
       const result = await withSerializableTransaction(async (tx) => {
@@ -232,7 +242,11 @@ const router = express.Router();
         "UPDATE",
         "InvoiceRequest",
         result.id,
-        `Updated Invoice Request ${result.code}`,
+        `Updated Invoice Request ${result.code}${
+          validation.data.status === "APPROVED" && hasRetentionOverride
+            ? ` (Approved retention override: default ${current.retentionDefaultRate ?? 10}% -> ${current.retentionRate}%${current.retentionOverrideReason ? `, reason: ${current.retentionOverrideReason}` : ""})`
+            : ""
+        }`,
         user || role
       );
       
@@ -289,11 +303,22 @@ const router = express.Router();
       const settings = await getSystemSettings();
       const vatRate = Number(settings.vatRate ?? 0.15);
 
+      const hasRetentionOverride = Boolean(
+        current.retentionOverriddenById ||
+          (current.retentionDefaultRate !== null &&
+            current.retentionDefaultRate !== undefined &&
+            Math.abs(Number(current.retentionRate) - Number(current.retentionDefaultRate)) > 1e-6)
+      );
+
       const { updated, readyRecord, idempotent } = await withSerializableTransaction(async (tx) => {
         await assertProjectClaimApproval(tx,req.params.id,user);
-      const claim = await tx.invoiceRequest.updateMany({
+        const claim = await tx.invoiceRequest.updateMany({
           where: { id: req.params.id, status: "PENDING" },
-          data: { status: "APPROVED", approvedById: user.id }
+          data: {
+            status: "APPROVED",
+            approvedById: user.id,
+            ...(hasRetentionOverride ? { retentionOverrideApprovedById: user.id } : {}),
+          }
         });
 
         if (claim.count === 0) {
@@ -378,7 +403,11 @@ const router = express.Router();
           "approve",
           "InvoiceRequest",
           current.id,
-          `Approved Invoice Request ${current.code}. Generated Invoice Ready ${newReadyRecord.code}.`,
+          `Approved Invoice Request ${current.code}. Generated Invoice Ready ${newReadyRecord.code}.${
+            hasRetentionOverride
+              ? ` (Approved retention override: default ${current.retentionDefaultRate ?? 10}% -> ${current.retentionRate}%${current.retentionOverrideReason ? `, reason: ${current.retentionOverrideReason}` : ""})`
+              : ""
+          }`,
           user || role,
           tx
         );

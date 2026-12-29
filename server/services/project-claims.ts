@@ -1,5 +1,6 @@
 import { grossWorkTotal } from './project-claim-totals';
 import {hasRetentionSettlement} from './project-financial-close';
+import { getAvailableRetention, resolveClaimRetentionPolicy } from './contract-retention';
 import crypto from 'node:crypto';
 import { withSerializableTransaction, generateCode, logAudit, hasPermission } from '../utils';
 import { finiteNumber, lockProject, projectFault, roundMoney, terminalProject } from './project-controls';
@@ -39,6 +40,7 @@ export async function createProjectClaimInTransaction(db:any,projectId:string,bo
     if (!['PROGRESS_BILLING', 'PROGRESS', 'MILESTONE_COMPLETION', 'ADVANCE_PAYMENT', 'RETENTION_RELEASE', 'MANUAL'].includes(type)) throw projectFault('Unknown claim kind.');
     const description = String(body.description || 'Project billing request').trim().slice(0, 4000);
     let data: any = { projectId, requestedById: actor.id, requestFingerprint: fingerprint, description, requestType: type, milestoneId: body.milestoneId || null, stageId: body.stageId || null, status: 'PENDING' };
+    let retentionOverrideLog: { defaultRate: number; rate: number; reason: string | null } | null = null;
     if (ipc) {
       const cumulative = roundMoney(finiteNumber(body.cumulativeWorkVal, 'cumulativeWorkVal'));
       if (records.some((r: any) => r.requestType === 'PROGRESS_BILLING' && r.status === 'PENDING')) throw projectFault('Review the pending cumulative claim before submitting its successor.', 409);
@@ -48,23 +50,49 @@ export async function createProjectClaimInTransaction(db:any,projectId:string,bo
       if (project.contractValue <= 0 || cumulative > project.contractValue + 0.001) throw projectFault('Cumulative work exceeds the authorized project value. Approve a variation first.', 400, 'IPC_EXCEEDS_CONTRACT_VALUE');
       const mixed = records.filter((r: any) => ['PROGRESS', 'MANUAL', 'MILESTONE_COMPLETION', 'QUANTITY'].includes(r.requestType));
       if (mixed.length) throw projectFault('Reconcile existing non-cumulative work claims before using cumulative billing.', 409);
-      const rate = finiteNumber(body.retentionRate ?? 10, 'retentionRate', 100);
-      if (rate !== 10 && !hasPermission(actor.role, 'projects', 'approve')) throw projectFault('Retention rate deviations require project approval authority.', 403);
+      const retentionPolicy = await resolveClaimRetentionPolicy(db, projectId, body, actor);
+      const rate = retentionPolicy.retentionRate;
       const advance = roundMoney(finiteNumber(body.advanceDeducted ?? 0, 'advanceDeducted'));
       const availableAdvance = roundMoney(records.filter((r: any) => r.requestType === 'ADVANCE_PAYMENT' && ['APPROVED', 'INVOICED'].includes(r.status)).reduce((s: number, r: any) => s + r.amount, 0) - records.reduce((s: number, r: any) => s + Number(r.advanceDeducted || 0), 0));
       if (advance > Math.max(0, availableAdvance) + 0.001) throw projectFault('Advance recovery exceeds the remaining approved advance.');
       const current = roundMoney(cumulative - previous), retention = roundMoney(current * rate / 100), net = roundMoney(current - retention - advance);
       if (net <= 0) throw projectFault('Net payable must be positive after deductions.');
       const progress = body.progressPercent === undefined || body.progressPercent === '' ? roundMoney(cumulative / project.contractValue * 100) : finiteNumber(body.progressPercent, 'progressPercent', 100);
-      data = { ...data, amount: net, cumulativeWorkVal: cumulative, previousWorkVal: previous, currentWorkVal: current, retentionRate: rate, retentionDeducted: retention, advanceDeducted: advance, netPayable: net, progressPercent: progress };
+      data = {
+        ...data,
+        amount: net,
+        cumulativeWorkVal: cumulative,
+        previousWorkVal: previous,
+        currentWorkVal: current,
+        retentionRate: rate,
+        retentionDefaultRate: retentionPolicy.defaultRetentionRate,
+        retentionOverrideReason: retentionPolicy.overrideReason,
+        retentionOverriddenById: retentionPolicy.overriddenById,
+        retentionDeducted: retention,
+        advanceDeducted: advance,
+        netPayable: net,
+        progressPercent: progress,
+      };
+      if (retentionPolicy.isOverride) {
+        retentionOverrideLog = {
+          defaultRate: retentionPolicy.defaultRetentionRate,
+          rate,
+          reason: retentionPolicy.overrideReason,
+        };
+      }
     } else {
       const amount = roundMoney(finiteNumber(body.amount, 'amount'));
       if (amount <= 0) throw projectFault('Claim amount must be positive.');
       const used = records.filter((r: any) => r.requestType === type).reduce((s: number, r: any) => s + r.amount, 0);
       if (type === 'RETENTION_RELEASE') {
-        const held = records.filter((r: any) => ['APPROVED', 'INVOICED'].includes(r.status)).reduce((s: number, r: any) => s + Number(r.retentionDeducted || 0), 0);
-        if (amount + used > held + 0.001) throw projectFault('Release exceeds certified retention remaining.');
-        await requireRetentionCloseout(db,projectId);
+        if (project.contractId) {
+          await db.contract.updateMany({ where: { id: project.contractId }, data: { updatedAt: new Date() } });
+        }
+        await requireRetentionCloseout(db, projectId);
+        const retentionSummary = await getAvailableRetention(db, { projectId, contractId: project.contractId });
+        if (amount > retentionSummary.available + 0.001) {
+          throw projectFault('Release exceeds certified retention remaining.', 400, 'RETENTION_RELEASE_EXCEEDS_HELD');
+        }
       } else if (type === 'ADVANCE_PAYMENT') {
         if (project.contractValue <= 0 || amount + used > project.contractValue + 0.001) throw projectFault('Advance exceeds authorized project value.');
       } else {
@@ -87,6 +115,16 @@ export async function createProjectClaimInTransaction(db:any,projectId:string,bo
     await logAudit('create', 'InvoiceRequest', record.id, `Created ${record.code}: ${description}`, actor, db);
     await logAudit('CREATE', 'Project', projectId, `Created billing request ${record.code}.`, actor, db);
     await logAudit('CLAIM_FINGERPRINT', 'InvoiceRequest', record.id, fingerprint, actor, db);
+    if (retentionOverrideLog) {
+      await logAudit(
+        'RETENTION_OVERRIDE',
+        'InvoiceRequest',
+        record.id,
+        `Overrode retention rate on ${record.code} from default ${retentionOverrideLog.defaultRate}% to ${retentionOverrideLog.rate}%${retentionOverrideLog.reason ? ` (Reason: ${retentionOverrideLog.reason})` : ''}`,
+        actor,
+        db
+      );
+    }
     return record;
 }
 
@@ -111,6 +149,7 @@ export async function assertProjectClaimApproval(db: any, id: string, actor: any
   const p = await lockProject(db, r.projectId, false);
   if(p.status === 'ARCHIVED' && !(r.requestType==='RETENTION_RELEASE' && await hasRetentionSettlement(db,p.id))) throw projectFault('Archived project records are read-only.',409);
   if (r.requestedById && r.requestedById === actor.id) throw projectFault('Separation of duties: Requester cannot approve their own billing request.', 403);
+  if (r.retentionOverriddenById && r.retentionOverriddenById === actor.id) throw projectFault('Separation of duties: The user who overrode the retention rate cannot approve this claim.', 403);
   if (r.status !== 'PENDING') return;
   const numeric = ['amount', 'cumulativeWorkVal', 'previousWorkVal', 'currentWorkVal', 'retentionRate', 'retentionDeducted', 'advanceDeducted', 'netPayable'];
   for (const k of numeric) if (r[k] !== null && r[k] !== undefined) finiteNumber(r[k], k, k === 'retentionRate' ? 100 : undefined);
@@ -119,10 +158,14 @@ export async function assertProjectClaimApproval(db: any, id: string, actor: any
   if(Number(r.advanceDeducted||0)>Math.max(0,advanceRemaining)+0.001)throw projectFault('Advance recovery no longer matches the remaining approved advance.',409);
   if(r.requestType==='ADVANCE_PAYMENT'&&(p.contractValue<=0||r.amount+related.filter((x:any)=>x.requestType==='ADVANCE_PAYMENT').reduce((n:number,x:any)=>n+x.amount,0)>p.contractValue+0.001))throw projectFault('Advance exceeds current project value.',409);
   if(r.requestType==='RETENTION_RELEASE'){
-    const held=related.filter((x:any)=>['APPROVED','INVOICED'].includes(x.status)).reduce((n:number,x:any)=>n+Number(x.retentionDeducted||0),0);
-    const released=related.filter((x:any)=>x.requestType==='RETENTION_RELEASE').reduce((n:number,x:any)=>n+x.amount,0);
-    if(r.amount+released>held+0.001)throw projectFault('Release no longer matches certified retention remaining.',409);
+    if (p.contractId) {
+      await db.contract.updateMany({ where: { id: p.contractId }, data: { updatedAt: new Date() } });
+    }
     await requireRetentionCloseout(db,p.id);
+    const retentionSummary = await getAvailableRetention(db, { projectId: p.id, contractId: p.contractId, excludeClaimId: r.id });
+    if (r.amount > retentionSummary.available + 0.001) {
+      throw projectFault('Release no longer matches certified retention remaining.', 409, 'RETENTION_RELEASE_EXCEEDS_HELD');
+    }
   }
   if (Number(r.cumulativeWorkVal) > 0) {
     if (r.requestType !== 'PROGRESS_BILLING') throw projectFault('Reconcile this legacy claim before approval.', 409);
