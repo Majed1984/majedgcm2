@@ -10,6 +10,7 @@ import {
 import { lockProject, projectFault, validDate } from "../../services/project-controls";
 
 import { DAY_NAMES, type DurationBasis, detectDependencyCycle, parseCalendarSpec, parsePredecessorSpecDetailed, parsePredecessorSpec, simulateScheduleNetwork } from "./project-network";
+import { accountingToday } from "../../lib/accounting-date";
 export * from "./project-network";
 
 export function splitDelimitedLine(line: string, delimiter: "," | "\t"): string[] {
@@ -561,7 +562,7 @@ export async function getPlanningWorkspace(db: any, projectId: string) {
       const hasInProgress = activities.some((a: any) => a.actualStartDate && !a.actualFinishDate);
       simulation = simulateScheduleNetwork({
         activities, dependencies, calendar: calSpec, projectStartDate: project.startDate,
-        statusDate: hasInProgress ? new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10) : undefined,
+        statusDate: hasInProgress ? accountingToday() : undefined,
       });
     } catch (err:any) {
       if (err?.code !== "SCHEDULE_CYCLE_DETECTED") throw err;
@@ -622,7 +623,7 @@ export async function createOrApproveBaseline(
     const calendarId = pending ? pending.calendarId : body.calendarId;
     const cal = calendarId ? calendars.find((c:any)=>c.id===calendarId) : calendars.find((c:any)=>c.isDefault) || calendars[0];
     if (calendarId && !cal) throw projectFault("Calendar not found on this project.",404);
-    const statusDate = pending?.statusDate || validDate(body.statusDate || null,"statusDate") || new Date(Date.now()+10800000).toISOString().slice(0,10);
+    const statusDate = pending?.statusDate || validDate(body.statusDate || null,"statusDate") || accountingToday();
     const calSpec = parseCalendarSpec(cal, "CALENDAR_DAYS");
     const sim = simulateScheduleNetwork({ activities, dependencies, calendar: calSpec, projectStartDate: project.startDate, statusDate });
     // Include network edits that leave the projected finish unchanged. Timestamp precision

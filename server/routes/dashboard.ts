@@ -8,6 +8,12 @@ import jwt from "jsonwebtoken";
 import { prisma, generateCode, hasPermission, validateApprover, shouldMask, maskValue, maskEntity, logAudit, getDocumentDownloadUrl, createInvoiceReadyRecord, checkTransition, RfqUpdateSchema, ProposalUpdateSchema, ContractUpdateSchema, ROLES, PERMISSIONS , sendNotification, notifyApproverRoles, ai, Type, getSystemSettings, roundHalala, canAccessExecutiveDashboard, isSameActor } from "../utils";
 import { sanitizeAuditLogsForRole } from "./audit";
 import { APPROVAL_ROUTING_MATRIX, HIGH_VALUE_PO_SOD_THRESHOLD, resolveProposalPendingApproval, type ResponsibleApprover } from "../../src/lib/approvalRouting";
+import {
+  accountingMonthRange,
+  accountingPeriod,
+  accountingTrailingMonths,
+  accountingYearRange,
+} from "../lib/accounting-date";
 
 const router = express.Router();
 
@@ -906,7 +912,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       let totalAvailableHours = 0;
       if (canViewManpower) {
         const activeWorkers = await prisma.worker.count({ where: { personnelDomain: "MANPOWER_WORKER", status: "ACTIVE" } });
-        const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+        const currentMonthStart = accountingMonthRange(now).start;
         const tsThisMonth = await prisma.groupTimesheet.aggregate({
           where: { period_start: { gte: currentMonthStart } },
           _sum: { total_regular_hours: true, total_overtime_hours: true }
@@ -1005,12 +1011,11 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       if (!canViewFinance || maskFinance || maskProcurement || maskPayroll) {
         financeOverview = [];
       } else {
-        const twelveMonthsAgo = new Date(now.getFullYear(), now.getMonth() - 11, 1);
+        const trailingMonths = accountingTrailingMonths(12, now);
+        const twelveMonthsAgo = trailingMonths[0].start;
         const monthsMap = new Map();
-        for (let i = 0; i < 12; i++) {
-          const d = new Date(now.getFullYear(), now.getMonth() - 11 + i, 1);
-          const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-          monthsMap.set(key, { name: format(d, "MMM"), Income: 0, Expenses: 0, sortKey: key });
+        for (const m of trailingMonths) {
+          monthsMap.set(m.period, { name: m.shortMonth, Income: 0, Expenses: 0, sortKey: m.period });
         }
 
         const payments = await prisma.payment.findMany({
@@ -1020,7 +1025,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           take: 5000,
         });
         payments.forEach(p => {
-          const key = `${p.paymentDate.getFullYear()}-${String(p.paymentDate.getMonth() + 1).padStart(2, '0')}`;
+          const key = accountingPeriod(p.paymentDate);
           if (monthsMap.has(key)) {
             monthsMap.get(key).Income = roundHalala(monthsMap.get(key).Income + p.amount);
           }
@@ -1033,7 +1038,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           take: 5000,
         });
         approvedBills.forEach(vb => {
-          const key = `${vb.createdAt.getFullYear()}-${String(vb.createdAt.getMonth() + 1).padStart(2, '0')}`;
+          const key = accountingPeriod(vb.createdAt);
           if (monthsMap.has(key)) {
             monthsMap.get(key).Expenses = roundHalala(monthsMap.get(key).Expenses + vb.totalAmount);
           }
@@ -1046,7 +1051,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           take: 5000,
         });
         usages.forEach(u => {
-          const key = `${u.date.getFullYear()}-${String(u.date.getMonth() + 1).padStart(2, '0')}`;
+          const key = accountingPeriod(u.date);
           if (monthsMap.has(key)) {
             monthsMap.get(key).Expenses = roundHalala(monthsMap.get(key).Expenses + u.cost);
           }
@@ -1059,7 +1064,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
           take: 5000,
         });
         payslips.forEach(p => {
-          const key = `${p.createdAt.getFullYear()}-${String(p.createdAt.getMonth() + 1).padStart(2, '0')}`;
+          const key = accountingPeriod(p.createdAt);
           if (monthsMap.has(key)) {
             monthsMap.get(key).Expenses = roundHalala(monthsMap.get(key).Expenses + p.netSalary);
           }
@@ -1362,7 +1367,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       }
 
       // Total Income YTD
-      const startOfYear = new Date(new Date().getFullYear(), 0, 1);
+      const startOfYear = accountingYearRange().start;
       let totalIncomeYtdRaw = 0;
       if (canViewFinance) {
         const paymentsAgg = await prisma.payment.aggregate({
@@ -1626,7 +1631,7 @@ async function peopleWorkflowQueue(role: string, actor: any) {
       // 2. Query actual real counts/data from database concurrently
       const now = new Date();
       const oneWeekAgo = new Date(now.getTime() - 7 * 86400000);
-      const startOfYear = new Date(now.getFullYear(), 0, 1);
+      const startOfYear = accountingYearRange(now).start;
       const canViewDocs = hasPermission(role, "documents", "view");
 
       const [

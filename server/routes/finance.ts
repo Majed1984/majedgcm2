@@ -24,70 +24,15 @@ import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { generateInvoiceHtml } from "../lib/templates/invoicePdfTemplate";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import { postJournalEntry } from "../services/journal-posting";
+import {
+  accountingDate,
+  accountingDayRange,
+  accountingToday,
+  accountingYear,
+  isPureDateString,
+} from "../lib/accounting-date";
 
 const router = express.Router();
-
-// Approve one external bank settlement. The processor reference is the retry key.
-router.post("/pos-settlements/approve", async (req, res) => {
-  const actor = (req as any).user;
-  if (!actor?.id || !hasPermission(actor.role, "finance", "approve")) return res.sendStatus(403);
-  const { amount, bankAccountId, reference } = req.body || {};
-  if (typeof reference !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{4,99}$/.test(reference) ||
-      typeof bankAccountId !== "string" || !bankAccountId ||
-      !Number.isFinite(amount) || amount <= 0 || !Number.isSafeInteger(Math.round(amount*100)) || roundHalala(amount) !== amount)
-    return res.status(400).json({ error: "Supply a bank, processor reference and positive settlement amount in SAR." });
-  const referenceId = reference.toUpperCase();
-  const conflict = (message: string) => Object.assign(new Error(message), { httpStatus: 409 });
-  try {
-    const entry = await withSerializableTransaction(async tx => {
-      const referenceType = "POS_SETTLEMENT";
-      const description = `POS settlement ${referenceId} to bank ${bankAccountId}`;
-      const existing = await tx.journalEntry.findUnique({
-        where: { referenceType_referenceId: { referenceType, referenceId } }
-      });
-      if (existing) {
-        if (existing.description !== description || existing.totalDebit !== amount || existing.status !== "POSTED")
-          throw conflict("Processor reference already used for a different settlement.");
-        return existing;
-      }
-      const now = new Date();
-      await AccountingAutomationService.assertAccountingPeriodOpen(now, tx);
-      const bank = await tx.bankAccount.findUnique({ where: { id: bankAccountId }, include: { glAccount: true } });
-      const clearing = await tx.account.findUnique({ where: { code: "1025" } });
-      const gl = bank?.glAccount;
-      if (!bank?.isActive || !gl?.isActive || gl.type !== "ASSET" || !clearing?.isActive ||
-          clearing.id === gl.id || [bank, gl, clearing].some(row => row.currency !== "SAR"))
-        throw conflict("An active SAR bank and distinct clearing account are required.");
-      const reserved = await tx.account.updateMany({
-        where: { id: clearing.id, balance: { gte: amount } }, data: { balance: { decrement: amount } }
-      });
-      if (reserved.count !== 1) throw conflict("Settlement exceeds the available clearing balance.");
-      const posted = await postJournalEntry(tx, {
-        code: await AccountingAutomationService.generateJvCode("JV-POS-SET", tx),
-        referenceType,
-        referenceId,
-        entryDate: now,
-        description,
-        lines: [
-          { accountId: gl.id, debit: amount, credit: 0 },
-          { accountId: clearing.id, debit: 0, credit: amount },
-        ],
-        actor,
-        auditAction: "APPROVE",
-        auditDetails: description,
-        updateAccountBalances: false,
-      });
-      await tx.account.update({ where: { id: gl.id }, data: { balance: { increment: amount } } });
-      await tx.bankAccount.update({ where: { id: bank.id }, data: { currentBalance: { increment: amount } } });
-      return posted;
-    });
-    res.json(entry);
-  } catch (e: any) {
-    if ([409,423].includes(e.httpStatus)) return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message }));
-    if (e.code === "P2002") return res.sendStatus(409);
-    sendServerError(res, req, e, "Unable to post settlement");
-  }
-});
 
 // A symbol keeps the original exception out of serialized issuance outcomes.
 const submissionFailure = Symbol("submissionFailure");
@@ -808,7 +753,7 @@ router.get("/export", async (req, res) => {
     for (const inv of invoices) {
       const sign = String(inv.invoiceTypeCode || "388") === "381" ? -1 : 1;
       const effectiveDate = inv.zatcaSubmittedAt || inv.createdAt;
-      const date = effectiveDate.toISOString().split("T")[0];
+      const date = accountingDate(effectiveDate);
       const invNumber = inv.code;
       const customer = `"${(inv.client?.name || "").replace(/"/g, '""')}"`;
       const rawNet = Number(inv.amount || 0);
@@ -826,7 +771,7 @@ router.get("/export", async (req, res) => {
     const csvData = csvRows.join("\n");
 
     res.setHeader("Content-Type", "text/csv");
-    res.setHeader("Content-Disposition", `attachment; filename="finance_export_${new Date().toISOString().split("T")[0]}.csv"`);
+    res.setHeader("Content-Disposition", `attachment; filename="finance_export_${accountingToday()}.csv"`);
     return res.send(csvData);
   } catch (e: any) {
     console.error(e);
@@ -1299,7 +1244,7 @@ router.post("/invoices", async (req, res) => {
     const totalVat = roundHalala(normalizedLines.reduce((s, l) => roundHalala(s + l.taxAmount), 0));
     const totalGross = roundHalala(parsedAmount + totalVat);
 
-    const year = new Date().getFullYear();
+    const year = accountingYear();
     const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
     const code = req.body.code || `INV-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
@@ -1546,7 +1491,7 @@ router.post("/invoices/from-timesheet/:id", async (req, res) => {
 
     const settings = await getSystemSettings();
     const vatRate = Number(settings.vatRate ?? 0.15);
-    const periodLabel = `${new Date(ts.period_start).toISOString().split("T")[0]} to ${new Date(ts.period_end).toISOString().split("T")[0]}`;
+    const periodLabel = `${accountingDate(ts.period_start)} to ${accountingDate(ts.period_end)}`;
 
     const result = await withSerializableTransaction(async (tx) => {
       const existingInv = await tx.financeInvoice.findFirst({
@@ -1676,7 +1621,7 @@ router.post("/invoices/from-timesheet/:id", async (req, res) => {
       const totalVat = roundHalala(consolidatedLines.reduce((s, l) => roundHalala(s + l.taxAmount), 0));
       const totalGross = roundHalala(subtotal + totalVat);
 
-      const year = new Date().getFullYear();
+      const year = accountingYear();
       const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
       const code = `INV-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
@@ -2062,7 +2007,7 @@ async function handleCreateAdjustmentNote(
       }
 
       const prefix = noteTypeCode === "381" ? "CN" : "DN";
-      const noteCode = `${prefix}-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+      const noteCode = `${prefix}-${accountingYear()}-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
 
       const note = await tx.financeInvoice.create({
         data: {
@@ -2447,18 +2392,16 @@ router.post("/invoices/:id/payments", async (req, res) => {
       }
 
       const paymentDate = givenDate ?? new Date();
-      const endOfTodayUtc = new Date();
-      endOfTodayUtc.setUTCHours(23, 59, 59, 999);
-      if (paymentDate.getTime() > endOfTodayUtc.getTime()) {
+      const endOfTodayAccounting = accountingDayRange(new Date()).end;
+      if (paymentDate.getTime() > endOfTodayAccounting.getTime()) {
         throw Object.assign(
           new Error("Payment date cannot be in the future."),
           { httpStatus: 400, code: "FUTURE_PAYMENT_DATE" }
         );
       }
       const invoiceRefDate = new Date(inv.zatcaSubmittedAt ?? inv.createdAt);
-      const startOfInvoiceDayUtc = new Date(invoiceRefDate);
-      startOfInvoiceDayUtc.setUTCHours(0, 0, 0, 0);
-      if (paymentDate.getTime() < startOfInvoiceDayUtc.getTime()) {
+      const startOfInvoiceDayAccounting = accountingDayRange(invoiceRefDate).start;
+      if (paymentDate.getTime() < startOfInvoiceDayAccounting.getTime()) {
         throw Object.assign(
           new Error("Payment date cannot precede the invoice date."),
           { httpStatus: 400, code: "PAYMENT_BEFORE_INVOICE_DATE" }
@@ -2485,7 +2428,7 @@ router.post("/invoices/:id/payments", async (req, res) => {
 
       await AccountingAutomationService.assertAccountingPeriodOpen(paymentDate, tx);
 
-      const year = paymentDate.getFullYear();
+      const year = accountingYear(paymentDate);
       const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
       const code = `PAYM-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
@@ -3131,15 +3074,27 @@ router.post("/journal-entries/:id/reverse", async (req, res) => {
 // --- Official General Ledger Financial Statements (Trial Balance, P&L, Balance Sheet, Cash Flow, VAT/Zakat) ---
 
 function parseStatementDateRange(query: any): { startDate: Date | null; endDate: Date | null } {
-  const startDate = query.startDate ? new Date(String(query.startDate)) : null;
-  const endDate = query.endDate ? new Date(String(query.endDate)) : null;
-  if (endDate && !Number.isNaN(endDate.getTime())) {
-    endDate.setUTCHours(23, 59, 59, 999);
+  const rawStart = query.startDate ? String(query.startDate).trim() : "";
+  const rawEnd = query.endDate ? String(query.endDate).trim() : "";
+  let startDate: Date | null = null;
+  let endDate: Date | null = null;
+  if (rawStart) {
+    if (isPureDateString(rawStart)) {
+      try { startDate = accountingDayRange(rawStart).start; } catch { startDate = null; }
+    } else {
+      const parsed = new Date(rawStart);
+      startDate = !Number.isNaN(parsed.getTime()) ? parsed : null;
+    }
   }
-  return {
-    startDate: startDate && !Number.isNaN(startDate.getTime()) ? startDate : null,
-    endDate: endDate && !Number.isNaN(endDate.getTime()) ? endDate : null,
-  };
+  if (rawEnd) {
+    if (isPureDateString(rawEnd)) {
+      try { endDate = accountingDayRange(rawEnd).end; } catch { endDate = null; }
+    } else {
+      const parsed = new Date(rawEnd);
+      endDate = !Number.isNaN(parsed.getTime()) ? parsed : null;
+    }
+  }
+  return { startDate, endDate };
 }
 
 router.get("/statements/trial-balance", async (req, res) => {

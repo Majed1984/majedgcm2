@@ -11,16 +11,12 @@ import { projectOperation } from "../../services/project-operation";
 import { AccountingAutomationService } from "../../services/accounting-automation.service";
 import { postJournalEntry } from "../../services/journal-posting";
 import { computeProjectCostControlLedger } from "./project-cost-control.service";
+import { accountingMonthAnchor, accountingPeriod } from "../../lib/accounting-date";
 
 /**
  * Wave P5: Subcontractor Management (Agreements, IPCs, Sub-Retention 2160, Backcharges)
  * & Monthly IFRS 15 / Percentage-of-Completion (PoC) WIP Revenue Recognition (1270 / 2155).
  */
-
-/** Current moment shifted to Saudi time (UTC+3); read it with the UTC getters / toISOString. */
-function saudiNow(): Date {
-  return new Date(Date.now() + 3 * 60 * 60 * 1000);
-}
 
 async function getOrCreateGlAccount(
   tx: any,
@@ -214,7 +210,7 @@ export async function createSubcontractIpc(
   if (shouldMask(actor?.role, "projects")) {
     throw projectFault("Subcontractor IPC submission is restricted for this role.", 403);
   }
-  const periodLabel = String(body.periodLabel || new Date().toISOString().slice(0, 7)).trim();
+  const periodLabel = String(body.periodLabel || accountingPeriod()).trim();
   const cumulativeWorkVal = finiteNumber(body.cumulativeWorkVal ?? 0, "cumulativeWorkVal");
   if (cumulativeWorkVal <= 0) throw projectFault("cumulativeWorkVal must be greater than zero.", 400);
   const advanceDeducted = finiteNumber(body.advanceDeducted ?? 0, "advanceDeducted");
@@ -596,11 +592,12 @@ export async function waiveSubcontractBackcharge(
  * Wave P5: Monthly IFRS 15 / Percentage-of-Completion (PoC) WIP Revenue Recognition
  */
 export async function runProjectWipRecognition(projectId: string, body: any, actor: any) {
-  const periodMonth = String(body.periodMonth || saudiNow().toISOString().slice(0, 7)).trim();
+  const currentAccountingPeriod = accountingPeriod();
+  const periodMonth = String(body.periodMonth || currentAccountingPeriod).trim();
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(periodMonth)) {
     throw projectFault("periodMonth must be in YYYY-MM format.", 400);
   }
-  if (periodMonth > saudiNow().toISOString().slice(0, 7)) {
+  if (periodMonth > currentAccountingPeriod) {
     throw projectFault("periodMonth cannot be later than the current month.", 400);
   }
   const overrideUsed = body.overrideProgressPct !== undefined && body.overrideProgressPct !== "";
@@ -608,7 +605,7 @@ export async function runProjectWipRecognition(projectId: string, body: any, act
   if (overrideUsed && (typeof body.overrideReason !== "string" || overrideReason.length < 10)) {
     throw projectFault("overrideReason (at least 10 characters) is required when overrideProgressPct is used.", 400);
   }
-  const entryDate = new Date(`${periodMonth}-28T12:00:00Z`);
+  const entryDate = accountingMonthAnchor(periodMonth, 28);
 
   return withSerializableTransaction(async (tx) => {
     const project = await lockProject(tx, projectId, false);

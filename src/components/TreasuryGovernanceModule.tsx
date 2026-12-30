@@ -1,7 +1,7 @@
 import {getAuthenticatedRole as sessionRoleValue} from "../lib/authUtils";
 import { hasPermission, shouldMask } from "../lib/erp-engines";
 import { exportCsvSafe } from "../lib/csvExport";
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
 import { runWithConcurrency } from "../lib/clientRequestCache";
 import {
@@ -42,6 +42,14 @@ const formatSAR = (val: unknown) => {
   return `SAR ${num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 };
 
+const makeIdempotencyKey = (prefix: string) => {
+  const rand =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  return `${prefix}-${rand}`;
+};
+
 export default function TreasuryGovernanceModule() {
   const role = sessionRoleValue() || "Viewer";
   const isFinanceMasked = shouldMask(role, "finance_totals");
@@ -80,7 +88,21 @@ export default function TreasuryGovernanceModule() {
   const [budgetForm, setBudgetForm] = useState({ fiscalYearId: "", accountId: "", annualAmount: "500000", notes: "" });
   const [taxForm, setTaxForm] = useState({ code: "WHT-5", name: "Withholding Tax 5% (Technical Services)", taxType: "WHT", rate: "0.05", zatcaCategory: "", glAccountCode: "2050" });
   const [cblForm, setCblForm] = useState({ contractId: "", bankAccountId: "", amount: "100000", notes: "" });
-  const [cblIdempotencyKey, setCblIdempotencyKey] = useState(() => `cbl-adv-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
+  const [cblIdempotencyKey, setCblIdempotencyKey] = useState(() => makeIdempotencyKey("cbl-adv"));
+  const [pdcIdempotencyKey, setPdcIdempotencyKey] = useState(() => makeIdempotencyKey("pdc"));
+  const [codIdempotencyKey, setCodIdempotencyKey] = useState(() => makeIdempotencyKey("cod"));
+  const [adjIdempotencyKey, setAdjIdempotencyKey] = useState(() => makeIdempotencyKey("adj"));
+  const [fxIdempotencyKey, setFxIdempotencyKey] = useState(() => makeIdempotencyKey("fx"));
+  const actionKeysRef = useRef<Record<string, string>>({});
+  const getActionKey = (slot: string) => {
+    if (!actionKeysRef.current[slot]) {
+      actionKeysRef.current[slot] = makeIdempotencyKey(slot);
+    }
+    return actionKeysRef.current[slot];
+  };
+  const clearActionKey = (slot: string) => {
+    delete actionKeysRef.current[slot];
+  };
   const [submittingCbl, setSubmittingCbl] = useState(false);
   const [approvingCblId, setApprovingCblId] = useState<string | null>(null);
   const [codSettleFees, setCodSettleFees] = useState<Record<string, string>>({});
@@ -374,7 +396,13 @@ export default function TreasuryGovernanceModule() {
                           disabled={!canApproveReconciliation}
                           title={canApproveReconciliation ? "" : "Finance approval permission required"}
                           onClick={() => handleAction(async () => {
-                            const res = await axios.post(`/api/treasury/reconciliations/${r.id}/finalize`, {});
+                            const slot = `recon-fin-${r.id}`;
+                            const res = await axios.post(
+                              `/api/treasury/reconciliations/${r.id}/finalize`,
+                              {},
+                              { headers: { "Idempotency-Key": getActionKey(slot) } }
+                            );
+                            clearActionKey(slot);
                             return `Finalized ${r.code}${res.data.journalEntry ? ` with GL ${res.data.journalEntry.code}` : ""}.`;
                           })}
                           className="px-2.5 py-1.5 bg-emerald-600 text-white rounded-lg text-[11px] font-bold hover:bg-emerald-700 cursor-pointer shrink-0"
@@ -398,9 +426,14 @@ export default function TreasuryGovernanceModule() {
                 onSubmit={(e) => {
                   e.preventDefault();
                   handleAction(async () => {
-                    const res = await axios.post("/api/treasury/pdcs", { ...pdcForm, amount: Number(pdcForm.amount) });
+                    const res = await axios.post(
+                      "/api/treasury/pdcs",
+                      { ...pdcForm, amount: Number(pdcForm.amount) },
+                      { headers: { "Idempotency-Key": pdcIdempotencyKey } }
+                    );
                     setPdcForm((f) => ({ ...f, chequeNumber: "", partyName: "" }));
-                    return `Registered ${res.data.pdc.direction} PDC ${res.data.pdc.code} (GL: ${res.data.journalEntry.code}).`;
+                    setPdcIdempotencyKey(makeIdempotencyKey("pdc"));
+                    return `Registered ${res.data.pdc.direction} PDC ${res.data.pdc.code} (GL: ${res.data.journalEntry?.code || "Pending clearance"}).`;
                   });
                 }}
                 className="bg-white rounded-xl border border-brand-border p-5 space-y-3 h-fit text-xs"
@@ -408,16 +441,16 @@ export default function TreasuryGovernanceModule() {
                 <h3 className="text-sm font-bold uppercase flex items-center gap-2">
                   <FileCheck size={16} className="text-brand-purple" /> Register Post-Dated Cheque
                 </h3>
-                <select value={pdcForm.direction} onChange={(e) => setPdcForm({ ...pdcForm, direction: e.target.value })} className="w-full px-3 py-2 border rounded-xl bg-slate-50">
+                <select value={pdcForm.direction} onChange={(e) => { setPdcForm({ ...pdcForm, direction: e.target.value }); setPdcIdempotencyKey(makeIdempotencyKey("pdc")); }} className="w-full px-3 py-2 border rounded-xl bg-slate-50">
                   <option value="RECEIVABLE">Customer PDC Receivable (Dr 1120 / Cr 1200)</option>
                   <option value="PAYABLE">Vendor PDC Payable (Dr 2010 / Cr 2120)</option>
                 </select>
-                <input placeholder="Cheque Number" value={pdcForm.chequeNumber} onChange={(e) => setPdcForm({ ...pdcForm, chequeNumber: e.target.value })} className="w-full px-3 py-2 border rounded-xl" required />
-                <input placeholder="Drawer / Drawee Bank" value={pdcForm.bankName} onChange={(e) => setPdcForm({ ...pdcForm, bankName: e.target.value })} className="w-full px-3 py-2 border rounded-xl" required />
-                <input placeholder="Customer / Vendor Name" value={pdcForm.partyName} onChange={(e) => setPdcForm({ ...pdcForm, partyName: e.target.value })} className="w-full px-3 py-2 border rounded-xl" required />
-                <input type="number" step="0.01" placeholder="Amount SAR" value={pdcForm.amount} onChange={(e) => setPdcForm({ ...pdcForm, amount: e.target.value })} className="w-full px-3 py-2 border rounded-xl" required />
-                <input type="date" value={pdcForm.maturityDate} onChange={(e) => setPdcForm({ ...pdcForm, maturityDate: e.target.value })} className="w-full px-3 py-2 border rounded-xl" required />
-                <select value={pdcForm.bankAccountId} onChange={(e) => setPdcForm({ ...pdcForm, bankAccountId: e.target.value })} className="w-full px-3 py-2 border rounded-xl bg-slate-50">
+                <input placeholder="Cheque Number" value={pdcForm.chequeNumber} onChange={(e) => { setPdcForm({ ...pdcForm, chequeNumber: e.target.value }); setPdcIdempotencyKey(makeIdempotencyKey("pdc")); }} className="w-full px-3 py-2 border rounded-xl" required />
+                <input placeholder="Drawer / Drawee Bank" value={pdcForm.bankName} onChange={(e) => { setPdcForm({ ...pdcForm, bankName: e.target.value }); setPdcIdempotencyKey(makeIdempotencyKey("pdc")); }} className="w-full px-3 py-2 border rounded-xl" required />
+                <input placeholder="Customer / Vendor Name" value={pdcForm.partyName} onChange={(e) => { setPdcForm({ ...pdcForm, partyName: e.target.value }); setPdcIdempotencyKey(makeIdempotencyKey("pdc")); }} className="w-full px-3 py-2 border rounded-xl" required />
+                <input type="number" step="0.01" placeholder="Amount SAR" value={pdcForm.amount} onChange={(e) => { setPdcForm({ ...pdcForm, amount: e.target.value }); setPdcIdempotencyKey(makeIdempotencyKey("pdc")); }} className="w-full px-3 py-2 border rounded-xl" required />
+                <input type="date" value={pdcForm.maturityDate} onChange={(e) => { setPdcForm({ ...pdcForm, maturityDate: e.target.value }); setPdcIdempotencyKey(makeIdempotencyKey("pdc")); }} className="w-full px-3 py-2 border rounded-xl" required />
+                <select value={pdcForm.bankAccountId} onChange={(e) => { setPdcForm({ ...pdcForm, bankAccountId: e.target.value }); setPdcIdempotencyKey(makeIdempotencyKey("pdc")); }} className="w-full px-3 py-2 border rounded-xl bg-slate-50">
                   <option value="">Clearing Bank Account (optional)</option>
                   {banks.map((b) => <option key={b.id} value={b.id}>{b.code} — {b.bankName}</option>)}
                 </select>
@@ -477,8 +510,8 @@ export default function TreasuryGovernanceModule() {
                           <td className="p-3 text-right space-x-1">
                             {!["CLEARED", "BOUNCED", "CANCELLED"].includes(p.status) && (
                               <>
-                                <button onClick={() => handleAction(async () => { const r = await axios.put(`/api/treasury/pdcs/${p.id}/transition`, { status: "CLEARED" }); return `PDC ${p.code} cleared (${r.data.journalEntry?.code}).`; })} className="px-2 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-[11px] font-bold cursor-pointer">Clear</button>
-                                <button onClick={() => handleAction(async () => { const r = await axios.put(`/api/treasury/pdcs/${p.id}/transition`, { status: "BOUNCED" }); return `PDC ${p.code} marked BOUNCED & reversed (${r.data.journalEntry?.code}).`; })} className="px-2 py-1 bg-red-50 text-red-700 border border-red-200 rounded-lg text-[11px] font-bold cursor-pointer">Bounce</button>
+                                <button onClick={() => handleAction(async () => { const slot = `pdc-clear-${p.id}`; const r = await axios.put(`/api/treasury/pdcs/${p.id}/transition`, { status: "CLEARED" }, { headers: { "Idempotency-Key": getActionKey(slot) } }); clearActionKey(slot); return `PDC ${p.code} cleared (${r.data.journalEntry?.code}).`; })} className="px-2 py-1 bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg text-[11px] font-bold cursor-pointer">Clear</button>
+                                <button onClick={() => handleAction(async () => { const slot = `pdc-bounce-${p.id}`; const r = await axios.put(`/api/treasury/pdcs/${p.id}/transition`, { status: "BOUNCED" }, { headers: { "Idempotency-Key": getActionKey(slot) } }); clearActionKey(slot); return `PDC ${p.code} marked BOUNCED & reversed (${r.data.journalEntry?.code || "No GL"}).`; })} className="px-2 py-1 bg-red-50 text-red-700 border border-red-200 rounded-lg text-[11px] font-bold cursor-pointer">Bounce</button>
                               </>
                             )}
                           </td>
@@ -528,17 +561,22 @@ export default function TreasuryGovernanceModule() {
                   onSubmit={(e) => {
                     e.preventDefault();
                     handleAction(async () => {
-                      const res = await axios.post("/api/treasury/cod", { ...codForm, codAmount: Number(codForm.codAmount) });
+                      const res = await axios.post(
+                        "/api/treasury/cod",
+                        { ...codForm, codAmount: Number(codForm.codAmount) },
+                        { headers: { "Idempotency-Key": codIdempotencyKey } }
+                      );
                       setCodForm((f) => ({ ...f, customerName: "", trackingNumber: "" }));
+                      setCodIdempotencyKey(makeIdempotencyKey("cod"));
                       return `Registered COD shipment ${res.data.code}.`;
                     });
                   }}
                   className="grid grid-cols-2 gap-2 p-3 bg-slate-50 rounded-xl border text-xs"
                 >
-                  <input placeholder="Customer Name" value={codForm.customerName} onChange={(e) => setCodForm({ ...codForm, customerName: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" required />
-                  <input placeholder="Courier (SMSA / Aramex)" value={codForm.courierName} onChange={(e) => setCodForm({ ...codForm, courierName: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" required />
-                  <input placeholder="AWB / Tracking #" value={codForm.trackingNumber} onChange={(e) => setCodForm({ ...codForm, trackingNumber: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" />
-                  <input type="number" step="0.01" placeholder="COD Amount SAR" value={codForm.codAmount} onChange={(e) => setCodForm({ ...codForm, codAmount: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" required />
+                  <input placeholder="Customer Name" value={codForm.customerName} onChange={(e) => { setCodForm({ ...codForm, customerName: e.target.value }); setCodIdempotencyKey(makeIdempotencyKey("cod")); }} className="px-3 py-2 border rounded-lg bg-white" required />
+                  <input placeholder="Courier (SMSA / Aramex)" value={codForm.courierName} onChange={(e) => { setCodForm({ ...codForm, courierName: e.target.value }); setCodIdempotencyKey(makeIdempotencyKey("cod")); }} className="px-3 py-2 border rounded-lg bg-white" required />
+                  <input placeholder="AWB / Tracking #" value={codForm.trackingNumber} onChange={(e) => { setCodForm({ ...codForm, trackingNumber: e.target.value }); setCodIdempotencyKey(makeIdempotencyKey("cod")); }} className="px-3 py-2 border rounded-lg bg-white" />
+                  <input type="number" step="0.01" placeholder="COD Amount SAR" value={codForm.codAmount} onChange={(e) => { setCodForm({ ...codForm, codAmount: e.target.value }); setCodIdempotencyKey(makeIdempotencyKey("cod")); }} className="px-3 py-2 border rounded-lg bg-white" required />
                   <div className="col-span-2"><ActionButton type="submit" variant="primary" className="w-full justify-center text-xs">Register COD Dispatch</ActionButton></div>
                 </form>
 
@@ -551,7 +589,7 @@ export default function TreasuryGovernanceModule() {
                       </div>
                       <div className="flex items-center gap-1.5">
                         {c.status === "PENDING_COLLECTION" && (
-                          <button onClick={() => handleAction(async () => { const r = await axios.put(`/api/treasury/cod/${c.id}/collect`, {}); return `COD ${c.code} collected (${r.data.journalEntry?.code}).`; })} className="px-2 py-1 bg-blue-600 text-white rounded-lg text-[11px] font-bold cursor-pointer">Mark Collected</button>
+                          <button onClick={() => handleAction(async () => { const slot = `cod-collect-${c.id}`; const r = await axios.put(`/api/treasury/cod/${c.id}/collect`, {}, { headers: { "Idempotency-Key": getActionKey(slot) } }); clearActionKey(slot); return `COD ${c.code} collected (${r.data.journalEntry?.code}).`; })} className="px-2 py-1 bg-blue-600 text-white rounded-lg text-[11px] font-bold cursor-pointer">Mark Collected</button>
                         )}
                         {c.status === "COLLECTED_BY_COURIER" && (
                           <div className="flex items-center gap-1">
@@ -569,10 +607,16 @@ export default function TreasuryGovernanceModule() {
                               onClick={() =>
                                 handleAction(async () => {
                                   const fee = Math.max(0, Number(codSettleFees[c.id] ?? 0) || 0);
-                                  const r = await axios.put(`/api/treasury/cod/${c.id}/settle`, {
-                                    bankAccountId: banks[0]?.id,
-                                    courierFee: fee,
-                                  });
+                                  const slot = `cod-settle-${c.id}-${fee.toFixed(2)}`;
+                                  const r = await axios.put(
+                                    `/api/treasury/cod/${c.id}/settle`,
+                                    {
+                                      bankAccountId: banks[0]?.id,
+                                      courierFee: fee,
+                                    },
+                                    { headers: { "Idempotency-Key": getActionKey(slot) } }
+                                  );
+                                  clearActionKey(slot);
                                   return `COD ${c.code} settled to bank (${r.data.journalEntry?.code}).`;
                                 })
                               }
@@ -620,25 +664,30 @@ export default function TreasuryGovernanceModule() {
                   onSubmit={(e) => {
                     e.preventDefault();
                     handleAction(async () => {
-                      const res = await axios.post("/api/treasury/adjustments", { ...adjForm, bankAccountId:adjForm.adjustmentType==="CUSTOMER_REFUND"?adjForm.bankAccountId:undefined,amount: Number(adjForm.amount) });
+                      const res = await axios.post(
+                        "/api/treasury/adjustments",
+                        { ...adjForm, bankAccountId:adjForm.adjustmentType==="CUSTOMER_REFUND"?adjForm.bankAccountId:undefined,amount: Number(adjForm.amount) },
+                        { headers: { "Idempotency-Key": adjIdempotencyKey } }
+                      );
                       setAdjForm((f) => ({ ...f, partyName: "", reason: "" }));
+                      setAdjIdempotencyKey(makeIdempotencyKey("adj"));
                       if (res.data.adjustment.status==="PENDING") return "Refund submitted for independent approval.";
                       return `Posted ${res.data.adjustment.adjustmentType} ${res.data.adjustment.code} (GL: ${res.data.journalEntry?.code}).`;
                     });
                   }}
                   className="grid grid-cols-2 gap-2 p-3 bg-slate-50 rounded-xl border text-xs"
                 >
-                  <select value={adjForm.adjustmentType} onChange={(e) => setAdjForm({ ...adjForm, adjustmentType: e.target.value })} className="col-span-2 px-3 py-2 border rounded-lg bg-white">
+                  <select value={adjForm.adjustmentType} onChange={(e) => { setAdjForm({ ...adjForm, adjustmentType: e.target.value }); setAdjIdempotencyKey(makeIdempotencyKey("adj")); }} className="col-span-2 px-3 py-2 border rounded-lg bg-white">
                     <option value="CUSTOMER_REFUND">Customer Refund (Dr 1200 AR / Cr 1010 Cash)</option>
                     <option value="VENDOR_ADJUSTMENT">Vendor Debit Adjustment / Rebate (Dr 2010 AP / Cr 5010 COGS)</option>
                   </select>
                   {adjForm.adjustmentType==="CUSTOMER_REFUND" ? <>
-                    <input aria-label="Issued invoice code" placeholder="Issued invoice code" required value={adjForm.invoiceCode} onChange={e=>setAdjForm({...adjForm,invoiceCode:e.target.value})} className="border rounded-lg p-2" />
-                    <select aria-label="Refund bank" required value={adjForm.bankAccountId} onChange={e=>setAdjForm({...adjForm,bankAccountId:e.target.value})} className="border rounded-lg p-2">
+                    <input aria-label="Issued invoice code" placeholder="Issued invoice code" required value={adjForm.invoiceCode} onChange={e=>{ setAdjForm({...adjForm,invoiceCode:e.target.value}); setAdjIdempotencyKey(makeIdempotencyKey("adj")); }} className="border rounded-lg p-2" />
+                    <select aria-label="Refund bank" required value={adjForm.bankAccountId} onChange={e=>{ setAdjForm({...adjForm,bankAccountId:e.target.value}); setAdjIdempotencyKey(makeIdempotencyKey("adj")); }} className="border rounded-lg p-2">
                       <option value="">Select refund bank</option>{banks.filter(b=>b.isActive).map(b=><option key={b.id} value={b.id}>{b.code} · {b.bankName}</option>)}
-                    </select></> : <input placeholder="Vendor Name" value={adjForm.partyName} onChange={(e) => setAdjForm({ ...adjForm, partyName: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" required />}
-                  <input type="number" step="0.01" placeholder="Amount SAR" value={adjForm.amount} onChange={(e) => setAdjForm({ ...adjForm, amount: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" required />
-                  <input placeholder="Reason / Memo" value={adjForm.reason} onChange={(e) => setAdjForm({ ...adjForm, reason: e.target.value })} className="col-span-2 px-3 py-2 border rounded-lg bg-white" required />
+                    </select></> : <input placeholder="Vendor Name" value={adjForm.partyName} onChange={(e) => { setAdjForm({ ...adjForm, partyName: e.target.value }); setAdjIdempotencyKey(makeIdempotencyKey("adj")); }} className="px-3 py-2 border rounded-lg bg-white" required />}
+                  <input type="number" step="0.01" placeholder="Amount SAR" value={adjForm.amount} onChange={(e) => { setAdjForm({ ...adjForm, amount: e.target.value }); setAdjIdempotencyKey(makeIdempotencyKey("adj")); }} className="px-3 py-2 border rounded-lg bg-white" required />
+                  <input placeholder="Reason / Memo" value={adjForm.reason} onChange={(e) => { setAdjForm({ ...adjForm, reason: e.target.value }); setAdjIdempotencyKey(makeIdempotencyKey("adj")); }} className="col-span-2 px-3 py-2 border rounded-lg bg-white" required />
                   <div className="col-span-2"><ActionButton type="submit" variant="primary" className="w-full justify-center text-xs">{adjForm.adjustmentType==="CUSTOMER_REFUND" ? "Submit refund for review" : "Post Voucher & GL Entry"}</ActionButton></div>
                 </form>
 
@@ -650,7 +699,9 @@ export default function TreasuryGovernanceModule() {
                         <div className="text-[11px] text-slate-600">{a.adjustmentType} · {a.status} — {a.reason}</div>
                         {a.status==="PENDING" && canApproveReconciliation && ["approve","reject"].map(decision=>
                           <button type="button" key={decision} className="border rounded px-2 py-1 capitalize me-2" onClick={()=>handleAction(async()=>{
-                            await axios.post(`/api/treasury/adjustments/${a.id}/${decision}`);
+                            const slot = `adj-review-${a.id}-${decision}`;
+                            await axios.post(`/api/treasury/adjustments/${a.id}/${decision}`, {}, { headers: { "Idempotency-Key": getActionKey(slot) } });
+                            clearActionKey(slot);
                             return "Refund decision recorded.";
                           })}>{decision}</button>)}
                       </div>
@@ -703,27 +754,32 @@ export default function TreasuryGovernanceModule() {
                   onSubmit={(e) => {
                     e.preventDefault();
                     handleAction(async () => {
-                      const res = await axios.post("/api/treasury/fx/settle", {
-                        ...fxForm,
-                        foreignAmount: Number(fxForm.foreignAmount),
-                        bookingRate: Number(fxForm.bookingRate),
-                        settlementRate: Number(fxForm.settlementRate),
-                      });
+                      const res = await axios.post(
+                        "/api/treasury/fx/settle",
+                        {
+                          ...fxForm,
+                          foreignAmount: Number(fxForm.foreignAmount),
+                          bookingRate: Number(fxForm.bookingRate),
+                          settlementRate: Number(fxForm.settlementRate),
+                        },
+                        { headers: { "Idempotency-Key": fxIdempotencyKey } }
+                      );
+                      setFxIdempotencyKey(makeIdempotencyKey("fx"));
                       const gl = res.data.fxSettlement.fxGainLossSar;
                       return `Posted FX Settlement ${res.data.fxSettlement.code} (${gl >= 0 ? "Gain" : "Loss"} ${formatSAR(Math.abs(gl))}, JV: ${res.data.journalEntry?.code}).`;
                     });
                   }}
                   className="grid grid-cols-2 gap-2 p-3 bg-slate-50 rounded-xl border text-xs"
                 >
-                  <select value={fxForm.direction} onChange={(e) => setFxForm({ ...fxForm, direction: e.target.value })} className="px-3 py-2 border rounded-lg bg-white">
+                  <select value={fxForm.direction} onChange={(e) => { setFxForm({ ...fxForm, direction: e.target.value }); setFxIdempotencyKey(makeIdempotencyKey("fx")); }} className="px-3 py-2 border rounded-lg bg-white">
                     <option value="RECEIVABLE">FX Customer Receipt</option>
                     <option value="PAYABLE">FX Vendor Payment</option>
                   </select>
-                  <input placeholder="Party Name" value={fxForm.partyName} onChange={(e) => setFxForm({ ...fxForm, partyName: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" required />
-                  <input placeholder="Currency (USD/EUR)" value={fxForm.currencyCode} onChange={(e) => setFxForm({ ...fxForm, currencyCode: e.target.value.toUpperCase() })} className="px-3 py-2 border rounded-lg bg-white font-mono" required />
-                  <input type="number" step="0.01" placeholder="Foreign Amount" value={fxForm.foreignAmount} onChange={(e) => setFxForm({ ...fxForm, foreignAmount: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" required />
-                  <input type="number" step="0.0001" placeholder="Booking Rate" value={fxForm.bookingRate} onChange={(e) => setFxForm({ ...fxForm, bookingRate: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" required />
-                  <input type="number" step="0.0001" placeholder="Settlement Rate" value={fxForm.settlementRate} onChange={(e) => setFxForm({ ...fxForm, settlementRate: e.target.value })} className="px-3 py-2 border rounded-lg bg-white" required />
+                  <input placeholder="Party Name" value={fxForm.partyName} onChange={(e) => { setFxForm({ ...fxForm, partyName: e.target.value }); setFxIdempotencyKey(makeIdempotencyKey("fx")); }} className="px-3 py-2 border rounded-lg bg-white" required />
+                  <input placeholder="Currency (USD/EUR)" value={fxForm.currencyCode} onChange={(e) => { setFxForm({ ...fxForm, currencyCode: e.target.value.toUpperCase() }); setFxIdempotencyKey(makeIdempotencyKey("fx")); }} className="px-3 py-2 border rounded-lg bg-white font-mono" required />
+                  <input type="number" step="0.01" placeholder="Foreign Amount" value={fxForm.foreignAmount} onChange={(e) => { setFxForm({ ...fxForm, foreignAmount: e.target.value }); setFxIdempotencyKey(makeIdempotencyKey("fx")); }} className="px-3 py-2 border rounded-lg bg-white" required />
+                  <input type="number" step="0.0001" placeholder="Booking Rate" value={fxForm.bookingRate} onChange={(e) => { setFxForm({ ...fxForm, bookingRate: e.target.value }); setFxIdempotencyKey(makeIdempotencyKey("fx")); }} className="px-3 py-2 border rounded-lg bg-white" required />
+                  <input type="number" step="0.0001" placeholder="Settlement Rate" value={fxForm.settlementRate} onChange={(e) => { setFxForm({ ...fxForm, settlementRate: e.target.value }); setFxIdempotencyKey(makeIdempotencyKey("fx")); }} className="px-3 py-2 border rounded-lg bg-white" required />
                   <div className="col-span-2"><ActionButton type="submit" variant="primary" className="w-full justify-center text-xs">Post FX Settlement & Realized Gain/Loss GL</ActionButton></div>
                 </form>
 
@@ -1042,8 +1098,14 @@ export default function TreasuryGovernanceModule() {
                               onClick={() => {
                                 setApprovingCblId(item.id);
                                 handleAction(async () => {
+                                  const slot = `cbl-approve-${item.id}`;
                                   try {
-                                    const res = await axios.post(`/api/treasury/contract-billing/${item.id}/approve`, {});
+                                    const res = await axios.post(
+                                      `/api/treasury/contract-billing/${item.id}/approve`,
+                                      {},
+                                      { headers: { "Idempotency-Key": getActionKey(slot) } }
+                                    );
+                                    clearActionKey(slot);
                                     return `Approved & posted advance ${res.data.record.code} (GL: ${res.data.journalEntry?.code}).`;
                                   } finally {
                                     setApprovingCblId(null);

@@ -1,10 +1,11 @@
 import { format } from "date-fns";
 import { generateCode, logAudit, escapeHtml, withSerializableTransaction, roundHalala } from "../../utils";
 import { lockProject, projectFault, validDate } from "../../services/project-controls";
+import { accountingToday } from "../../lib/accounting-date";
 
-/** Today's calendar date (YYYY-MM-DD) in Saudi time (UTC+3). */
+/** Today's calendar date (YYYY-MM-DD) in ACCOUNTING_TIMEZONE (default Asia/Riyadh). */
 function saudiToday(): string {
-  return new Date(Date.now() + 3 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  return accountingToday();
 }
 
 /** Add whole months to a YYYY-MM-DD date, clamping to the last day of the target month. */

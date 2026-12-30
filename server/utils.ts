@@ -19,6 +19,7 @@ import fs from "fs";
 import crypto from "crypto";
 import { prisma } from "./db";
 import { normalizeEmail, resolveLoginUserIdentity } from "./lib/email-identity";
+import { accountingDayRange, accountingYear, isPureDateString } from "./lib/accounting-date";
 import { GoogleGenAI, Type } from "@google/genai";
 import { format } from "date-fns";
 import { 
@@ -545,7 +546,7 @@ export async function sendNotification(
 ): Promise<boolean> {
   try {
     const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
-    const code = `NOTIF-${new Date().getFullYear()}-${Date.now().toString().slice(-4)}-${uniqueSuffix}`;
+    const code = `NOTIF-${accountingYear()}-${Date.now().toString().slice(-4)}-${uniqueSuffix}`;
     await prisma.notification.create({
       data: {
         code,
@@ -1434,21 +1435,36 @@ export function parseBoundedDateRange(
   let endDate: Date | null = null;
 
   if (rawFrom !== undefined && String(rawFrom).trim() !== "") {
-    const parsed = new Date(String(rawFrom));
-    if (Number.isNaN(parsed.getTime())) {
-      return { startDate: null, endDate: null, error: "Invalid startDate parameter." };
+    const trimmedFrom = String(rawFrom).trim();
+    if (isPureDateString(trimmedFrom)) {
+      try {
+        startDate = accountingDayRange(trimmedFrom).start;
+      } catch {
+        return { startDate: null, endDate: null, error: "Invalid startDate parameter." };
+      }
+    } else {
+      const parsed = new Date(trimmedFrom);
+      if (Number.isNaN(parsed.getTime())) {
+        return { startDate: null, endDate: null, error: "Invalid startDate parameter." };
+      }
+      startDate = parsed;
     }
-    startDate = parsed;
   }
   if (rawTo !== undefined && String(rawTo).trim() !== "") {
-    const parsed = new Date(String(rawTo));
-    if (Number.isNaN(parsed.getTime())) {
-      return { startDate: null, endDate: null, error: "Invalid endDate parameter." };
+    const trimmedTo = String(rawTo).trim();
+    if (isPureDateString(trimmedTo)) {
+      try {
+        endDate = accountingDayRange(trimmedTo).end;
+      } catch {
+        return { startDate: null, endDate: null, error: "Invalid endDate parameter." };
+      }
+    } else {
+      const parsed = new Date(trimmedTo);
+      if (Number.isNaN(parsed.getTime())) {
+        return { startDate: null, endDate: null, error: "Invalid endDate parameter." };
+      }
+      endDate = parsed;
     }
-    if (/^\d{4}-\d{2}-\d{2}$/.test(String(rawTo).trim())) {
-      parsed.setHours(23, 59, 59, 999);
-    }
-    endDate = parsed;
   }
 
   if (options.requireRange && (!startDate || !endDate)) {

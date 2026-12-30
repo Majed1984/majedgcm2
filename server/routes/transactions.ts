@@ -2,6 +2,7 @@ import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import {catalogueError} from "../services/quotation-catalogue";
 import crypto from "node:crypto";
 import express from "express";
+import { accountingYear } from "../lib/accounting-date";
 import {
   prisma,
   hasPermission,
@@ -266,7 +267,7 @@ router.post("/", async (req, res) => {
   }
 
   try {
-    const year = new Date().getFullYear();
+    const year = accountingYear();
     const count = await prisma.transactionHeader.count();
     const randomSuffix = Math.floor(100 + Math.random() * 900);
     let code = `TRN-${year}-${String(count + 1).padStart(4, "0")}`;

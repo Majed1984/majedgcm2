@@ -15,6 +15,7 @@ import {projectOperation} from '../../services/project-operation';
 import { prisma, roundHalala, getSystemSettings, withSerializableTransaction, logAudit } from "../../utils";
 import { AccountingAutomationService } from "../../services/accounting-automation.service";
 import { postJournalEntry } from "../../services/journal-posting";
+import { accountingYear } from "../../lib/accounting-date";
 
 export interface PoItemMatchInput {
   id: string;
@@ -416,7 +417,7 @@ export class ThreeWayMatchingService {
 
     const settings = await getSystemSettings();
     const vatRate = Number(settings.vatRate ?? 0.15);
-    const year = new Date().getFullYear();
+    const year = accountingYear();
 
     return await withSerializableTransaction(async (tx) => {
       const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();

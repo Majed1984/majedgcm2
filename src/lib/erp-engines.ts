@@ -60,17 +60,31 @@ const CANONICAL_RECORD_TYPE: Record<string, string> = {
   ADJ: "StockAdjustment"
 };
 
+function getAccountingYearNow(): number {
+  const tz =
+    (typeof process !== "undefined" && process?.env?.ACCOUNTING_TIMEZONE?.trim()) ||
+    "Asia/Riyadh";
+  try {
+    const part = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric" }).format(new Date());
+    const parsed = Number(part);
+    if (Number.isInteger(parsed)) return parsed;
+  } catch {
+    // Fallback if runtime lacks ICU data for custom TZ
+  }
+  return new Date().getFullYear();
+}
+
 export async function generateCode(recordType: string, _module: string, branchCode?: string, client?: any): Promise<string> {
   const canonicalType = CANONICAL_RECORD_TYPE[recordType] || recordType;
   const db = client || await getDb();
   if (!db) {
     const fallbackSeq = Math.floor(100000 + Math.random() * 900000);
     const prefix = PREFIX_MAP[canonicalType] || canonicalType.slice(0, 3).toUpperCase();
-    const year = new Date().getFullYear();
+    const year = getAccountingYearNow();
     return branchCode ? `${prefix}-${branchCode}-${year}-${fallbackSeq}` : `${prefix}-${year}-${fallbackSeq}`;
   }
   const prefix = PREFIX_MAP[canonicalType] || canonicalType.slice(0, 3).toUpperCase();
-  const year = new Date().getFullYear();
+  const year = getAccountingYearNow();
 
   let code = "";
   try {
@@ -439,7 +453,7 @@ export async function logAudit(
   const db = txClient || (await getDb());
   if (!db) return;
 
-  const year = new Date().getFullYear();
+  const year = getAccountingYearNow();
   const formattedUser = formatAuditUser(user);
   const fullDetails = `[User: ${formattedUser}] ${details}`;
 

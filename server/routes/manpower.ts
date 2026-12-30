@@ -2,6 +2,7 @@ import { isPublicServerError, sendRouteError, sendServerError } from "../lib/htt
 import {dispatchEligibility,requireCrewEligibility} from "../services/dispatch-eligibility";
 import { attendanceHours } from "../services/payroll-calendar";
 import { validSaudiIban } from "../services/payroll-identity";
+import { accountingToday } from "../lib/accounting-date";
 
 function pendingBankChange(input: any, actor: any, worker?: any) {
   const bank = input.bank_name === undefined || input.bank_name === "Restricted"
@@ -2184,7 +2185,7 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
     }
     try {
       const deployment_group_id = req.params.id || req.body.deployment_group_id;
-      const work_date = req.body.work_date || req.body.date || new Date().toISOString().split("T")[0];
+      const work_date = req.body.work_date || req.body.date || accountingToday();
       const attendance_rows = req.body.attendance_rows || req.body.attendance_records || req.body.records || [];
       if (!deployment_group_id || !work_date || !Array.isArray(attendance_rows) || !attendance_rows.length) {
         return res.status(400).json({ error: "Missing required attendance parameters" });
@@ -2799,7 +2800,13 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             const approvedReg = Number(workerTs.approved_regular_hours);
             const approvedOt = Number(workerTs.approved_overtime_hours);
             const approvedHol = Number((workerTs as any).approved_holiday_hours ?? (workerTs as any).holiday_hours ?? 0);
-            const costBreakdown = computeTimesheetWorkerBurdenedCost(workerObj, approvedReg, approvedOt, approvedHol);
+            const costBreakdown = computeTimesheetWorkerBurdenedCost(
+              workerObj,
+              approvedReg,
+              approvedOt,
+              approvedHol,
+              ts.period_end ? new Date(ts.period_end) : undefined
+            );
             const rateRegular = costBreakdown.rates.regularRate;
             const rateOvertime = costBreakdown.rates.overtimeRate;
             const payAmount = costBreakdown.wageCost;
@@ -4977,8 +4984,10 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
           const { regularRate, overtimeRate } = computeWorkerEffectiveRates(w.worker);
           const directWage = roundHalala(reg * regularRate + ot * overtimeRate);
           const proRataFactor = Math.min(1.5, hrs / 176);
-          const housing = w.worker?.allowanceEligible ? Number(w.worker?.housing_allowance || 0) : 0;
-          const transport = w.worker?.allowanceEligible ? Number(w.worker?.transportation_allowance || 0) : 0;
+          const allowanceEligible = w.worker?.allowanceEligible !== false;
+          const housing = allowanceEligible ? Number(w.worker?.housing_allowance || 0) : 0;
+          const transport = allowanceEligible ? Number(w.worker?.transportation_allowance || 0) : 0;
+          const otherAllowances = allowanceEligible ? Number(w.worker?.other_allowances || 0) : 0;
           const gosi = calculateSaudiGosi({
             employmentType: w.worker?.employmentType,
             isSaudiNational: w.worker?.isSaudiNational,
@@ -4986,15 +4995,21 @@ async function syncWorkerDeploymentStatus(workerIds: string | string[], tx: any 
             basicSalary: directWage,
             housingAllowance: roundHalala(housing * proRataFactor),
           });
-          const eosbBase = (Number(w.worker?.base_salary || 0) > 0 ? Number(w.worker?.base_salary) : directWage) + housing + transport;
+          const eosbBase = roundHalala(
+            (Number(w.worker?.base_salary || 0) > 0 ? Number(w.worker?.base_salary) : directWage) +
+            housing +
+            transport +
+            otherAllowances
+          );
           const eosb = calculateSaudiEosb({
             employmentType: w.worker?.employmentType,
-            hireDate: w.worker?.hireDate || w.worker?.createdAt,
+            hireDate: w.worker?.hireDate || (w.worker as any)?.joinDate || w.worker?.createdAt,
+            asOfDate: ts.period_end ? new Date(ts.period_end) : undefined,
             monthlyWageBase: eosbBase,
           });
           const lineCost = roundHalala(
             directWage +
-            roundHalala((housing + transport) * proRataFactor) +
+            roundHalala((housing + transport + otherAllowances) * proRataFactor) +
             gosi.gosiEmployer +
             roundHalala(eosb.monthlyAccrualProvision * proRataFactor)
           );

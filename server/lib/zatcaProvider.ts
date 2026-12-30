@@ -2,6 +2,7 @@ import crypto from "crypto";
 import fs from "fs";
 import axios from "axios";
 import { isEphemeralPreviewMode } from "../init-env";
+import { accountingDate, accountingTime } from "./accounting-date";
 
 /** ZATCA Phase 2 specification genesis PIH: Base64(SHA-256("0")) */
 export const ZATCA_GENESIS_PIH =
@@ -326,8 +327,8 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
   async submitInvoiceForClearance(invoice: ZatcaInvoiceInput): Promise<ZatcaClearanceResult> {
     const isSimulation = this.isSimulationMode();
     const issueDate = invoice.issueDate || new Date();
-    const dateStr = issueDate.toISOString().split("T")[0];
-    const timeStr = issueDate.toISOString().split("T")[1].slice(0, 8);
+    const dateStr = accountingDate(issueDate);
+    const timeStr = accountingTime(issueDate);
     const timestamp = issueDate.toISOString().replace(/\.\d{3}Z$/, "Z");
 
     const uuid = invoice.uuid || crypto.randomUUID();
@@ -662,8 +663,8 @@ export class ConfigurableZatcaProvider implements ZatcaProvider {
   async submitInvoiceForReporting(invoice: ZatcaInvoiceInput): Promise<ZatcaClearanceResult> {
     const isSimulation = this.isSimulationMode();
     const issueDate = invoice.issueDate || new Date();
-    const dateStr = issueDate.toISOString().split("T")[0];
-    const timeStr = issueDate.toISOString().split("T")[1].slice(0, 8);
+    const dateStr = accountingDate(issueDate);
+    const timeStr = accountingTime(issueDate);
     const timestamp = issueDate.toISOString().replace(/\.\d{3}Z$/, "Z");
 
     const sellerName = (invoice.sellerName ?? "").trim();

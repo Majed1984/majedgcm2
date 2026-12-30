@@ -26,6 +26,7 @@ import { AccountingAutomationService } from "../services/accounting-automation.s
 import { postJournalEntry } from "../services/journal-posting";
 import { postingBank } from "../services/posting-bank";
 import { validSaudiIban } from "../services/payroll-identity";
+import { accountingPeriod } from "../lib/accounting-date";
 import {
   calculateSaudiGosi,
   calculateSaudiEosb,
@@ -1550,7 +1551,7 @@ router.get("/gosi-report/csv", async (req, res) => {
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader(
       "Content-Disposition",
-      `attachment; filename="GCM_GOSI_Report_${new Date().toISOString().slice(0, 7)}.csv"`
+      `attachment; filename="GCM_GOSI_Report_${accountingPeriod()}.csv"`
     );
     res.send(csvContent);
   } catch (e: any) {

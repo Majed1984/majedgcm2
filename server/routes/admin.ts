@@ -13,6 +13,7 @@ import { execFileSync } from "child_process";
 import { isEphemeralPreviewMode } from "../init-env";
 import { prisma, hasPermission, logAudit, getSystemSettings, updateSystemSettings, revokeUserSession, restoreUserSession, ROLES, parsePagination, paginationPrismaArgs, applyPaginationHeaders } from "../utils";
 import { zatcaProvider, decodeZatcaTlvQrCode } from "../lib/zatcaProvider";
+import { accountingToday } from "../lib/accounting-date";
 import {
   EmailIdentityError,
   assertNormalizedEmailAvailableInTx,
@@ -774,7 +775,7 @@ router.post("/simulate-pipeline", async (req, res) => {
         site: "Yanbu Industrial City Area 4",
         location: "Yanbu Industrial City, KSA",
         priority: "HIGH",
-        startDate: new Date().toISOString().split("T")[0],
+        startDate: accountingToday(),
         targetEndDate: "2027-02-28",
         contractValue: proposalValue,
         estimatedCost: 245000.00,

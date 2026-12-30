@@ -18,6 +18,7 @@ import { projectRequisitionsRouter } from "./project-requisitions";
 import express from "express";
 import { prisma, generateCode, hasPermission, shouldMask, maskEntity, logAudit, isSameActor, formatAuditUser, withSerializableTransaction, checkTransition, getSystemSettings, roundHalala, escapeHtml, parsePagination, paginationPrismaArgs, applyPaginationHeaders } from "../utils";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
+import { accountingDate, accountingYear } from "../lib/accounting-date";
 import { computeProjectCostControlLedger } from "../modules/projects/project-cost-control.service";
 import {
   listProjectBoq,
@@ -919,7 +920,7 @@ router.post("/:id/billing/:reqId/approve", async (req, res) => {
           }
         }
         if (!irCode) {
-          irCode = `IR-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+          irCode = `IR-${accountingYear()}-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
         }
 
         newIr = await tx.invoiceReadyRecord.create({
@@ -1113,7 +1114,7 @@ router.get("/:id/ipc/:reqId/print-pdf", async (req, res) => {
     <div>
       <div class="meta-row"><div class="meta-label">Contract Reference / رقم العقد</div><div class="meta-val">${escapeHtml(project.contract?.code || "Direct SOW")} ${project.poReference ? `• PO: ${escapeHtml(project.poReference)}` : ""}</div></div>
       <div class="meta-row"><div class="meta-label">Contract Value / قيمة العقد</div><div class="meta-val">${fmt(Number(project.contractValue || 0))}</div></div>
-      <div class="meta-row"><div class="meta-label">Certificate Date / تاريخ المستخلص</div><div class="meta-val">${new Date(claim.createdAt).toISOString().slice(0, 10)} • Progress: ${Number(claim.progressPercent || project.progress || 0).toFixed(1)}%</div></div>
+      <div class="meta-row"><div class="meta-label">Certificate Date / تاريخ المستخلص</div><div class="meta-val">${accountingDate(claim.createdAt)} • Progress: ${Number(claim.progressPercent || project.progress || 0).toFixed(1)}%</div></div>
     </div>
   </div>
 

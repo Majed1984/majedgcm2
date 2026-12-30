@@ -1,9 +1,15 @@
 import { roundHalala } from '../../src/lib/money';
 import { calculateSaudiGosi, isSaudiWorker } from './saudi-payroll-engine';
+import { accountingPeriod } from '../lib/accounting-date';
 export const policyError=(message:string)=>Object.assign(new Error(message),{httpStatus:409,code:'STATUTORY_POLICY_REVIEW_REQUIRED'});
+const isUtcDayStart=(d:Date)=>d.getUTCHours()===0&&d.getUTCMinutes()===0&&d.getUTCSeconds()===0&&d.getUTCMilliseconds()===0;
+const isUtcDayEnd=(d:Date)=>d.getUTCHours()===23&&d.getUTCMinutes()===59&&d.getUTCSeconds()===59&&d.getUTCMilliseconds()===999;
 export function contributionMonth(start:Date,end:Date){
- if(!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||start>end||start.toISOString().slice(0,7)!==end.toISOString().slice(0,7))throw policyError('Split statutory employee payroll into individual calendar months.');
- const period=start.toISOString().slice(0,7),from=new Date(period+'-01T00:00:00Z'),to=new Date(Date.UTC(from.getUTCFullYear(),from.getUTCMonth()+1,1));return{period,from,to};
+ if(!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||start>end)throw policyError('Split statutory employee payroll into individual calendar months.');
+ const startPeriod=isUtcDayStart(start)?start.toISOString().slice(0,7):accountingPeriod(start);
+ const endPeriod=(isUtcDayEnd(end)||(isUtcDayStart(start)&&isUtcDayStart(end)))?end.toISOString().slice(0,7):accountingPeriod(end);
+ if(startPeriod!==endPeriod)throw policyError('Split statutory employee payroll into individual calendar months.');
+ const period=startPeriod,from=new Date(period+'-01T00:00:00Z'),to=new Date(Date.UTC(from.getUTCFullYear(),from.getUTCMonth()+1,1));return{period,from,to};
 }
 export async function statutoryCalculation(db:any,worker:any,start:Date,end:Date,basicSalary:number,housingAllowance:number,options:{ignoreClaims?:boolean}={}){
  const employmentType=String(worker.employmentType||'EMPLOYEE').toUpperCase();

@@ -4057,3 +4057,17 @@ model JournalBalanceException {
   resolutionNote String?
 }
 
+model IdempotencyRecord {
+  id           String   @id @default(uuid())
+  scope        String
+  key          String
+  actorId      String
+  requestHash  String
+  statusCode   Int
+  responseJson String
+  expiresAt    DateTime
+  createdAt    DateTime @default(now())
+
+  @@unique([scope, key])
+  @@index([expiresAt])
+}

@@ -1,5 +1,5 @@
 import { roundHalala } from "../../utils";
-import { calculateSaudiGosi } from "../../services/saudi-payroll-engine";
+import { calculateSaudiEosb, calculateSaudiGosi } from "../../services/saudi-payroll-engine";
 
 export interface KsaWorkerRateProfile {
   regularRate: number;
@@ -18,8 +18,8 @@ export interface KsaWorkerRateProfile {
  * - KSA Labor Law Art. 107 OT: Actual Hourly Wage + 50% Basic Hourly Wage, floored at 1.5x regular rate
  *   (replaces the legacy base/240 * 1.5 bug which yielded only 1.10x regular!).
  * - Official KSA Holiday Hours: priced at 100% overtime rate (Art. 107).
- * - Burdened hourly cost adds pro-rata Allowances + Employer GOSI + EOSB accrual for salaried EMPLOYEE workers,
- *   while keeping pure FREELANCER/CONTRACTOR hourly workers at 1.0x exact contract rate.
+ * - Burdened hourly cost adds pro-rata Allowances + Employer GOSI + EOSB accrual (via calculateSaudiEosb)
+ *   for salaried EMPLOYEE workers, while keeping pure FREELANCER/CONTRACTOR hourly workers at 1.0x exact contract rate.
  */
 export interface PayrollPolicyRuleSettings {
   payrollDeductionCapPct?: number; // default 50% (KSA Labor Law Art. 93)
@@ -52,7 +52,11 @@ export function computeJoinerProrationFactor(
   return Math.min(1.0, activeDays / totalDays);
 }
 
-export function computeKsaWorkerRates(worker: any, policy?: PayrollPolicyRuleSettings): KsaWorkerRateProfile {
+export function computeKsaWorkerRates(
+  worker: any,
+  policy?: PayrollPolicyRuleSettings,
+  asOfDate?: Date
+): KsaWorkerRateProfile {
   const hourly = Number(worker?.hourly_rate || 0);
   const explicitOt = Number(worker?.overtime_rate || 0);
   const baseSalary = Number(worker?.base_salary || 0);
@@ -60,6 +64,7 @@ export function computeKsaWorkerRates(worker: any, policy?: PayrollPolicyRuleSet
   const transport = Number(worker?.transportation_allowance || 0);
   const otherAllowances = Number(worker?.other_allowances || 0);
   const totalAllowances = roundHalala(housing + transport + otherAllowances);
+  const eligibleAllowances = worker?.allowanceEligible === false ? 0 : totalAllowances;
   const employmentType = String(worker?.employmentType || "EMPLOYEE").toUpperCase();
   // Apply monthly salaried burden (Allowances + Employer GOSI + EOSB) only for salaried EMPLOYEEs without an explicit all-in hourly_rate
   const isSalariedEmployee = employmentType === "EMPLOYEE" && baseSalary > 0 && hourly === 0;
@@ -100,10 +105,16 @@ export function computeKsaWorkerRates(worker: any, policy?: PayrollPolicyRuleSet
       housingAllowance: worker?.allowanceEligible === false ? 0 : housing,
     });
     monthlyEmployerGosi = roundHalala(gosi.gosiEmployer);
-    // Monthly baseline EOSB accrual (0.5 month/yr = 1/24th of monthly total wage per month)
-    const eosbWage = baseSalary + (worker?.allowanceEligible === false ? 0 : totalAllowances);
-    monthlyEosb = roundHalala(eosbWage / 24);
-    const totalMonthlyBurden = baseSalary + (worker?.allowanceEligible === false ? 0 : totalAllowances) + monthlyEmployerGosi + monthlyEosb;
+    // Single canonical EOSB accrual via Saudi Labor Law Art. 84/85 engine (0.5 month/yr < 5y, 1.0 month/yr >= 5y)
+    const eosbWage = roundHalala(baseSalary + eligibleAllowances);
+    const eosb = calculateSaudiEosb({
+      employmentType,
+      hireDate: worker?.hireDate || worker?.joinDate || worker?.createdAt,
+      asOfDate,
+      monthlyWageBase: eosbWage,
+    });
+    monthlyEosb = eosb.monthlyAccrualProvision;
+    const totalMonthlyBurden = baseSalary + eligibleAllowances + monthlyEmployerGosi + monthlyEosb;
     burdenedHourlyCost = roundHalala(totalMonthlyBurden / 176);
     burdenMultiplier = regularRate > 0 ? Number((burdenedHourlyCost / regularRate).toFixed(4)) : 1.0;
   }
@@ -114,7 +125,7 @@ export function computeKsaWorkerRates(worker: any, policy?: PayrollPolicyRuleSet
     holidayRate,
     burdenedHourlyCost,
     burdenMultiplier,
-    monthlyAllowances: isSalariedEmployee ? totalAllowances : 0,
+    monthlyAllowances: isSalariedEmployee ? eligibleAllowances : 0,
     monthlyEmployerGosi,
     monthlyEosb,
   };
@@ -130,14 +141,15 @@ export function computeTimesheetWorkerBurdenedCost(
   worker: any,
   regularHours: number,
   overtimeHours: number,
-  holidayHours: number = 0
+  holidayHours: number = 0,
+  asOfDate?: Date
 ): {
   wageCost: number;
   burdenCost: number;
   totalBurdenedCost: number;
   rates: KsaWorkerRateProfile;
 } {
-  const rates = computeKsaWorkerRates(worker);
+  const rates = computeKsaWorkerRates(worker, undefined, asOfDate);
   const reg = Math.max(0, Number(regularHours || 0));
   const ot = Math.max(0, Number(overtimeHours || 0));
   const hol = Math.max(0, Number(holidayHours || 0));

@@ -2,6 +2,7 @@ import {projectOperation} from '../../services/project-operation';
 import { materialBudget } from "../../services/material-budget";
 import { PrismaClient } from "@prisma/client";
 import { prisma as defaultPrisma, logAudit, withSerializableTransaction } from "../../utils";
+import { accountingYear } from "../../lib/accounting-date";
 
 export interface CreateRequisitionItemDto {
   materialId?: string;
@@ -46,7 +47,7 @@ export class SiteRequisitionService {
       create: {
         recordType: "SiteMaterialRequisition",
         prefix: "SMR",
-        year: new Date().getFullYear(),
+        year: accountingYear(),
         sequence: 1,
       },
     });
@@ -338,7 +339,7 @@ export class SiteRequisitionService {
         throw new Error(`Cannot create Purchase Order: Requisition is in '${requisition.status}' status (must be 'APPROVED').`);
       }
       const totalAmount = requisition.items.reduce((sum: number, item: any) => sum + (item.quantity > 0 ? item.quantity * item.estimatedCost : item.estimatedCost || 0), 0);
-      const year = new Date().getFullYear();
+      const year = accountingYear();
       let poCode: string;
       do {
         const sequence = await tx.numberingSequence.upsert({

@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { create } from 'xmlbuilder2';
+import { accountingDate, accountingTime } from '../../lib/accounting-date';
 
 export function roundHalala(val: number): number {
   const num = Number(val) || 0;
@@ -607,10 +608,12 @@ export class ZatcaUblBuilderService {
     const issueDate = params.issueDate
       ? typeof params.issueDate === "string"
         ? params.issueDate
-        : params.issueDate.toISOString().split("T")[0]
-      : now.toISOString().split("T")[0];
+        : accountingDate(params.issueDate)
+      : accountingDate(now);
 
-    const issueTime = params.issueTime || now.toISOString().split("T")[1].slice(0, 8);
+    const issueTime =
+      params.issueTime ||
+      (params.issueDate instanceof Date ? accountingTime(params.issueDate) : accountingTime(now));
     const invoiceTypeCode = params.invoiceTypeCode || "388";
     const invoiceSubtype = params.invoiceSubtype || "0100000";
     const icv = params.icv !== undefined && params.icv !== null ? String(params.icv) : "1";

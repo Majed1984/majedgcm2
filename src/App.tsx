@@ -80,7 +80,6 @@ const TreasuryGovernanceModule = React.lazy(() => import("./components/TreasuryG
 const MaterialsModule = React.lazy(() => import("./components/MaterialsModule"));
 const SalesOrdersModule = React.lazy(() => import("./components/SalesOrdersModule"));
 const InventoryHubModule = React.lazy(() => import("./components/InventoryHubModule"));
-const PosModule = React.lazy(() => import("./components/PosModule"));
 const DocumentsModule = React.lazy(() => import("./components/DocumentsModule"));
 const ReportsModule = React.lazy(() => import("./components/ReportsModule"));
 const AdminModule = React.lazy(() => import("./components/AdminModule"));
@@ -1139,7 +1138,7 @@ export default function App() {
             <Route path="transactions/new" element={<ProtectedRoute module="transactions" action="create" role={role}><TransactionNew /></ProtectedRoute>} />
             <Route path="transactions/:id" element={<ProtectedRoute module="transactions" role={role}><TransactionDetail /></ProtectedRoute>} />
 
-            {/* Wave 2 & 3: Sales Orders, Inventory Hub & Point of Sale (POS) */}
+            {/* Wave 2 & 3: Sales Orders & Inventory Hub */}
             <Route path="sales-orders" element={<Navigate replace to="/sales" />} />
             <Route
               path="sales"
@@ -1154,14 +1153,6 @@ export default function App() {
               element={
                 <ProtectedRoute module="inventory" role={role} allow={hasPermission(role, "materials", "view") || hasPermission(role, "finance", "view") || hasPermission(role, "rfqs", "view")}>
                   <InventoryHubModule />
-                </ProtectedRoute>
-              }
-            />
-            <Route
-              path="pos"
-              element={
-                <ProtectedRoute module="pos" role={role} allow={hasPermission(role, "finance", "view") || hasPermission(role, "rfqs", "view")}>
-                  <PosModule />
                 </ProtectedRoute>
               }
             />

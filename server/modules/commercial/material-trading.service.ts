@@ -11,6 +11,7 @@ import {
 } from "../../utils";
 import { updateTransactionFinancialSummary } from "../../routes/transactions";
 import { projectOperation } from "../../services/project-operation";
+import { accountingYear } from "../../lib/accounting-date";
 
 function httpError(message: string, httpStatus = 400, code?: string) {
   return Object.assign(new Error(message), { httpStatus, code });
@@ -108,7 +109,7 @@ export async function createRfqVendorBid(rfqId: string, body: any, actor: any, r
   }
 
   return withSerializableTransaction(async (tx) => {
-    const code = `BID-${new Date().getFullYear()}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
+    const code = `BID-${accountingYear()}-${crypto.randomUUID().slice(0, 8).toUpperCase()}`;
     const created = await tx.vendorQuoteBid.create({
       data: {
         code,
@@ -241,7 +242,7 @@ export async function buildQuoteFromSelectedBids(rfqId: string, body: any, actor
     }
 
     if (!header) {
-      const year = new Date().getFullYear();
+      const year = accountingYear();
       const count = await tx.transactionHeader.count();
       const suffix = crypto.randomUUID().slice(0, 4).toUpperCase();
       let code = `TRN-${year}-${String(count + 1).padStart(4, "0")}`;

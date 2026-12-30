@@ -22,7 +22,6 @@ const EXPECTED_SIDEBAR_ITEMS: Array<{ path: string; module: string; modules?: st
   { path: "/proposals", module: "proposals" },
   { path: "/contracts", module: "contracts" },
   { path: "/sales", module: "rfqs", modules: ["rfqs", "finance"] },
-  { path: "/pos", module: "finance", modules: ["finance", "rfqs"] },
   { path: "/projects", module: "projects" },
   { path: "/manpower", module: "manpower" },
   { path: "/fleet", module: "fleet" },

@@ -17,6 +17,7 @@ import { AccountingAutomationService } from "../services/accounting-automation.s
 import { statutoryCalculation, recordStatutoryClaim, policyError } from "../services/payroll-policy";
 import { calculateSaudiGosi, calculateSaudiEosb } from "../services/saudi-payroll-engine";
 import { computeKsaWorkerRates, computeJoinerProrationFactor } from "../modules/manpower/manpower-economics.service";
+import { accountingPeriod, accountingYear } from "../lib/accounting-date";
 
 const router = express.Router();
 router.use(companyPayrollRouter);
@@ -594,8 +595,8 @@ router.use(companyPayrollRouter);
               continue;
             }
 
-            const startMonth = new Date(ts.period_start).toISOString().slice(0, 7);
-            const endMonth = new Date(ts.period_end).toISOString().slice(0, 7);
+            const startMonth = accountingPeriod(ts.period_start);
+            const endMonth = accountingPeriod(ts.period_end);
             if (await tx.companyPayrollSource.count({ where: { workerId: line.worker_id, activePeriod: { not: null }, period: { gte: startMonth, lte: endMonth } } })) {
               tsHasLineError = true;
               rejectionDetails.push({ id: ts.id, code: ts.code, status: ts.status, lineId: line.id, reason: "MONTHLY_SALARY_ALREADY_CLAIMED", message: `Worker ${line.worker.code} already has a company salary run for this period.` });
@@ -822,7 +823,7 @@ router.use(companyPayrollRouter);
           // Wave M4 / 5d: Single canonical overtime divisor from policy settings
           const rawHourlyRate = Number(data.member?.hourly_rate?.toString() || "0") || 0;
           const rawBaseSalary = Number(data.member?.base_salary?.toString() || "0") || 0;
-          const ksaRates = computeKsaWorkerRates(data.member, policySettings);
+          const ksaRates = computeKsaWorkerRates(data.member, policySettings, data.periodEnd);
           const effectiveHourlyRate = ksaRates.regularRate;
           const overtimeRate = ksaRates.overtimeRate;
           const holidayRate = ksaRates.holidayRate;
@@ -992,7 +993,7 @@ router.use(companyPayrollRouter);
         }
 
         // 6. Create PayrollBatch with collision-safe code inside the transaction.
-        const year = new Date().getFullYear();
+        const year = accountingYear();
         const baseBatchCount = await tx.payrollBatch.count();
         const { code: batchCode } = await generateUniqueCodeInTx(
           tx,

@@ -20,7 +20,6 @@ export const NAVIGATION_ITEMS: NavigationItem[] = [
   { name: 'Proposals', arabicName: 'العروض الفنية والمالية', path: '/proposals', group: 'commercial', module: 'proposals', icon: 'FileCode2', keywords: ['proposal', 'bid', 'tender'] },
   { name: 'Contracts & Scope', arabicName: 'العقود ونطاق العمل', path: '/contracts', group: 'commercial', module: 'contracts', icon: 'Briefcase', keywords: ['agreement', 'scope', 'routing'] },
   { name: 'Sales Orders & Delivery', arabicName: 'أوامر البيع والتسليم', path: '/sales', group: 'commercial', module: 'rfqs', modules: ['rfqs', 'finance'], icon: 'ShoppingBag', keywords: ['sales', 'order', 'delivery', 'price list', 'commission'] },
-  { name: 'Point of Sale', arabicName: 'نقاط البيع', path: '/pos', group: 'commercial', module: 'finance', modules: ['finance', 'rfqs'], icon: 'CreditCard', keywords: ['pos', 'cashier', 'receipt', 'b2c', 'mada', 'shift'] },
   { name: 'Projects', arabicName: 'المشاريع', path: '/projects', group: 'operations', module: 'projects', icon: 'HardHat', keywords: ['project', 'site', 'wbs', 'milestone', 'requisition', 'cost'] },
   { name: 'Manpower', arabicName: 'تشغيل القوى العاملة', path: '/manpower', group: 'operations', module: 'manpower', icon: 'UserCog', keywords: ['worker', 'freelance', 'mobilization', 'timesheet', 'deployment'] },
   { name: 'Fleet & Equipment', arabicName: 'الأسطول والمعدات', path: '/fleet', group: 'operations', module: 'fleet', icon: 'Truck', keywords: ['fleet', 'machinery', 'equipment', 'fuel', 'maintenance'] },

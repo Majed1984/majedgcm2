@@ -10,7 +10,6 @@ import jwt from "jsonwebtoken";
 import { prisma, authenticateToken } from "./utils";
 import financeRouter from "./routes/finance";
 import treasuryRouter from "./routes/treasury";
-import posRouter from "./routes/pos";
 import { AccountingAutomationService } from "./services/accounting-automation.service";
 import { ZatcaQrTlvService, decodeZatcaPhase2Tlv } from "./modules/zatca/zatca-qr-tlv.service";
 
@@ -66,7 +65,6 @@ describe("Group 2 Regression Suite — Finance Controls (2a–2h)", () => {
     app.use(authenticateToken);
     app.use("/api/finance", financeRouter);
     app.use("/api/treasury", treasuryRouter);
-    app.use("/api/pos", posRouter);
 
     await new Promise<void>((resolve) => {
       server = app.listen(0, "127.0.0.1", () => {
@@ -559,108 +557,6 @@ describe("Group 2 Regression Suite — Finance Controls (2a–2h)", () => {
     });
     expect((await prisma.journalEntry.findUniqueOrThrow({where:{id:cleared.journalEntry.id}})).status).toBe("REVERSED");
     expect((await prisma.financeInvoice.findUniqueOrThrow({where:{id:inv.id}})).status).toBe("UNPAID");
-  });
-
-  it("2f. POS posts card/mada/transfer to clearing (1025), ignores client entryDate on sales & refunds, requires supervisor close, and posts cash variance", async () => {
-    const wh = await prisma.warehouse.create({
-      data: { code: `WH-G2-${suffix}`, name: `POS G2 ${suffix}`, location: "Yanbu", isActive: true },
-    });
-    const mat = await prisma.material.create({
-      data: {
-        code: `MAT-G2-${suffix}`,
-        name: `POS Item ${suffix}`,
-        itemType: "PRODUCT",
-        category: "PPE",
-        quantity: 20,
-        minStock: 2,
-        unitCost: 40,
-        sellingPrice: 100,
-        unit: "PCS",
-        taxCategoryCode: "S",
-        vatRate: 0.15,
-      },
-    });
-    await prisma.warehouseStock.create({
-      data: { warehouseId: wh.id, materialId: mat.id, quantity: 20, reservedQuantity: 0, avgUnitCost: 40 },
-    });
-
-    const openRes = await fetch(`${baseUrl}/pos/sessions/open`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
-      body: JSON.stringify({ warehouseId: wh.id, openingCash: 300, cashierName: "Cashier G2" }),
-    });
-    expect(openRes.status).toBe(201);
-    const session = await openRes.json();
-
-    // Sale with MADA + CASH and a spoofed backdated client entryDate (2020-01-01)
-    const saleRes = await fetch(`${baseUrl}/pos/sales`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
-      body: JSON.stringify({
-        sessionId: session.id,
-        entryDate: "2020-01-01",
-        items: [{ materialId: mat.id, description: "POS Item", quantity: 2, unitPrice: 100 }],
-        payments: [
-          { paymentMethod: "CASH", amount: 100 },
-          { paymentMethod: "MADA", amount: 130, reference: "MADA-G2" },
-        ],
-      }),
-    });
-    expect(saleRes.status).toBe(201);
-    const sale = await saleRes.json();
-    // 2 * 100 = 200 net + 30 VAT = 230 gross; CASH 100 -> 1010, MADA 130 -> 1025
-    expect(sale.salesJournalEntry.lines.some((l: any) => l.account.code === "1010" && l.debit === 100)).toBe(true);
-    expect(sale.salesJournalEntry.lines.some((l: any) => l.account.code === "1025" && l.debit === 130)).toBe(true);
-    // Client entryDate ignored: journal date is current year, not 2020
-    expect(new Date(sale.salesJournalEntry.entryDate).getUTCFullYear()).toBeGreaterThanOrEqual(2026);
-
-    const bankGl = await prisma.account.findUniqueOrThrow({where:{code:"1010"}});
-    const bank = await prisma.bankAccount.create({data:{code:`POS-${suffix}`, bankName:"Test", accountName:"Settlements",
-      accountNumber:"123456", glAccountId:bankGl.id, currentBalance:0}});
-    const settle = (amount: number) => fetch(`${baseUrl}/finance/pos-settlements/approve`, {
-      method: "POST", headers: { "Content-Type": "application/json", Authorization: fmAuth },
-      body: JSON.stringify({ reference: "MADA-G2", amount, bankAccountId:bank.id })
-    });
-    expect((await settle(130)).status).toBe(200);
-    expect((await settle(130)).status).toBe(200);
-    expect((await settle(120)).status).toBe(409);
-    expect((await prisma.bankAccount.findUniqueOrThrow({where:{id:bank.id}})).currentBalance).toBe(130);
-
-    // Refund with spoofed client entryDate -> ignored
-    const refundRes = await fetch(`${baseUrl}/pos/sales/${sale.id}/refund`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
-      body: JSON.stringify({ reason: "Customer return", entryDate: "2020-01-02" }),
-    });
-    expect(refundRes.status).toBe(200);
-    const refund = await refundRes.json();
-    expect(refund.refundJournalEntry.lines).toEqual(expect.arrayContaining([
-      expect.objectContaining({ account: expect.objectContaining({ code: "1010" }), credit: 100 }),
-      expect.objectContaining({ account: expect.objectContaining({ code: "1025" }), credit: 130 }),
-    ]));
-    expect(new Date(refund.refundJournalEntry.entryDate).getUTCFullYear()).toBeGreaterThanOrEqual(2026);
-
-    // Same cashier (Admin) cannot close own session -> 403
-    const selfClose = await fetch(`${baseUrl}/pos/sessions/${session.id}/close`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
-      body: JSON.stringify({ countedCash: 295 }),
-    });
-    expect(selfClose.status).toBe(403);
-
-    // Different supervisor (Finance Manager) closes session with -5 cash shortage -> posts 5095 variance JV
-    // Expected cash = 300 opening + 100 cash sale - 100 cash refund = 300; counted = 295 -> variance = -5
-    const supClose = await fetch(`${baseUrl}/pos/sessions/${session.id}/close`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: fmAuth },
-      body: JSON.stringify({ countedCash: 295 }),
-    });
-    expect(supClose.status).toBe(200);
-    const closed = await supClose.json();
-    expect(closed.cashVariance).toBe(-5);
-    expect(closed.varianceJournalEntry).toBeTruthy();
-    expect(closed.varianceJournalEntry.lines.some((l: any) => l.account.code === "5095" && l.debit === 5)).toBe(true);
-    expect(closed.varianceJournalEntry.lines.some((l: any) => l.account.code === "1010" && l.credit === 5)).toBe(true);
   });
 
   it("2g. Rejects future and pre-invoice payment dates; restricts Collector to assigned clients and cash/bank accounts", async () => {

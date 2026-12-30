@@ -4,6 +4,7 @@ import { recalculateCosts } from '../services/project-controls';
 import { AccountingAutomationService } from '../services/accounting-automation.service';
 import express from "express";
 import { prisma, hasPermission, shouldMask, maskEntity, logAudit, withSerializableTransaction } from "../utils";
+import { accountingYear } from "../lib/accounting-date";
 import {
   validateStrictBody,
   MaterialCreateSchema,
@@ -175,7 +176,7 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
     try {
       const parsedBody = validateStrictBody(MaterialCreateSchema, req, res);
       if (!parsedBody) return;
-      const year = new Date().getFullYear();
+      const year = accountingYear();
       const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
       const code = `MAT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
@@ -478,7 +479,7 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
           req.body.warehouseId || null
         );
 
-        const year = new Date().getFullYear();
+        const year = accountingYear();
         const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
         const code = `MVT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 
@@ -630,7 +631,7 @@ async function resolveSafeUnitCost(tx: any, mat: any, preferredWarehouseId?: str
           wh = await syncWarehouseStock(tx, matId, -qty, safeUnitCost, mat.quantity, req.body.warehouseId || null);
         }
 
-        const year = new Date().getFullYear();
+        const year = accountingYear();
         const uniqueSuffix = Math.random().toString(36).substring(2, 8).toUpperCase();
         const code = `MVT-${year}-${Date.now().toString().slice(-6)}-${uniqueSuffix}`;
 

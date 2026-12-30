@@ -2,6 +2,7 @@ import crypto from "crypto";
 import { prisma, logAudit, roundHalala, getSystemSettings } from "../utils";
 import type { AuditUserActor } from "../../src/lib/erp-engines";
 import { postJournalEntry } from "./journal-posting";
+import { accountingDate, accountingPeriod, accountingYear } from "../lib/accounting-date";
 
 export interface GrnPostingParams {
   txClient?: any;
@@ -264,17 +265,29 @@ export class AccountingAutomationService {
    */
   public static async assertAccountingPeriodOpen(entryDate: Date, txClient?: any) {
     const db = txClient || prisma;
-    const lockedPeriod = await db.accountingPeriod.findFirst({
+    const entryPeriod = accountingPeriod(entryDate);
+    const entryDateLabel = accountingDate(entryDate);
+    const entryYear = accountingYear(entryDate);
+
+    const lockedCandidates = await db.accountingPeriod.findMany({
       where: {
         isLocked: true,
-        startDate: { lte: entryDate },
-        endDate: { gte: entryDate },
+        OR: [
+          { name: entryPeriod },
+          { startDate: { lte: entryDate }, endDate: { gte: entryDate } },
+        ],
       },
       include: { fiscalYear: true },
     });
+    const lockedPeriod = lockedCandidates.find((p: any) => {
+      if (/^\d{4}-(0[1-9]|1[0-2])$/.test(String(p.name || ""))) {
+        return p.name === entryPeriod;
+      }
+      return p.startDate <= entryDate && p.endDate >= entryDate;
+    });
     if (lockedPeriod) {
       const err: any = new Error(
-        `Accounting period ${lockedPeriod.name} (${lockedPeriod.fiscalYear?.code || "FY"}) is LOCKED. Journal postings dated ${entryDate.toISOString().slice(0, 10)} are forbidden.`
+        `Accounting period ${lockedPeriod.name} (${lockedPeriod.fiscalYear?.code || "FY"}) is LOCKED. Journal postings dated ${entryDateLabel} are forbidden.`
       );
       err.httpStatus = 423;
       err.statusCode = 423;
@@ -282,16 +295,25 @@ export class AccountingAutomationService {
       throw err;
     }
 
-    const closedFy = await db.fiscalYear.findFirst({
+    const closedFyCandidates = await db.fiscalYear.findMany({
       where: {
         status: "CLOSED",
-        startDate: { lte: entryDate },
-        endDate: { gte: entryDate },
+        OR: [
+          { code: `FY-${entryYear}` },
+          { startDate: { lte: entryDate }, endDate: { gte: entryDate } },
+        ],
       },
+    });
+    const closedFy = closedFyCandidates.find((fy: any) => {
+      const m = /^FY-(\d{4})$/.exec(String(fy.code || ""));
+      if (m) {
+        return Number(m[1]) === entryYear;
+      }
+      return fy.startDate <= entryDate && fy.endDate >= entryDate;
     });
     if (closedFy) {
       const err: any = new Error(
-        `Fiscal year ${closedFy.code} is CLOSED. Postings dated ${entryDate.toISOString().slice(0, 10)} are forbidden.`
+        `Fiscal year ${closedFy.code} is CLOSED. Postings dated ${entryDateLabel} are forbidden.`
       );
       err.httpStatus = 423;
       err.statusCode = 423;
@@ -347,7 +369,7 @@ export class AccountingAutomationService {
    */
   public static async generateJvCode(prefix: string = "JV", txClient?: any): Promise<string> {
     const db = txClient || prisma;
-    const year = new Date().getFullYear();
+    const year = accountingYear();
     const count = await db.journalEntry.count();
     let code = `${prefix}-${year}-${String(count + 1).padStart(6, "0")}`;
     let exists = await db.journalEntry.findUnique({ where: { code } });
@@ -807,7 +829,7 @@ export class AccountingAutomationService {
         where: { invoiceId: invoice.id },
       });
       if (!existingLedger) {
-        const cblCode = `CBL-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+        const cblCode = `CBL-${accountingYear()}-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
         await db.contractBillingLedger.create({
           data: {
             code: cblCode,

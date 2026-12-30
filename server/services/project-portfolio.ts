@@ -1,6 +1,8 @@
-// Project dates are civil dates in the KSA business calendar, not browser instants.
+import { accountingToday } from "../lib/accounting-date";
+
+// Project dates are civil dates in the configured accounting timezone (default Asia/Riyadh).
 export function portfolioDates(now = new Date()) {
-  const day = (offset: number) => new Date(now.getTime() + 10800000 + offset * 86400000).toISOString().slice(0, 10);
+  const day = (offset: number) => accountingToday(new Date(now.getTime() + offset * 86400000));
   return { today: day(0), through: day(14) };
 }
 

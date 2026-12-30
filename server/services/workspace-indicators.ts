@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import {getCronHealth} from './cron-health';
+import { accountingDayRange, accountingToday } from '../lib/accounting-date';
 
 // No employee, supplier or account identifiers are returned to the workspace.
 // Use the request's Prisma client so project membership filters remain in effect.
@@ -22,7 +23,7 @@ export async function workspaceIndicators(db:PrismaClient, modules:string[], rol
     add('Independent requests awaiting review','طلبات مستقلة قيد المراجعة','/projects',
       db.projectRequisition.count({where:{fulfilmentMode:'PROJECT',status:'SUBMITTED'}}));
     add('Active projects past target','مشاريع نشطة تجاوزت الموعد','/projects',
-      db.project.count({where:{status:{in:['ACTIVE','IN_PROGRESS']},targetEndDate:{not:'',lt:now.toISOString().slice(0,10)}}}));
+      db.project.count({where:{status:{in:['ACTIVE','IN_PROGRESS']},targetEndDate:{not:'',lt:accountingToday(now)}}}));
   }
   if(view('manpower') && ['Manpower Manager','Admin','MD / Executive Director'].includes(role)){
     const workers={personnelDomain:'MANPOWER_WORKER',status:{in:['ACTIVE','AVAILABLE','STANDBY']}};
@@ -38,7 +39,7 @@ export async function workspaceIndicators(db:PrismaClient, modules:string[], rol
       db.payslip.count({where:{batch:{status:'APPROVED'},OR:[{paymentIdentityHash:null},{paymentIdentityHash:''}]}}));
   if(view('fleet') && ['Fleet Manager','MD / Executive Director','Admin'].includes(role)){
     add('Assignments past planned return','معدات تجاوزت موعد الإرجاع','/fleet',
-      db.equipmentAssignment.count({where:{status:'ACTIVE',endDate:{lt:new Date(now.toISOString().slice(0,10))}}}));
+      db.equipmentAssignment.count({where:{status:'ACTIVE',endDate:{lt:accountingDayRange(now).start}}}));
     add('Assigned equipment with no usage in 7 days','معدات مخصصة دون استخدام مسجل خلال أسبوع','/fleet',
       db.equipmentAssignment.count({where:{status:'ACTIVE',startDate:{lte:week},usages:{none:{date:{gte:week},status:{not:'REJECTED'}}}}}));
   }

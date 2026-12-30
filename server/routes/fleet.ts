@@ -26,6 +26,7 @@ import {
 } from "../utils";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
+import { accountingMonthRange, accountingYear } from "../lib/accounting-date";
 import {
   normalizeEquipmentCategory,
   parseOptionalComplianceDate,
@@ -102,7 +103,7 @@ async function generateUniqueFleetCode(
     });
     if (!existing) return candidate;
   }
-  const year = new Date().getFullYear();
+  const year = accountingYear();
   const suffix = Math.random().toString(36).substring(2, 8).toUpperCase();
   return `${prefix}-${year}-${Date.now().toString().slice(-5)}-${suffix}`;
 }
@@ -3189,7 +3190,7 @@ router.get("/maintenance/stats", async (req, res) => {
 
   try {
     const now = new Date();
-    const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const firstDayOfMonth = accountingMonthRange(now).start;
 
     const [
       activeWorkOrders,

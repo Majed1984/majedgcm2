@@ -1,5 +1,4 @@
 import { sendRouteError, sendServerError } from "../lib/http-runtime";
-import crypto from "node:crypto";
 import express from "express";
 import { z } from "zod";
 import {
@@ -20,6 +19,13 @@ import { AccountingAutomationService } from "../services/accounting-automation.s
 import { postJournalEntry } from "../services/journal-posting";
 import { postingBank } from "../services/posting-bank";
 import { getAvailableRetention } from "../services/contract-retention";
+import { withIdempotency } from "../services/idempotency";
+import {
+  accountingDayRange,
+  accountingMonthRange,
+  accountingYear,
+  accountingYearRange,
+} from "../lib/accounting-date";
 
 const router = express.Router();
 
@@ -228,8 +234,7 @@ router.post("/reconciliations", async (req, res) => {
 
     if (!Number.isFinite(Number(statementBalance)) || !Number.isFinite(new Date(statementDate).getTime()) || (Array.isArray(lines) && lines.some((line: any) => !Number.isFinite(Number(line.amount)) || !Number.isFinite(new Date(line.transactionDate || statementDate).getTime())))) throw Object.assign(new Error("Finite balances, line amounts, and valid dates are required."), { httpStatus: 400 });
     const stmtBal = roundHalala(Number(statementBalance));
-    const cutoff = new Date(statementDate);
-    cutoff.setUTCHours(23, 59, 59, 999);
+    const cutoff = accountingDayRange(statementDate).end;
     let bookBal = roundHalala(Number(bank.currentBalance || 0));
     if (bank.glAccountId) {
       const glLinesAsOf = await prisma.journalEntryLine.findMany({
@@ -293,7 +298,7 @@ async function validateReconciliationMatch(tx: any, recon: any, line: any, journ
   if (!recon.bankAccount.glAccountId) throw reconciliationError("Configure the bank's GL account before matching.");
   const journal = await tx.journalEntry.findUnique({ where: { id: journalEntryId }, include: { lines: true } });
   if (!journal || journal.status !== "POSTED") throw reconciliationError("A posted journal entry is required.", 400);
-  const cutoff = new Date(recon.statementDate); cutoff.setUTCHours(23,59,59,999);
+  const cutoff = accountingDayRange(recon.statementDate).end;
   if (journal.entryDate > cutoff) throw reconciliationError("The journal is dated after this bank statement.",400);
   if (journal.referenceType === "BANK_RECON_LINE") {
     const source = await tx.bankReconciliationLine.findUnique({where:{id:journal.referenceId},include:{reconciliation:true}});
@@ -390,25 +395,30 @@ router.post("/reconciliations/:id/finalize", async (req, res) => {
     const actor = (req as any).user;
     const role = actor?.role as string;
     if (!hasPermission(role, "finance", "approve")) return res.status(403).json({ error: "Finance approval permission is required." });
-    const result = await withSerializableTransaction(async tx => {
-      await tx.bankReconciliation.updateMany({ where: { id: req.params.id }, data: { id: req.params.id } });
-      const recon = await tx.bankReconciliation.findUnique({ where: { id: req.params.id }, include: { bankAccount: true, lines: true } });
-      if (!recon) throw reconciliationError("Reconciliation not found.", 404);
-      if (recon.status !== "OPEN") throw reconciliationError("Reconciliation is already finalized.");
-      if (!recon.lines.length || recon.lines.some(line => !line.isMatched || !line.journalEntryId)) throw reconciliationError("Match every statement line to posted bank evidence before finalizing.");
-      for (const line of recon.lines) await validateReconciliationMatch(tx, recon, line, line.journalEntryId!);
-      await tx.bankAccount.updateMany({ where: { id: recon.bankAccountId }, data: { id: recon.bankAccountId } });
-      const bank = await tx.bankAccount.findUniqueOrThrow({ where: { id: recon.bankAccountId } });
-      if (![recon.statementBalance, bank.currentBalance].every(Number.isFinite)) throw reconciliationError("Bank and statement balances must be finite.");
-      const difference = roundHalala(recon.statementBalance - bank.currentBalance);
-      if (Math.abs(difference) >= 0.01) throw reconciliationError("Unexplained difference remains. Post an approved, evidenced bank adjustment through Finance, then reconcile. Automatic balancing is prohibited.");
-      const reconciliation = await tx.bankReconciliation.update({ where: { id: recon.id }, data: { bookBalance: bank.currentBalance,
-        difference: 0, status: "RECONCILED", reconciledBy: actor?.name || actor?.email || role, reconciledAt: new Date() }, include: { bankAccount: true, lines: true } });
-      await logAudit("UPDATE", "BankReconciliation", recon.id, `Finalized ${recon.code} against individually verified posted bank movements; no automatic adjustment`, actor, tx);
-      return { reconciliation, journalEntry: null };
-    });
-    res.json(maskEntity(result, role));
-  } catch (e: any) { sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message })); }
+    const outcome = await withIdempotency(
+      "treasury:reconciliation-finalize",
+      req,
+      async (tx) => {
+        await tx.bankReconciliation.updateMany({ where: { id: req.params.id }, data: { id: req.params.id } });
+        const recon = await tx.bankReconciliation.findUnique({ where: { id: req.params.id }, include: { bankAccount: true, lines: true } });
+        if (!recon) throw reconciliationError("Reconciliation not found.", 404);
+        if (recon.status !== "OPEN") throw reconciliationError("Reconciliation is already finalized.");
+        if (!recon.lines.length || recon.lines.some((line: any) => !line.isMatched || !line.journalEntryId)) throw reconciliationError("Match every statement line to posted bank evidence before finalizing.");
+        for (const line of recon.lines) await validateReconciliationMatch(tx, recon, line, line.journalEntryId!);
+        await tx.bankAccount.updateMany({ where: { id: recon.bankAccountId }, data: { id: recon.bankAccountId } });
+        const bank = await tx.bankAccount.findUniqueOrThrow({ where: { id: recon.bankAccountId } });
+        if (![recon.statementBalance, bank.currentBalance].every(Number.isFinite)) throw reconciliationError("Bank and statement balances must be finite.");
+        const difference = roundHalala(recon.statementBalance - bank.currentBalance);
+        if (Math.abs(difference) >= 0.01) throw reconciliationError("Unexplained difference remains. Post an approved, evidenced bank adjustment through Finance, then reconcile. Automatic balancing is prohibited.");
+        const reconciliation = await tx.bankReconciliation.update({ where: { id: recon.id }, data: { bookBalance: bank.currentBalance,
+          difference: 0, status: "RECONCILED", reconciledBy: actor?.name || actor?.email || role, reconciledAt: new Date() }, include: { bankAccount: true, lines: true } });
+        await logAudit("UPDATE", "BankReconciliation", recon.id, `Finalized ${recon.code} against individually verified posted bank movements; no automatic adjustment`, actor, tx);
+        return { reconciliation, journalEntry: null };
+      },
+      { defaultStatus: 200, res }
+    );
+    res.status(outcome.statusCode).json(maskEntity(outcome.body, role));
+  } catch (e: any) { sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) })); }
 });
 
 async function validateActiveBankAccount(tx: any, bankAccountId: string) {
@@ -471,78 +481,83 @@ router.post("/pdcs", async (req, res) => {
       return res.status(400).json({ error: "Receivable PDC must be linked to an issued invoice (invoiceId).", code: "PDC_INVOICE_REQUIRED" });
     }
 
-    const code = await generateCode("PDC", "treasury");
-    const result = await withSerializableTransaction(async (tx) => {
-      const resolvedBankAccountId = bankAccountId ? String(bankAccountId).trim() : null;
-      if (resolvedBankAccountId) {
-        await validateActiveBankAccount(tx, resolvedBankAccountId);
-      }
-
-      let resolvedInvoiceId: string | null = null;
-      let resolvedClientId: string | null = clientId ? String(clientId) : null;
-      if (dir === "RECEIVABLE") {
-        const inv = await tx.financeInvoice.findUnique({ where: { id: String(invoiceId) } });
-        if (!inv) {
-          throw Object.assign(new Error("Linked invoice not found for receivable PDC."), { httpStatus: 404, code: "PDC_INVOICE_NOT_FOUND" });
+    const outcome = await withIdempotency(
+      "treasury:pdc-create",
+      req,
+      async (tx) => {
+        const code = await generateCode("PDC", "treasury", undefined, tx);
+        const resolvedBankAccountId = bankAccountId ? String(bankAccountId).trim() : null;
+        if (resolvedBankAccountId) {
+          await validateActiveBankAccount(tx, resolvedBankAccountId);
         }
-        if (!inv.isIssued || inv.status === "CANCELLED" || inv.invoiceTypeCode === "381") {
-          throw Object.assign(new Error("Receivable PDC must link to an active, issued customer invoice."), { httpStatus: 400, code: "PDC_INVALID_INVOICE" });
-        }
-        if (resolvedClientId && inv.clientId !== resolvedClientId) {
-          throw Object.assign(new Error("Linked invoice does not belong to the specified client."), { httpStatus: 400, code: "PDC_CLIENT_MISMATCH" });
-        }
-        resolvedInvoiceId = inv.id;
-        resolvedClientId = inv.clientId;
-      }
 
-      const pdc = await tx.postDatedCheque.create({
-        data: {
-          code,
-          direction: dir,
-          chequeNumber: String(chequeNumber).trim(),
-          bankName: String(bankName).trim(),
-          bankAccountId: resolvedBankAccountId,
-          clientId: resolvedClientId,
-          invoiceId: resolvedInvoiceId,
-          partyName: String(partyName).trim(),
-          amount: amt,
-          issueDate: issueDate ? new Date(issueDate) : new Date(),
-          maturityDate: new Date(maturityDate),
-          status: dir === "RECEIVABLE" ? "RECEIVED" : "ISSUED",
-          notes: notes ? String(notes).trim() : null,
-        },
-      });
+        let resolvedInvoiceId: string | null = null;
+        let resolvedClientId: string | null = clientId ? String(clientId) : null;
+        if (dir === "RECEIVABLE") {
+          const inv = await tx.financeInvoice.findUnique({ where: { id: String(invoiceId) } });
+          if (!inv) {
+            throw Object.assign(new Error("Linked invoice not found for receivable PDC."), { httpStatus: 404, code: "PDC_INVOICE_NOT_FOUND" });
+          }
+          if (!inv.isIssued || inv.status === "CANCELLED" || inv.invoiceTypeCode === "381") {
+            throw Object.assign(new Error("Receivable PDC must link to an active, issued customer invoice."), { httpStatus: 400, code: "PDC_INVALID_INVOICE" });
+          }
+          if (resolvedClientId && inv.clientId !== resolvedClientId) {
+            throw Object.assign(new Error("Linked invoice does not belong to the specified client."), { httpStatus: 400, code: "PDC_CLIENT_MISMATCH" });
+          }
+          resolvedInvoiceId = inv.id;
+          resolvedClientId = inv.clientId;
+        }
 
-      // Group 2e: For RECEIVABLE PDCs, do NOT credit AR (1200) before the cheque clears and allocates to the invoice.
-      // For PAYABLE PDCs, retain Dr 2010 AP / Cr 2120 PDC Payable registration.
-      let jv: any = null;
-      if (dir === "PAYABLE") {
-        jv = await postBalancedGlInTx({
-          tx,
-          jvPrefix: "JV-PDC",
-          entryDate: pdc.issueDate,
-          description: `${dir} PDC ${pdc.code} (#${pdc.chequeNumber}) — ${pdc.partyName}`,
-          referenceType: "PDC_INIT",
-          referenceId: pdc.id,
-          lines: [
-            { accountCode: "2010", debit: amt, credit: 0, description: `AP Settled by PDC ${pdc.chequeNumber}` },
-            { accountCode: "2120", debit: 0, credit: amt, description: `PDC Payable ${pdc.chequeNumber}` },
-          ],
-          actor: actor || role,
+        const pdc = await tx.postDatedCheque.create({
+          data: {
+            code,
+            direction: dir,
+            chequeNumber: String(chequeNumber).trim(),
+            bankName: String(bankName).trim(),
+            bankAccountId: resolvedBankAccountId,
+            clientId: resolvedClientId,
+            invoiceId: resolvedInvoiceId,
+            partyName: String(partyName).trim(),
+            amount: amt,
+            issueDate: issueDate ? new Date(issueDate) : new Date(),
+            maturityDate: new Date(maturityDate),
+            status: dir === "RECEIVABLE" ? "RECEIVED" : "ISSUED",
+            notes: notes ? String(notes).trim() : null,
+          },
         });
-      } else {
-        await logAudit("CREATE", "PostDatedCheque", pdc.id, `Registered Receivable PDC ${pdc.code} (#${pdc.chequeNumber}) linked to invoice ${resolvedInvoiceId}; AR untouched until clearance`, actor || role, tx);
-      }
 
-      const updated = await tx.postDatedCheque.update({
-        where: { id: pdc.id },
-        data: { ...(jv ? { journalEntryId: jv.id } : {}) },
-        include: { bankAccount: true },
-      });
-      return { pdc: updated, journalEntry: jv };
-    });
+        // Group 2e: For RECEIVABLE PDCs, do NOT credit AR (1200) before the cheque clears and allocates to the invoice.
+        // For PAYABLE PDCs, retain Dr 2010 AP / Cr 2120 PDC Payable registration.
+        let jv: any = null;
+        if (dir === "PAYABLE") {
+          jv = await postBalancedGlInTx({
+            tx,
+            jvPrefix: "JV-PDC",
+            entryDate: pdc.issueDate,
+            description: `${dir} PDC ${pdc.code} (#${pdc.chequeNumber}) — ${pdc.partyName}`,
+            referenceType: "PDC_INIT",
+            referenceId: pdc.id,
+            lines: [
+              { accountCode: "2010", debit: amt, credit: 0, description: `AP Settled by PDC ${pdc.chequeNumber}` },
+              { accountCode: "2120", debit: 0, credit: amt, description: `PDC Payable ${pdc.chequeNumber}` },
+            ],
+            actor: actor || role,
+          });
+        } else {
+          await logAudit("CREATE", "PostDatedCheque", pdc.id, `Registered Receivable PDC ${pdc.code} (#${pdc.chequeNumber}) linked to invoice ${resolvedInvoiceId}; AR untouched until clearance`, actor || role, tx);
+        }
 
-    res.status(201).json(maskEntity(result, role));
+        const updated = await tx.postDatedCheque.update({
+          where: { id: pdc.id },
+          data: { ...(jv ? { journalEntryId: jv.id } : {}) },
+          include: { bankAccount: true },
+        });
+        return { pdc: updated, journalEntry: jv };
+      },
+      { defaultStatus: 201, res }
+    );
+
+    res.status(outcome.statusCode).json(maskEntity(outcome.body, role));
   } catch (e: any) {
     sendRouteError(res, req, e, e?.httpStatus, "Failed to register PDC", () => ({ error: e.message || "Failed to register PDC", ...(e.code ? { code: e.code } : {}) }));
   }
@@ -559,144 +574,149 @@ router.put("/pdcs/:id/transition", async (req, res) => {
       return res.status(400).json({ error: "Allowed PDC transitions: DEPOSITED, CLEARED, BOUNCED, CANCELLED." });
     }
 
-    const result = await withSerializableTransaction(async (tx) => {
-      const pdc = await tx.postDatedCheque.findUnique({ where: { id: req.params.id } });
-      if (!pdc) {
-        const err: any = new Error("PDC record not found.");
-        err.httpStatus = 404;
-        throw err;
-      }
-      if (["CLEARED", "BOUNCED", "CANCELLED"].includes(pdc.status)) {
-        const err: any = new Error(`PDC ${pdc.code} is already finalized in status ${pdc.status}.`);
-        err.httpStatus = 409;
-        throw err;
-      }
+    const outcome = await withIdempotency(
+      "treasury:pdc-transition",
+      req,
+      async (tx) => {
+        const pdc = await tx.postDatedCheque.findUnique({ where: { id: req.params.id } });
+        if (!pdc) {
+          const err: any = new Error("PDC record not found.");
+          err.httpStatus = 404;
+          throw err;
+        }
+        if (["CLEARED", "BOUNCED", "CANCELLED"].includes(pdc.status)) {
+          const err: any = new Error(`PDC ${pdc.code} is already finalized in status ${pdc.status}.`);
+          err.httpStatus = 409;
+          throw err;
+        }
 
-      let jv: any = null;
-      let createdPayment: any = null;
-      if (nextStatus === "CLEARED") {
-        const clearedBank = pdc.bankAccountId ? await validateActiveBankAccount(tx, pdc.bankAccountId) : null;
-        const bankGlCode = resolveBankGlCode(clearedBank);
+        let jv: any = null;
+        let createdPayment: any = null;
+        if (nextStatus === "CLEARED") {
+          const clearedBank = pdc.bankAccountId ? await validateActiveBankAccount(tx, pdc.bankAccountId) : null;
+          const bankGlCode = resolveBankGlCode(clearedBank);
 
-        if (pdc.direction === "RECEIVABLE") {
-          const arCreditCode = pdc.journalEntryId ? "1120" : "1200";
-          jv = await postBalancedGlInTx({
-            tx,
-            jvPrefix: "JV-PDCC",
-            description: `PDC Cleared ${pdc.code} (#${pdc.chequeNumber}) — ${pdc.partyName}`,
-            referenceType: "PDC_CLEAR",
-            referenceId: pdc.id,
-            lines: [
-              { accountCode: bankGlCode, debit: pdc.amount, credit: 0, description: `Bank Deposit from Cleared PDC ${pdc.chequeNumber}` },
-              { accountCode: arCreditCode, debit: 0, credit: pdc.amount, description: `AR Settlement on Cleared PDC ${pdc.chequeNumber}` },
-            ],
-            actor: actor || role,
-          });
-
-          if (pdc.invoiceId) {
-            const inv = await tx.financeInvoice.findUnique({ where: { id: pdc.invoiceId } });
-            if (!inv || inv.status === "CANCELLED") {
-              throw Object.assign(new Error("Linked invoice is missing or cancelled."), { httpStatus: 409, code: "PDC_INVOICE_INVALID" });
-            }
-            const existingPayments = await tx.payment.findMany({
-              where: { invoiceId: inv.id, status: { not: "VOIDED" } },
+          if (pdc.direction === "RECEIVABLE") {
+            const arCreditCode = pdc.journalEntryId ? "1120" : "1200";
+            jv = await postBalancedGlInTx({
+              tx,
+              jvPrefix: "JV-PDCC",
+              description: `PDC Cleared ${pdc.code} (#${pdc.chequeNumber}) — ${pdc.partyName}`,
+              referenceType: "PDC_CLEAR",
+              referenceId: pdc.id,
+              lines: [
+                { accountCode: bankGlCode, debit: pdc.amount, credit: 0, description: `Bank Deposit from Cleared PDC ${pdc.chequeNumber}` },
+                { accountCode: arCreditCode, debit: 0, credit: pdc.amount, description: `AR Settlement on Cleared PDC ${pdc.chequeNumber}` },
+              ],
+              actor: actor || role,
             });
-            const paidBefore = roundHalala(existingPayments.reduce((s, p) => s + Number(p.amount || 0), 0));
-            const invGross = roundHalala(inv.grossAmount ?? (Number(inv.amount || 0) + Number(inv.vatAmount || 0)));
-            const remaining = roundHalala(Math.max(0, invGross - paidBefore));
-            if (pdc.amount > remaining + 0.005) {
-              throw Object.assign(
-                new Error(`PDC amount (SAR ${pdc.amount.toFixed(2)}) exceeds remaining invoice balance (SAR ${remaining.toFixed(2)}).`),
-                { httpStatus: 409, code: "PDC_OVERPAYMENT_REJECTED" }
-              );
+
+            if (pdc.invoiceId) {
+              const inv = await tx.financeInvoice.findUnique({ where: { id: pdc.invoiceId } });
+              if (!inv || inv.status === "CANCELLED") {
+                throw Object.assign(new Error("Linked invoice is missing or cancelled."), { httpStatus: 409, code: "PDC_INVOICE_INVALID" });
+              }
+              const existingPayments = await tx.payment.findMany({
+                where: { invoiceId: inv.id, status: { not: "VOIDED" } },
+              });
+              const paidBefore = roundHalala(existingPayments.reduce((s: number, p: any) => s + Number(p.amount || 0), 0));
+              const invGross = roundHalala(inv.grossAmount ?? (Number(inv.amount || 0) + Number(inv.vatAmount || 0)));
+              const remaining = roundHalala(Math.max(0, invGross - paidBefore));
+              if (pdc.amount > remaining + 0.005) {
+                throw Object.assign(
+                  new Error(`PDC amount (SAR ${pdc.amount.toFixed(2)}) exceeds remaining invoice balance (SAR ${remaining.toFixed(2)}).`),
+                  { httpStatus: 409, code: "PDC_OVERPAYMENT_REJECTED" }
+                );
+              }
+              const payDate = new Date();
+              const payCode = `PAYM-PDC-${accountingYear(payDate)}-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+              createdPayment = await tx.payment.create({
+                data: {
+                  code: payCode,
+                  invoiceId: inv.id,
+                  bankAccountId: pdc.bankAccountId || null,
+                  amount: pdc.amount,
+                  paymentMethod: "PDC",
+                  journalEntryId: jv.id,
+                  reference: pdc.chequeNumber,
+                  paymentDate: payDate,
+                  status: "POSTED",
+                  recordedById: actor?.id || null,
+                },
+              });
+              const newTotalPaid = roundHalala(paidBefore + pdc.amount);
+              const nextInvStatus = newTotalPaid >= invGross - 0.005 ? "PAID" : "PARTIAL";
+              await tx.financeInvoice.update({
+                where: { id: inv.id },
+                data: { status: nextInvStatus },
+              });
             }
-            const payDate = new Date();
-            const payCode = `PAYM-PDC-${payDate.getFullYear()}-${Date.now().toString().slice(-6)}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
-            createdPayment = await tx.payment.create({
-              data: {
-                code: payCode,
-                invoiceId: inv.id,
-                bankAccountId: pdc.bankAccountId || null,
-                amount: pdc.amount,
-                paymentMethod: "PDC",
-                journalEntryId: jv.id,
-                reference: pdc.chequeNumber,
-                paymentDate: payDate,
-                status: "POSTED",
-                recordedById: actor?.id || null,
-              },
-            });
-            const newTotalPaid = roundHalala(paidBefore + pdc.amount);
-            const nextInvStatus = newTotalPaid >= invGross - 0.005 ? "PAID" : "PARTIAL";
-            await tx.financeInvoice.update({
-              where: { id: inv.id },
-              data: { status: nextInvStatus },
+          } else {
+            jv = await postBalancedGlInTx({
+              tx,
+              jvPrefix: "JV-PDCC",
+              description: `PDC Cleared ${pdc.code} (#${pdc.chequeNumber}) — ${pdc.partyName}`,
+              referenceType: "PDC_CLEAR",
+              referenceId: pdc.id,
+              lines: [
+                { accountCode: "2120", debit: pdc.amount, credit: 0, description: `Clear PDC Payable ${pdc.chequeNumber}` },
+                { accountCode: bankGlCode, debit: 0, credit: pdc.amount, description: `Bank Disbursement for Cleared PDC ${pdc.chequeNumber}` },
+              ],
+              actor: actor || role,
             });
           }
-        } else {
-          jv = await postBalancedGlInTx({
-            tx,
-            jvPrefix: "JV-PDCC",
-            description: `PDC Cleared ${pdc.code} (#${pdc.chequeNumber}) — ${pdc.partyName}`,
-            referenceType: "PDC_CLEAR",
-            referenceId: pdc.id,
-            lines: [
-              { accountCode: "2120", debit: pdc.amount, credit: 0, description: `Clear PDC Payable ${pdc.chequeNumber}` },
-              { accountCode: bankGlCode, debit: 0, credit: pdc.amount, description: `Bank Disbursement for Cleared PDC ${pdc.chequeNumber}` },
-            ],
-            actor: actor || role,
-          });
+
+          if (clearedBank && pdc.bankAccountId) {
+            await tx.bankAccount.update({
+              where: { id: pdc.bankAccountId },
+              data: {
+                currentBalance:
+                  pdc.direction === "RECEIVABLE" ? { increment: pdc.amount } : { decrement: pdc.amount },
+              },
+            });
+          }
+        } else if (nextStatus === "BOUNCED" || nextStatus === "CANCELLED") {
+          // Only post GL reversal if an initial GL registration entry was posted (PAYABLE or legacy RECEIVABLE)
+          if (pdc.direction === "PAYABLE" || pdc.journalEntryId) {
+            jv = await postBalancedGlInTx({
+              tx,
+              jvPrefix: "JV-PDCB",
+              description: `PDC ${nextStatus} Reversal ${pdc.code} (#${pdc.chequeNumber}) — ${pdc.partyName}`,
+              referenceType: "PDC_REVERSE",
+              referenceId: pdc.id,
+              lines:
+                pdc.direction === "RECEIVABLE"
+                  ? [
+                      { accountCode: "1200", debit: pdc.amount, credit: 0, description: `Reinstate AR on ${nextStatus} PDC ${pdc.chequeNumber}` },
+                      { accountCode: "1120", debit: 0, credit: pdc.amount, description: `Reverse PDC Receivable ${pdc.chequeNumber}` },
+                    ]
+                  : [
+                      { accountCode: "2120", debit: pdc.amount, credit: 0, description: `Reverse PDC Payable ${pdc.chequeNumber}` },
+                      { accountCode: "2010", debit: 0, credit: pdc.amount, description: `Reinstate AP on ${nextStatus} PDC ${pdc.chequeNumber}` },
+                    ],
+              actor: actor || role,
+            });
+          } else {
+            await logAudit("UPDATE", "PostDatedCheque", pdc.id, `Marked Receivable PDC ${pdc.code} (#${pdc.chequeNumber}) as ${nextStatus}; AR remained unallocated`, actor || role, tx);
+          }
         }
 
-        if (clearedBank && pdc.bankAccountId) {
-          await tx.bankAccount.update({
-            where: { id: pdc.bankAccountId },
-            data: {
-              currentBalance:
-                pdc.direction === "RECEIVABLE" ? { increment: pdc.amount } : { decrement: pdc.amount },
-            },
-          });
-        }
-      } else if (nextStatus === "BOUNCED" || nextStatus === "CANCELLED") {
-        // Only post GL reversal if an initial GL registration entry was posted (PAYABLE or legacy RECEIVABLE)
-        if (pdc.direction === "PAYABLE" || pdc.journalEntryId) {
-          jv = await postBalancedGlInTx({
-            tx,
-            jvPrefix: "JV-PDCB",
-            description: `PDC ${nextStatus} Reversal ${pdc.code} (#${pdc.chequeNumber}) — ${pdc.partyName}`,
-            referenceType: "PDC_REVERSE",
-            referenceId: pdc.id,
-            lines:
-              pdc.direction === "RECEIVABLE"
-                ? [
-                    { accountCode: "1200", debit: pdc.amount, credit: 0, description: `Reinstate AR on ${nextStatus} PDC ${pdc.chequeNumber}` },
-                    { accountCode: "1120", debit: 0, credit: pdc.amount, description: `Reverse PDC Receivable ${pdc.chequeNumber}` },
-                  ]
-                : [
-                    { accountCode: "2120", debit: pdc.amount, credit: 0, description: `Reverse PDC Payable ${pdc.chequeNumber}` },
-                    { accountCode: "2010", debit: 0, credit: pdc.amount, description: `Reinstate AP on ${nextStatus} PDC ${pdc.chequeNumber}` },
-                  ],
-            actor: actor || role,
-          });
-        } else {
-          await logAudit("UPDATE", "PostDatedCheque", pdc.id, `Marked Receivable PDC ${pdc.code} (#${pdc.chequeNumber}) as ${nextStatus}; AR remained unallocated`, actor || role, tx);
-        }
-      }
+        const updated = await tx.postDatedCheque.update({
+          where: { id: pdc.id },
+          data: {
+            status: nextStatus,
+            ...(jv ? { clearedJvId: jv.id } : {}),
+            ...(createdPayment ? { paymentId: createdPayment.id } : {}),
+          },
+          include: { bankAccount: true },
+        });
 
-      const updated = await tx.postDatedCheque.update({
-        where: { id: pdc.id },
-        data: {
-          status: nextStatus,
-          ...(jv ? { clearedJvId: jv.id } : {}),
-          ...(createdPayment ? { paymentId: createdPayment.id } : {}),
-        },
-        include: { bankAccount: true },
-      });
+        return { pdc: updated, journalEntry: jv, payment: createdPayment };
+      },
+      { defaultStatus: 200, res }
+    );
 
-      return { pdc: updated, journalEntry: jv, payment: createdPayment };
-    });
-
-    res.json(maskEntity(result, role));
+    res.status(outcome.statusCode).json(maskEntity(outcome.body, role));
   } catch (e: any) {
     sendRouteError(res, req, e, e?.httpStatus, "Failed to transition PDC", () => ({ error: e.message || "Failed to transition PDC", ...(e.code ? { code: e.code } : {}) }));
   }
@@ -736,26 +756,34 @@ router.post("/cod", async (req, res) => {
     if (!customerName || !courierName || amt <= 0) {
       return res.status(400).json({ error: "customerName, courierName, and positive codAmount are required." });
     }
-    const code = await generateCode("COD", "treasury");
-    const created = await prisma.codShipment.create({
-      data: {
-        code,
-        salesOrderId: salesOrderId ? String(salesOrderId) : null,
-        deliveryNoteId: deliveryNoteId ? String(deliveryNoteId) : null,
-        invoiceId: invoiceId ? String(invoiceId) : null,
-        clientId: clientId ? String(clientId) : null,
-        customerName: String(customerName).trim(),
-        courierName: String(courierName).trim(),
-        trackingNumber: trackingNumber ? String(trackingNumber).trim() : null,
-        codAmount: amt,
-        status: "PENDING_COLLECTION",
-        notes: notes ? String(notes).trim() : null,
+    const outcome = await withIdempotency(
+      "treasury:cod-create",
+      req,
+      async (tx) => {
+        const code = await generateCode("COD", "treasury", undefined, tx);
+        const created = await tx.codShipment.create({
+          data: {
+            code,
+            salesOrderId: salesOrderId ? String(salesOrderId) : null,
+            deliveryNoteId: deliveryNoteId ? String(deliveryNoteId) : null,
+            invoiceId: invoiceId ? String(invoiceId) : null,
+            clientId: clientId ? String(clientId) : null,
+            customerName: String(customerName).trim(),
+            courierName: String(courierName).trim(),
+            trackingNumber: trackingNumber ? String(trackingNumber).trim() : null,
+            codAmount: amt,
+            status: "PENDING_COLLECTION",
+            notes: notes ? String(notes).trim() : null,
+          },
+        });
+        await logAudit("CREATE", "CodShipment", created.id, `Registered COD Shipment ${created.code} (${created.courierName}, SAR ${amt.toFixed(2)})`, actor || role, tx);
+        return created;
       },
-    });
-    await logAudit("CREATE", "CodShipment", created.id, `Registered COD Shipment ${created.code} (${created.courierName}, SAR ${amt.toFixed(2)})`, actor || role);
-    res.status(201).json(maskEntity(created, role));
+      { defaultStatus: 201, res }
+    );
+    res.status(outcome.statusCode).json(maskEntity(outcome.body, role));
   } catch (e: any) {
-    sendServerError(res, req, e, "Failed to create COD shipment");
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to create COD shipment", () => ({ error: e.message || "Failed to create COD shipment", ...(e.code ? { code: e.code } : {}) }));
   }
 });
 
@@ -765,53 +793,58 @@ router.put("/cod/:id/collect", async (req, res) => {
     const role = actor?.role as string;
     if (!hasPermission(role, "finance", "edit")) return res.status(403).json({ error: "Access denied" });
 
-    const result = await withSerializableTransaction(async (tx) => {
-      const cod = await tx.codShipment.findUnique({ where: { id: req.params.id } });
-      if (!cod) {
-        const err: any = new Error("COD shipment not found.");
-        err.httpStatus = 404;
-        throw err;
-      }
-      if (cod.status !== "PENDING_COLLECTION") {
-        const err: any = new Error(`COD ${cod.code} cannot be collected from status ${cod.status}.`);
-        err.httpStatus = 409;
-        throw err;
-      }
+    const outcome = await withIdempotency(
+      "treasury:cod-collect",
+      req,
+      async (tx) => {
+        const cod = await tx.codShipment.findUnique({ where: { id: req.params.id } });
+        if (!cod) {
+          const err: any = new Error("COD shipment not found.");
+          err.httpStatus = 404;
+          throw err;
+        }
+        if (cod.status !== "PENDING_COLLECTION") {
+          const err: any = new Error(`COD ${cod.code} cannot be collected from status ${cod.status}.`);
+          err.httpStatus = 409;
+          throw err;
+        }
 
-      const collectedAmt = roundHalala(Number(req.body?.collectedAmount ?? cod.codAmount));
-      if (collectedAmt <= 0) {
-        const err: any = new Error("collectedAmount must be positive.");
-        err.httpStatus = 400;
-        throw err;
-      }
+        const collectedAmt = roundHalala(Number(req.body?.collectedAmount ?? cod.codAmount));
+        if (collectedAmt <= 0) {
+          const err: any = new Error("collectedAmount must be positive.");
+          err.httpStatus = 400;
+          throw err;
+        }
 
-      // Dr 1150 COD Clearing Receivable / Cr 1200 Accounts Receivable
-      const jv = await postBalancedGlInTx({
-        tx,
-        jvPrefix: "JV-CODC",
-        description: `COD Collected by ${cod.courierName} for ${cod.code} (${cod.customerName})`,
-        referenceType: "COD_COLLECT",
-        referenceId: cod.id,
-        lines: [
-          { accountCode: "1150", debit: collectedAmt, credit: 0, description: `Courier COD Receivable (${cod.code})` },
-          { accountCode: "1200", debit: 0, credit: collectedAmt, description: `Customer AR Collected via COD (${cod.code})` },
-        ],
-        actor: actor || role,
-      });
+        // Dr 1150 COD Clearing Receivable / Cr 1200 Accounts Receivable
+        const jv = await postBalancedGlInTx({
+          tx,
+          jvPrefix: "JV-CODC",
+          description: `COD Collected by ${cod.courierName} for ${cod.code} (${cod.customerName})`,
+          referenceType: "COD_COLLECT",
+          referenceId: cod.id,
+          lines: [
+            { accountCode: "1150", debit: collectedAmt, credit: 0, description: `Courier COD Receivable (${cod.code})` },
+            { accountCode: "1200", debit: 0, credit: collectedAmt, description: `Customer AR Collected via COD (${cod.code})` },
+          ],
+          actor: actor || role,
+        });
 
-      const updated = await tx.codShipment.update({
-        where: { id: cod.id },
-        data: {
-          collectedAmount: collectedAmt,
-          status: "COLLECTED_BY_COURIER",
-          collectionJvId: jv.id,
-          collectedAt: new Date(),
-        },
-      });
-      return { cod: updated, journalEntry: jv };
-    });
+        const updated = await tx.codShipment.update({
+          where: { id: cod.id },
+          data: {
+            collectedAmount: collectedAmt,
+            status: "COLLECTED_BY_COURIER",
+            collectionJvId: jv.id,
+            collectedAt: new Date(),
+          },
+        });
+        return { cod: updated, journalEntry: jv };
+      },
+      { defaultStatus: 200, res }
+    );
 
-    res.json(maskEntity(result, role));
+    res.status(outcome.statusCode).json(maskEntity(outcome.body, role));
   } catch (e: any) {
     sendRouteError(res, req, e, e?.httpStatus, "Failed to collect COD shipment", () => ({ error: e.message || "Failed to collect COD shipment", ...(e.code ? { code: e.code } : {}) }));
   }
@@ -826,73 +859,78 @@ router.put("/cod/:id/settle", async (req, res) => {
     const { bankAccountId, courierFee } = req.body;
     const fee = roundHalala(Math.max(0, Number(courierFee || 0)));
 
-    const result = await withSerializableTransaction(async (tx) => {
-      const cod = await tx.codShipment.findUnique({ where: { id: req.params.id } });
-      if (!cod) {
-        const err: any = new Error("COD shipment not found.");
-        err.httpStatus = 404;
-        throw err;
-      }
-      if (cod.status !== "COLLECTED_BY_COURIER") {
-        const err: any = new Error(`COD ${cod.code} must be COLLECTED_BY_COURIER before bank settlement (current: ${cod.status}).`);
-        err.httpStatus = 409;
-        throw err;
-      }
+    const outcome = await withIdempotency(
+      "treasury:cod-settle",
+      req,
+      async (tx) => {
+        const cod = await tx.codShipment.findUnique({ where: { id: req.params.id } });
+        if (!cod) {
+          const err: any = new Error("COD shipment not found.");
+          err.httpStatus = 404;
+          throw err;
+        }
+        if (cod.status !== "COLLECTED_BY_COURIER") {
+          const err: any = new Error(`COD ${cod.code} must be COLLECTED_BY_COURIER before bank settlement (current: ${cod.status}).`);
+          err.httpStatus = 409;
+          throw err;
+        }
 
-      const collected = roundHalala(cod.collectedAmount || cod.codAmount);
-      const netBank = roundHalala(collected - fee);
-      if (netBank <= 0) {
-        const err: any = new Error("Courier fee cannot exceed collected COD amount.");
-        err.httpStatus = 400;
-        throw err;
-      }
+        const collected = roundHalala(cod.collectedAmount || cod.codAmount);
+        const netBank = roundHalala(collected - fee);
+        if (netBank <= 0) {
+          const err: any = new Error("Courier fee cannot exceed collected COD amount.");
+          err.httpStatus = 400;
+          throw err;
+        }
 
-      const resolvedBankAccountId = bankAccountId ? String(bankAccountId).trim() : null;
-      const settledBank = resolvedBankAccountId ? await validateActiveBankAccount(tx, resolvedBankAccountId) : null;
-      const bankGlCode = resolveBankGlCode(settledBank);
+        const resolvedBankAccountId = bankAccountId ? String(bankAccountId).trim() : null;
+        const settledBank = resolvedBankAccountId ? await validateActiveBankAccount(tx, resolvedBankAccountId) : null;
+        const bankGlCode = resolveBankGlCode(settledBank);
 
-      const glLines: Array<{ accountCode: string; debit: number; credit: number; description: string }> = [
-        { accountCode: bankGlCode, debit: netBank, credit: 0, description: `COD Bank Settlement Net Deposit (${cod.code})` },
-      ];
-      if (fee > 0) {
-        glLines.push({ accountCode: "6050", debit: fee, credit: 0, description: `Courier COD Collection Fee (${cod.code} - ${cod.courierName})` });
-      }
-      glLines.push({ accountCode: "1150", debit: 0, credit: collected, description: `Clear COD Clearing Receivable (${cod.code})` });
+        const glLines: Array<{ accountCode: string; debit: number; credit: number; description: string }> = [
+          { accountCode: bankGlCode, debit: netBank, credit: 0, description: `COD Bank Settlement Net Deposit (${cod.code})` },
+        ];
+        if (fee > 0) {
+          glLines.push({ accountCode: "6050", debit: fee, credit: 0, description: `Courier COD Collection Fee (${cod.code} - ${cod.courierName})` });
+        }
+        glLines.push({ accountCode: "1150", debit: 0, credit: collected, description: `Clear COD Clearing Receivable (${cod.code})` });
 
-      const jv = await postBalancedGlInTx({
-        tx,
-        jvPrefix: "JV-CODS",
-        description: `COD Bank Settlement ${cod.code} from ${cod.courierName} (Net SAR ${netBank.toFixed(2)}, Fee SAR ${fee.toFixed(2)})`,
-        referenceType: "COD_SETTLE",
-        referenceId: cod.id,
-        lines: glLines,
-        actor: actor || role,
-      });
-
-      if (settledBank && resolvedBankAccountId) {
-        await tx.bankAccount.update({
-          where: { id: resolvedBankAccountId },
-          data: { currentBalance: { increment: netBank } },
+        const jv = await postBalancedGlInTx({
+          tx,
+          jvPrefix: "JV-CODS",
+          description: `COD Bank Settlement ${cod.code} from ${cod.courierName} (Net SAR ${netBank.toFixed(2)}, Fee SAR ${fee.toFixed(2)})`,
+          referenceType: "COD_SETTLE",
+          referenceId: cod.id,
+          lines: glLines,
+          actor: actor || role,
         });
-      }
 
-      const updated = await tx.codShipment.update({
-        where: { id: cod.id },
-        data: {
-          courierFee: fee,
-          netSettlementAmount: netBank,
-          bankAccountId: resolvedBankAccountId,
-          settlementJvId: jv.id,
-          status: "SETTLED_TO_BANK",
-          settledAt: new Date(),
-        },
-        include: { bankAccount: true },
-      });
+        if (settledBank && resolvedBankAccountId) {
+          await tx.bankAccount.update({
+            where: { id: resolvedBankAccountId },
+            data: { currentBalance: { increment: netBank } },
+          });
+        }
 
-      return { cod: updated, journalEntry: jv };
-    });
+        const updated = await tx.codShipment.update({
+          where: { id: cod.id },
+          data: {
+            courierFee: fee,
+            netSettlementAmount: netBank,
+            bankAccountId: resolvedBankAccountId,
+            settlementJvId: jv.id,
+            status: "SETTLED_TO_BANK",
+            settledAt: new Date(),
+          },
+          include: { bankAccount: true },
+        });
 
-    res.json(maskEntity(result, role));
+        return { cod: updated, journalEntry: jv };
+      },
+      { defaultStatus: 200, res }
+    );
+
+    res.status(outcome.statusCode).json(maskEntity(outcome.body, role));
   } catch (e: any) {
     sendRouteError(res, req, e, e?.httpStatus, "Failed to settle COD shipment", () => ({ error: e.message || "Failed to settle COD shipment", ...(e.code ? { code: e.code } : {}) }));
   }
@@ -946,29 +984,34 @@ router.post("/adjustments/:id/:decision",async(req,res)=>{
   const decision=req.params.decision;
   if (!["approve","reject"].includes(decision)) return res.sendStatus(404);
   try {
-    const result=await withSerializableTransaction(async tx=>{
-      const adj=await tx.financialAdjustment.findUnique({where:{id:req.params.id}});
-      if (!adj || adj.adjustmentType!=="CUSTOMER_REFUND" || adj.status!=="PENDING" || !adj.invoiceId || !adj.bankAccountId)
-        throw Object.assign(new Error("No pending refund found."),{httpStatus:409});
-      if (adj.createdBy===actor.id) throw Object.assign(new Error("A different approver is required."),{httpStatus:403});
-      const claimed=await tx.financialAdjustment.updateMany({where:{id:adj.id,status:"PENDING"},data:{status:decision==="approve"?"POSTED":"REJECTED"}});
-      if (!claimed.count) throw Object.assign(new Error("Already reviewed."),{httpStatus:409});
-      await logAudit(decision.toUpperCase(),"FinancialAdjustment",adj.id,adj.code,actor,tx);
-      if (decision==="reject") return {adjustment:{...adj,status:"REJECTED"},journalEntry:null};
-      // The credit query counts posted refunds, so exclude this reservation until posting.
-      const {bank,invoice}=await checkRefund(tx,adj.invoiceId,adj.amount,adj.bankAccountId,adj.id);
-      if (invoice.clientId!==adj.clientId) throw Object.assign(new Error("Customer changed."),{httpStatus:409});
-      const debit=await tx.bankAccount.updateMany({where:{id:bank.id,isActive:true,currentBalance:{gte:adj.amount}},data:{currentBalance:{decrement:adj.amount}}});
-      if (!debit.count) throw Object.assign(new Error("Insufficient funds."),{httpStatus:409});
-      const journalEntry=await postBalancedGlInTx({tx,jvPrefix:"JV-CRF",referenceType:"CUSTOMER_REFUND",referenceId:adj.id,
-        description:`Customer refund ${adj.code} for ${invoice.code}: ${adj.reason}`,actor,
-        lines:[{accountCode:"1200",debit:adj.amount,credit:0,description:adj.code},
-          {accountCode:resolveBankGlCode(bank),debit:0,credit:adj.amount,description:adj.code}]});
-      const adjustment=await tx.financialAdjustment.update({where:{id:adj.id},data:{journalEntryId:journalEntry.id}});
-      return {adjustment,journalEntry};
-    });
-    res.json(maskEntity(result,actor.role));
-  } catch(e:any){sendRouteError(res, req, e, e?.httpStatus, "Refund review failed.", () => ({error:e.httpStatus?e.message:"Refund review failed."}));}
+    const outcome = await withIdempotency(
+      "treasury:adjustment-review",
+      req,
+      async (tx) => {
+        const adj=await tx.financialAdjustment.findUnique({where:{id:req.params.id}});
+        if (!adj || adj.adjustmentType!=="CUSTOMER_REFUND" || adj.status!=="PENDING" || !adj.invoiceId || !adj.bankAccountId)
+          throw Object.assign(new Error("No pending refund found."),{httpStatus:409});
+        if (adj.createdBy===actor.id) throw Object.assign(new Error("A different approver is required."),{httpStatus:403});
+        const claimed=await tx.financialAdjustment.updateMany({where:{id:adj.id,status:"PENDING"},data:{status:decision==="approve"?"POSTED":"REJECTED"}});
+        if (!claimed.count) throw Object.assign(new Error("Already reviewed."),{httpStatus:409});
+        await logAudit(decision.toUpperCase(),"FinancialAdjustment",adj.id,adj.code,actor,tx);
+        if (decision==="reject") return {adjustment:{...adj,status:"REJECTED"},journalEntry:null};
+        // The credit query counts posted refunds, so exclude this reservation until posting.
+        const {bank,invoice}=await checkRefund(tx,adj.invoiceId,adj.amount,adj.bankAccountId,adj.id);
+        if (invoice.clientId!==adj.clientId) throw Object.assign(new Error("Customer changed."),{httpStatus:409});
+        const debit=await tx.bankAccount.updateMany({where:{id:bank.id,isActive:true,currentBalance:{gte:adj.amount}},data:{currentBalance:{decrement:adj.amount}}});
+        if (!debit.count) throw Object.assign(new Error("Insufficient funds."),{httpStatus:409});
+        const journalEntry=await postBalancedGlInTx({tx,jvPrefix:"JV-CRF",referenceType:"CUSTOMER_REFUND",referenceId:adj.id,
+          description:`Customer refund ${adj.code} for ${invoice.code}: ${adj.reason}`,actor,
+          lines:[{accountCode:"1200",debit:adj.amount,credit:0,description:adj.code},
+            {accountCode:resolveBankGlCode(bank),debit:0,credit:adj.amount,description:adj.code}]});
+        const adjustment=await tx.financialAdjustment.update({where:{id:adj.id},data:{journalEntryId:journalEntry.id}});
+        return {adjustment,journalEntry};
+      },
+      { defaultStatus: 200, res }
+    );
+    res.status(outcome.statusCode).json(maskEntity(outcome.body,actor.role));
+  } catch(e:any){sendRouteError(res, req, e, e?.httpStatus, "Refund review failed.", () => ({error:e.httpStatus?e.message:"Refund review failed.", ...(e.code ? { code: e.code } : {})}));}
 });
 
 router.post("/adjustments", async (req, res) => {
@@ -984,82 +1027,87 @@ router.post("/adjustments", async (req, res) => {
       return res.status(400).json({ error: "adjustmentType (CUSTOMER_REFUND/VENDOR_ADJUSTMENT), partyName, positive amount, and reason are required." });
     }
 
-    const code = await generateCode(type === "CUSTOMER_REFUND" ? "CREF" : "VADJ", "treasury");
-    const result = await withSerializableTransaction(async (tx) => {
-      const resolvedBankAccountId = bankAccountId ? String(bankAccountId).trim() : null;
-      const adjBank = resolvedBankAccountId ? await validateActiveBankAccount(tx, resolvedBankAccountId) : null;
-      if (type === "CUSTOMER_REFUND") {
-        if (!actor?.id || !adjBank || !resolvedBankAccountId || vendorBillId || (!invoiceId && !req.body.invoiceCode))
-          throw Object.assign(new Error("Select a bank and enter an invoice reference."),{httpStatus:400});
-        const id=invoiceId || (await tx.financeInvoice.findUnique({where:{code:String(req.body.invoiceCode).trim()}}))?.id;
-        if (!id) throw Object.assign(new Error("Invoice not found."),{httpStatus:404});
-        const {invoice}=await checkRefund(tx,String(id),amt,resolvedBankAccountId);
-        if (clientId && clientId!==invoice.clientId) throw Object.assign(new Error("Customer mismatch."),{httpStatus:400});
-        const adjustment=await tx.financialAdjustment.create({data:{code,adjustmentType:type,clientId:invoice.clientId,
-          partyName:invoice.client.name,invoiceId:invoice.id,bankAccountId:resolvedBankAccountId,amount:amt,
-          reason:String(reason).trim(),status:"PENDING",createdBy:actor.id}});
-        await logAudit("CREATE","FinancialAdjustment",adjustment.id,`Refund submitted against ${invoice.code}`,actor,tx);
-        return {adjustment,journalEntry:null};
-      }
-      if (invoiceId) throw Object.assign(new Error("Unexpected customer invoice."),{httpStatus:400});
-
-      if (vendorBillId) {
-        if (type !== "VENDOR_ADJUSTMENT") {
-          const err: any = new Error("vendorBillId is only valid for VENDOR_ADJUSTMENT adjustments.");
-          err.httpStatus = 400;
-          throw err;
+    const outcome = await withIdempotency(
+      "treasury:adjustment-create",
+      req,
+      async (tx) => {
+        const code = await generateCode(type === "CUSTOMER_REFUND" ? "CREF" : "VADJ", "treasury", undefined, tx);
+        const resolvedBankAccountId = bankAccountId ? String(bankAccountId).trim() : null;
+        const adjBank = resolvedBankAccountId ? await validateActiveBankAccount(tx, resolvedBankAccountId) : null;
+        if (type === "CUSTOMER_REFUND") {
+          if (!actor?.id || !adjBank || !resolvedBankAccountId || vendorBillId || (!invoiceId && !req.body.invoiceCode))
+            throw Object.assign(new Error("Select a bank and enter an invoice reference."),{httpStatus:400});
+          const id=invoiceId || (await tx.financeInvoice.findUnique({where:{code:String(req.body.invoiceCode).trim()}}))?.id;
+          if (!id) throw Object.assign(new Error("Invoice not found."),{httpStatus:404});
+          const {invoice}=await checkRefund(tx,String(id),amt,resolvedBankAccountId);
+          if (clientId && clientId!==invoice.clientId) throw Object.assign(new Error("Customer mismatch."),{httpStatus:400});
+          const adjustment=await tx.financialAdjustment.create({data:{code,adjustmentType:type,clientId:invoice.clientId,
+            partyName:invoice.client.name,invoiceId:invoice.id,bankAccountId:resolvedBankAccountId,amount:amt,
+            reason:String(reason).trim(),status:"PENDING",createdBy:actor.id}});
+          await logAudit("CREATE","FinancialAdjustment",adjustment.id,`Refund submitted against ${invoice.code}`,actor,tx);
+          return {adjustment,journalEntry:null};
         }
-        const vb = await tx.vendorBill.findUnique({ where: { id: String(vendorBillId) } });
-        if (!vb) {
-          const err: any = new Error("Referenced vendor bill not found.");
-          err.httpStatus = 404;
-          throw err;
+        if (invoiceId) throw Object.assign(new Error("Unexpected customer invoice."),{httpStatus:400});
+
+        if (vendorBillId) {
+          if (type !== "VENDOR_ADJUSTMENT") {
+            const err: any = new Error("vendorBillId is only valid for VENDOR_ADJUSTMENT adjustments.");
+            err.httpStatus = 400;
+            throw err;
+          }
+          const vb = await tx.vendorBill.findUnique({ where: { id: String(vendorBillId) } });
+          if (!vb) {
+            const err: any = new Error("Referenced vendor bill not found.");
+            err.httpStatus = 404;
+            throw err;
+          }
+          if (vb.status === "CANCELLED") {
+            const err: any = new Error("Cannot post adjustment against a CANCELLED vendor bill.");
+            err.httpStatus = 409;
+            err.code = "VENDOR_BILL_CANCELLED";
+            throw err;
+          }
+          if (!["APPROVED", "PAID"].includes(vb.status)) {
+            const err: any = new Error(`Vendor bill must be APPROVED or PAID before posting a vendor adjustment (current status: ${vb.status}).`);
+            err.httpStatus = 409;
+            err.code = "INVALID_VENDOR_BILL_STATUS";
+            throw err;
+          }
         }
-        if (vb.status === "CANCELLED") {
-          const err: any = new Error("Cannot post adjustment against a CANCELLED vendor bill.");
-          err.httpStatus = 409;
-          err.code = "VENDOR_BILL_CANCELLED";
-          throw err;
-        }
-        if (!["APPROVED", "PAID"].includes(vb.status)) {
-          const err: any = new Error(`Vendor bill must be APPROVED or PAID before posting a vendor adjustment (current status: ${vb.status}).`);
-          err.httpStatus = 409;
-          err.code = "INVALID_VENDOR_BILL_STATUS";
-          throw err;
-        }
-      }
 
-      const adj = await tx.financialAdjustment.create({
-        data: {
-          code,
-          adjustmentType: type,
-          clientId: clientId ? String(clientId) : null,
-          partyName: String(partyName).trim(),
-          invoiceId: invoiceId ? String(invoiceId) : null,
-          vendorBillId: vendorBillId ? String(vendorBillId) : null,
-          bankAccountId: resolvedBankAccountId,
-          amount: amt,
-          reason: String(reason).trim(),
-          status: "POSTED",
-          createdBy: actor?.name || actor?.email || role,
-        },
-      });
+        const adj = await tx.financialAdjustment.create({
+          data: {
+            code,
+            adjustmentType: type,
+            clientId: clientId ? String(clientId) : null,
+            partyName: String(partyName).trim(),
+            invoiceId: invoiceId ? String(invoiceId) : null,
+            vendorBillId: vendorBillId ? String(vendorBillId) : null,
+            bankAccountId: resolvedBankAccountId,
+            amount: amt,
+            reason: String(reason).trim(),
+            status: "POSTED",
+            createdBy: actor?.name || actor?.email || role,
+          },
+        });
 
-      const jv = await postBalancedGlInTx({
-        tx, jvPrefix:"JV-VAD", description:`Vendor Adjustment ${adj.code} (${adj.partyName}): ${adj.reason}`,
-        referenceType:type, referenceId:adj.id, actor,
-        lines:[{accountCode:"2010",debit:amt,credit:0,description:`Vendor AP Debit Adjustment (${adj.code})`},
-          {accountCode:"5010",debit:0,credit:amt,description:`Vendor Rebate / Cost Reduction (${adj.code})`}]
-      });
+        const jv = await postBalancedGlInTx({
+          tx, jvPrefix:"JV-VAD", description:`Vendor Adjustment ${adj.code} (${adj.partyName}): ${adj.reason}`,
+          referenceType:type, referenceId:adj.id, actor,
+          lines:[{accountCode:"2010",debit:amt,credit:0,description:`Vendor AP Debit Adjustment (${adj.code})`},
+            {accountCode:"5010",debit:0,credit:amt,description:`Vendor Rebate / Cost Reduction (${adj.code})`}]
+        });
 
-      const updated = await tx.financialAdjustment.update({
-        where: { id: adj.id },
-        data: { journalEntryId: jv.id },
-      });
-      return { adjustment: updated, journalEntry: jv };
-    });
+        const updated = await tx.financialAdjustment.update({
+          where: { id: adj.id },
+          data: { journalEntryId: jv.id },
+        });
+        return { adjustment: updated, journalEntry: jv };
+      },
+      { defaultStatus: 201, res }
+    );
 
-    res.status(201).json(maskEntity(result, role));
+    res.status(outcome.statusCode).json(maskEntity(outcome.body, role));
   } catch (e: any) {
     sendRouteError(res, req, e, e?.httpStatus, "Failed to post financial adjustment", () => ({ error: e.message || "Failed to post financial adjustment", ...(e.code ? { code: e.code } : {}) }));
   }
@@ -1137,59 +1185,64 @@ router.post("/fx/settle", async (req, res) => {
     // PAYABLE:    paying LESS SAR than booked   => FX Gain (+); paying MORE     => FX Loss (-)
     const fxGainLossSar = dir === "RECEIVABLE" ? roundHalala(settledSar - bookedSar) : roundHalala(bookedSar - settledSar);
 
-    const code = await generateCode("FXS", "treasury");
-    const result = await withSerializableTransaction(async (tx) => {
-      const fx = await tx.fxSettlement.create({
-        data: {
-          code,
-          direction: dir,
-          referenceType: String(referenceType || "INVOICE").toUpperCase(),
-          referenceId: referenceId ? String(referenceId) : null,
-          partyName: String(partyName).trim(),
-          currencyCode: cur,
-          foreignAmount: fAmt,
-          bookingRate: bRate,
-          settlementRate: sRate,
-          bookedSar,
-          settledSar,
-          fxGainLossSar,
-          createdBy: actor?.name || actor?.email || role,
-        },
-      });
+    const outcome = await withIdempotency(
+      "treasury:fx-settle",
+      req,
+      async (tx) => {
+        const code = await generateCode("FXS", "treasury", undefined, tx);
+        const fx = await tx.fxSettlement.create({
+          data: {
+            code,
+            direction: dir,
+            referenceType: String(referenceType || "INVOICE").toUpperCase(),
+            referenceId: referenceId ? String(referenceId) : null,
+            partyName: String(partyName).trim(),
+            currencyCode: cur,
+            foreignAmount: fAmt,
+            bookingRate: bRate,
+            settlementRate: sRate,
+            bookedSar,
+            settledSar,
+            fxGainLossSar,
+            createdBy: actor?.name || actor?.email || role,
+          },
+        });
 
-      const lines: Array<{ accountCode: string; debit: number; credit: number; description: string }> = [];
-      if (dir === "RECEIVABLE") {
-        lines.push({ accountCode: "1010", debit: settledSar, credit: 0, description: `FX Receipt ${fAmt} ${cur} @ ${sRate}` });
-        lines.push({ accountCode: "1200", debit: 0, credit: bookedSar, description: `Settle FX AR ${fAmt} ${cur} @ ${bRate}` });
-      } else {
-        lines.push({ accountCode: "2010", debit: bookedSar, credit: 0, description: `Settle FX AP ${fAmt} ${cur} @ ${bRate}` });
-        lines.push({ accountCode: "1010", debit: 0, credit: settledSar, description: `FX Disbursement ${fAmt} ${cur} @ ${sRate}` });
-      }
+        const lines: Array<{ accountCode: string; debit: number; credit: number; description: string }> = [];
+        if (dir === "RECEIVABLE") {
+          lines.push({ accountCode: "1010", debit: settledSar, credit: 0, description: `FX Receipt ${fAmt} ${cur} @ ${sRate}` });
+          lines.push({ accountCode: "1200", debit: 0, credit: bookedSar, description: `Settle FX AR ${fAmt} ${cur} @ ${bRate}` });
+        } else {
+          lines.push({ accountCode: "2010", debit: bookedSar, credit: 0, description: `Settle FX AP ${fAmt} ${cur} @ ${bRate}` });
+          lines.push({ accountCode: "1010", debit: 0, credit: settledSar, description: `FX Disbursement ${fAmt} ${cur} @ ${sRate}` });
+        }
 
-      if (fxGainLossSar > 0) {
-        lines.push({ accountCode: "4090", debit: 0, credit: fxGainLossSar, description: `Realized FX Gain (${fx.code})` });
-      } else if (fxGainLossSar < 0) {
-        lines.push({ accountCode: "6090", debit: Math.abs(fxGainLossSar), credit: 0, description: `Realized FX Loss (${fx.code})` });
-      }
+        if (fxGainLossSar > 0) {
+          lines.push({ accountCode: "4090", debit: 0, credit: fxGainLossSar, description: `Realized FX Gain (${fx.code})` });
+        } else if (fxGainLossSar < 0) {
+          lines.push({ accountCode: "6090", debit: Math.abs(fxGainLossSar), credit: 0, description: `Realized FX Loss (${fx.code})` });
+        }
 
-      const jv = await postBalancedGlInTx({
-        tx,
-        jvPrefix: "JV-FX",
-        description: `Multi-Currency FX Settlement ${fx.code} (${fAmt} ${cur}, Book ${bRate} -> Settle ${sRate}, ${fxGainLossSar >= 0 ? "Gain" : "Loss"} SAR ${Math.abs(fxGainLossSar).toFixed(2)})`,
-        referenceType: "FX_SETTLEMENT",
-        referenceId: fx.id,
-        lines,
-        actor: actor || role,
-      });
+        const jv = await postBalancedGlInTx({
+          tx,
+          jvPrefix: "JV-FX",
+          description: `Multi-Currency FX Settlement ${fx.code} (${fAmt} ${cur}, Book ${bRate} -> Settle ${sRate}, ${fxGainLossSar >= 0 ? "Gain" : "Loss"} SAR ${Math.abs(fxGainLossSar).toFixed(2)})`,
+          referenceType: "FX_SETTLEMENT",
+          referenceId: fx.id,
+          lines,
+          actor: actor || role,
+        });
 
-      const updated = await tx.fxSettlement.update({
-        where: { id: fx.id },
-        data: { journalEntryId: jv.id },
-      });
-      return { fxSettlement: updated, journalEntry: jv };
-    });
+        const updated = await tx.fxSettlement.update({
+          where: { id: fx.id },
+          data: { journalEntryId: jv.id },
+        });
+        return { fxSettlement: updated, journalEntry: jv };
+      },
+      { defaultStatus: 201, res }
+    );
 
-    res.status(201).json(maskEntity(result, role));
+    res.status(outcome.statusCode).json(maskEntity(outcome.body, role));
   } catch (e: any) {
     sendRouteError(res, req, e, e?.httpStatus, "Failed to post FX settlement", () => ({ error: e.message || "Failed to post FX settlement", ...(e.code ? { code: e.code } : {}) }));
   }
@@ -1227,7 +1280,7 @@ router.post("/fiscal-years", async (req, res) => {
     const role = actor?.role as string;
     if (!hasPermission(role, "finance", "edit")) return res.status(403).json({ error: "Access denied" });
 
-    const yearNum = Number(req.body?.year || new Date().getFullYear());
+    const yearNum = Number(req.body?.year || accountingYear());
     if (!Number.isInteger(yearNum) || yearNum < 2020 || yearNum > 2100) {
       return res.status(400).json({ error: "Valid integer year (e.g. 2026) is required." });
     }
@@ -1235,17 +1288,15 @@ router.post("/fiscal-years", async (req, res) => {
     const existing = await prisma.fiscalYear.findUnique({ where: { code } });
     if (existing) return res.status(409).json({ error: `Fiscal year ${code} already exists.` });
 
-    const startDate = new Date(Date.UTC(yearNum, 0, 1, 0, 0, 0));
-    const endDate = new Date(Date.UTC(yearNum, 11, 31, 23, 59, 59, 999));
+    const { start: startDate, end: endDate } = accountingYearRange(yearNum);
 
     const periods = Array.from({ length: 12 }, (_, idx) => {
-      const mStart = new Date(Date.UTC(yearNum, idx, 1, 0, 0, 0));
-      const mEnd = new Date(Date.UTC(yearNum, idx + 1, 0, 23, 59, 59, 999));
+      const mRange = accountingMonthRange(yearNum, idx + 1);
       return {
         periodNumber: idx + 1,
-        name: `${yearNum}-${String(idx + 1).padStart(2, "0")}`,
-        startDate: mStart,
-        endDate: mEnd,
+        name: mRange.period,
+        startDate: mRange.start,
+        endDate: mRange.end,
         isLocked: false,
       };
     });
@@ -1838,37 +1889,11 @@ router.post("/contract-billing", async (req, res) => {
     const contractId = parsed.contractId;
     const baseAmt = roundHalala(parsed.amount);
 
-    const rawIdempotencyKey =
-      (req.headers["idempotency-key"] as string) ||
-      (req.headers["x-idempotency-key"] as string) ||
-      undefined;
-    const idempotencyKey = rawIdempotencyKey ? String(rawIdempotencyKey).trim() : undefined;
-
-    if (type === "ADVANCE_PAYMENT") {
-      if (!idempotencyKey || idempotencyKey.length > 200) {
-        return res.status(400).json({
-          error: "Supply an Idempotency-Key header (1-200 characters) for advance payments.",
-          code: "IDEMPOTENCY_KEY_REQUIRED",
-        });
-      }
-      if (!parsed.bankAccountId) {
-        return res.status(400).json({
-          error: "Select an active bankAccountId for advance payments.",
-          code: "BANK_ACCOUNT_REQUIRED",
-        });
-      }
-    } else if (idempotencyKey && idempotencyKey.length > 200) {
-      return res.status(400).json({
-        error: "Idempotency-Key must be at most 200 characters.",
-        code: "INVALID_IDEMPOTENCY_KEY",
-      });
-    }
-
     // Always read VAT rate from system settings — ignore any vatRate supplied in the request body.
     const settings = await getSystemSettings();
     const systemVatRate = Number(settings.vatRate ?? 0.15);
 
-    const canonicalPayload = JSON.stringify({
+    const fingerprintPayload = {
       contractId,
       clientId: parsed.clientId ?? null,
       entryType: type,
@@ -1879,283 +1904,231 @@ router.post("/contract-billing", async (req, res) => {
       progressPct: parsed.progressPct ?? null,
       notes: parsed.notes ?? null,
       legacyReason: parsed.legacyReason ?? null,
-    });
-    const requestFingerprint = crypto.createHash("sha256").update(canonicalPayload).digest("hex");
-    const idemScope = "contract-billing";
+    };
 
-    const result = await withSerializableTransaction(async (tx) => {
-      // 1. Pre-lock idempotency lookup
-      if (idempotencyKey) {
-        const existingIdem = await tx.paymentIdempotencyRecord.findUnique({
-          where: {
-            invoiceId_idempotencyKey: {
-              invoiceId: idemScope,
-              idempotencyKey,
-            },
-          },
+    const outcome = await withIdempotency(
+      "treasury:contract-billing",
+      req,
+      async (tx) => {
+        if (type === "ADVANCE_PAYMENT" && !parsed.bankAccountId) {
+          throw Object.assign(new Error("Select an active bankAccountId for advance payments."), {
+            httpStatus: 400,
+            code: "BANK_ACCOUNT_REQUIRED",
+          });
+        }
+
+        // 1. Lock parent contract row to serialize concurrent advances and releases
+        const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
+        if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+          await tx.$executeRaw`SELECT "id" FROM "Contract" WHERE "id" = ${contractId} FOR UPDATE`;
+        }
+        const locked = await tx.contract.updateMany({ where: { id: contractId }, data: { updatedAt: new Date() } });
+        if (!locked.count) throw Object.assign(new Error("Contract not found"), { httpStatus: 404 });
+
+        const contract = await tx.contract.findUnique({
+          where: { id: contractId },
+          select: { id: true, code: true, clientId: true, value: true },
         });
-        if (existingIdem) {
-          if (existingIdem.requestFingerprint !== requestFingerprint) {
+        if (!contract) throw Object.assign(new Error("Contract not found"), { httpStatus: 404 });
+
+        // 2. Block IPC_PROGRESS and RETENTION_RELEASE bypasses; route to project claims workflow.
+        //    Only allow legacy path for Admin on a contract with NO linked Project AND a written legacyReason.
+        if (type === "IPC_PROGRESS" || type === "RETENTION_RELEASE") {
+          const linkedProjects = await tx.project.findMany({
+            where: { contractId },
+            select: { id: true },
+          });
+          const isAdmin = ["Admin", "System Admin"].includes(role);
+          if (linkedProjects.length > 0 || !isAdmin || !parsed.legacyReason) {
             throw Object.assign(
-              new Error(`Idempotency key '${idempotencyKey}' was already used with a different contract billing payload.`),
-              { httpStatus: 409, code: "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH" }
+              new Error("Progress billing and retention release are created from the project claims workflow."),
+              { httpStatus: 409, code: "USE_PROJECT_CLAIMS" }
             );
           }
-          const stored = JSON.parse(existingIdem.responsePayload);
-          return { ...stored, idempotentReplay: true, _httpStatus: existingIdem.responseStatus || 201 };
-        }
-      }
 
-      // 2. Lock parent contract row to serialize concurrent advances and releases
-      const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
-      if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
-        await tx.$executeRaw`SELECT "id" FROM "Contract" WHERE "id" = ${contractId} FOR UPDATE`;
-      }
-      const locked = await tx.contract.updateMany({ where: { id: contractId }, data: { updatedAt: new Date() } });
-      if (!locked.count) throw Object.assign(new Error("Contract not found"), { httpStatus: 404 });
+          const vatAmt = type === "IPC_PROGRESS" ? roundHalala(baseAmt * systemVatRate) : 0;
+          const grossAmt = roundHalala(baseAmt + vatAmt);
+          const retPct = type === "IPC_PROGRESS" ? (parsed.retentionPct ?? 10) : 0;
+          const retentionHeld = type === "IPC_PROGRESS" ? roundHalala(baseAmt * (retPct / 100)) : 0;
 
-      // 3. Post-lock idempotency re-check to protect against concurrent races
-      if (idempotencyKey) {
-        const existingAfterLock = await tx.paymentIdempotencyRecord.findUnique({
-          where: {
-            invoiceId_idempotencyKey: {
-              invoiceId: idemScope,
-              idempotencyKey,
-            },
-          },
-        });
-        if (existingAfterLock) {
-          if (existingAfterLock.requestFingerprint !== requestFingerprint) {
-            throw Object.assign(
-              new Error(`Idempotency key '${idempotencyKey}' was already used with a different contract billing payload.`),
-              { httpStatus: 409, code: "IDEMPOTENCY_KEY_PAYLOAD_MISMATCH" }
-            );
+          if (type === "IPC_PROGRESS") {
+            if (!(contract.value > 0)) {
+              throw Object.assign(new Error("Contract value must be positive before posting progress billing."), {
+                httpStatus: 400,
+                code: "INVALID_CONTRACT_VALUE",
+              });
+            }
+            const existingIpcs = await tx.contractBillingLedger.findMany({
+              where: { contractId, entryType: "IPC_PROGRESS", status: { in: ["POSTED", "RELEASED"] } },
+              select: { amount: true },
+            });
+            const priorTotal = roundHalala(existingIpcs.reduce((s: number, e: any) => s + Number(e.amount || 0), 0));
+            if (priorTotal + baseAmt > contract.value + 0.005) {
+              throw Object.assign(
+                new Error("Progress billing exceeds the contract value."),
+                { httpStatus: 400, code: "IPC_EXCEEDS_CONTRACT_VALUE" }
+              );
+            }
+          } else {
+            const retention = await getAvailableRetention(tx, { contractId });
+            if (baseAmt > retention.available + 0.005) {
+              throw Object.assign(
+                new Error("Retention release exceeds the contract's available held retention."),
+                { httpStatus: 400, code: "RETENTION_RELEASE_EXCEEDS_HELD" }
+              );
+            }
           }
-          const stored = JSON.parse(existingAfterLock.responsePayload);
-          return { ...stored, idempotentReplay: true, _httpStatus: existingAfterLock.responseStatus || 201 };
+
+          const selectedBank = parsed.bankAccountId ? await postingBank(tx, parsed.bankAccountId) : null;
+          const combinedNotes = parsed.notes
+            ? `${parsed.notes} | [Legacy Admin Reason: ${parsed.legacyReason}]`
+            : `[Legacy Admin Reason: ${parsed.legacyReason}]`;
+          const code = await generateCode(type === "IPC_PROGRESS" ? "IPC" : "RET", "treasury", undefined, tx);
+          const rec = await tx.contractBillingLedger.create({
+            data: {
+              code,
+              contractId,
+              clientId: parsed.clientId || contract.clientId || null,
+              entryType: type,
+              invoiceId: parsed.invoiceId || null,
+              bankAccountId: selectedBank?.id || null,
+              amount: baseAmt,
+              vatAmount: vatAmt,
+              retentionPct: retPct,
+              retentionHeld,
+              progressPct: parsed.progressPct ?? 0,
+              status: type === "RETENTION_RELEASE" ? "RELEASED" : "POSTED",
+              notes: combinedNotes,
+              createdBy: actor?.name || actor?.email || role,
+              createdById: actor?.id || null,
+            },
+          });
+
+          let glLines: Array<{ accountCode: string; debit: number; credit: number; description: string }>;
+          if (type === "IPC_PROGRESS") {
+            const arCollectible = roundHalala(grossAmt - retentionHeld);
+            glLines = [
+              { accountCode: "1200", debit: arCollectible, credit: 0, description: `Legacy IPC Progress Receivable (${rec.code})` },
+              ...(retentionHeld > 0
+                ? [{ accountCode: "1260", debit: retentionHeld, credit: 0, description: `Contract Retention Holdback ${retPct}% (${rec.code})` }]
+                : []),
+              { accountCode: "4010", debit: 0, credit: baseAmt, description: `Legacy IPC Progress Revenue (${rec.code})` },
+              ...(vatAmt > 0 ? [{ accountCode: "2050", debit: 0, credit: vatAmt, description: `ZATCA IPC VAT Output (${rec.code})` }] : []),
+            ];
+          } else {
+            const debitAccountCode = selectedBank?.glAccount?.code || "1010";
+            glLines = [
+              { accountCode: debitAccountCode, debit: baseAmt, credit: 0, description: `Legacy Retention Cash Release (${rec.code})` },
+              { accountCode: "1260", debit: 0, credit: baseAmt, description: `Clear Contract Retention Receivable (${rec.code})` },
+            ];
+            if (selectedBank) {
+              await tx.bankAccount.update({
+                where: { id: selectedBank.id },
+                data: { currentBalance: { increment: baseAmt } },
+              });
+            }
+          }
+
+          const jv = await postBalancedGlInTx({
+            tx,
+            jvPrefix: "JV-CBL",
+            description: `Legacy Contract Billing (${type}) ${rec.code} — SAR ${baseAmt.toFixed(2)}`,
+            referenceType: "CONTRACT_BILLING",
+            referenceId: rec.id,
+            lines: glLines,
+            actor: actor || role,
+          });
+
+          const updated = await tx.contractBillingLedger.update({
+            where: { id: rec.id },
+            data: { journalEntryId: jv.id },
+          });
+          await logAudit(
+            "CREATE",
+            "ContractBillingLedger",
+            updated.id,
+            `Legacy projectless contract billing (${type}) ${updated.code} for contract ${contract.code}: ${parsed.legacyReason}`,
+            actor || role,
+            tx
+          );
+
+          return { record: updated, journalEntry: jv };
         }
-      }
 
-      const contract = await tx.contract.findUnique({
-        where: { id: contractId },
-        select: { id: true, code: true, clientId: true, value: true },
-      });
-      if (!contract) throw Object.assign(new Error("Contract not found"), { httpStatus: 404 });
+        // 3. ADVANCE_PAYMENT workflow: active bank account, system settings VAT, contract cap, PENDING_APPROVAL (no GL until second-person approval)
+        const bank = await postingBank(tx, parsed.bankAccountId);
+        if (!bank) {
+          throw Object.assign(new Error("Select an active bank account."), {
+            httpStatus: 400,
+            code: "BANK_ACCOUNT_REQUIRED",
+          });
+        }
 
-      // 4. Block IPC_PROGRESS and RETENTION_RELEASE bypasses; route to project claims workflow.
-      //    Only allow legacy path for Admin on a contract with NO linked Project AND a written legacyReason.
-      if (type === "IPC_PROGRESS" || type === "RETENTION_RELEASE") {
-        const linkedProjects = await tx.project.findMany({
-          where: { contractId },
-          select: { id: true },
-        });
-        const isAdmin = ["Admin", "System Admin"].includes(role);
-        if (linkedProjects.length > 0 || !isAdmin || !parsed.legacyReason) {
+        if (!(contract.value > 0)) {
+          throw Object.assign(new Error("Contract value must be positive before recording an advance payment."), {
+            httpStatus: 400,
+            code: "INVALID_CONTRACT_VALUE",
+          });
+        }
+
+        const approvedAdvances = await computeApprovedContractAdvances(tx, contractId);
+        const remainingUncovered = roundHalala(Math.max(0, contract.value - approvedAdvances));
+        if (baseAmt > contract.value + 0.005 || baseAmt > remainingUncovered + 0.005) {
           throw Object.assign(
-            new Error("Progress billing and retention release are created from the project claims workflow."),
-            { httpStatus: 409, code: "USE_PROJECT_CLAIMS" }
+            new Error(
+              `Advance amount (SAR ${baseAmt.toFixed(2)}) exceeds remaining uncovered contract value (SAR ${remainingUncovered.toFixed(2)}).`
+            ),
+            { httpStatus: 400, code: "ADVANCE_EXCEEDS_CONTRACT_VALUE" }
           );
         }
 
-        const vatAmt = type === "IPC_PROGRESS" ? roundHalala(baseAmt * systemVatRate) : 0;
-        const grossAmt = roundHalala(baseAmt + vatAmt);
-        const retPct = type === "IPC_PROGRESS" ? (parsed.retentionPct ?? 10) : 0;
-        const retentionHeld = type === "IPC_PROGRESS" ? roundHalala(baseAmt * (retPct / 100)) : 0;
-
-        if (type === "IPC_PROGRESS") {
-          if (!(contract.value > 0)) {
-            throw Object.assign(new Error("Contract value must be positive before posting progress billing."), {
-              httpStatus: 400,
-              code: "INVALID_CONTRACT_VALUE",
-            });
-          }
-          const existingIpcs = await tx.contractBillingLedger.findMany({
-            where: { contractId, entryType: "IPC_PROGRESS", status: { in: ["POSTED", "RELEASED"] } },
-            select: { amount: true },
-          });
-          const priorTotal = roundHalala(existingIpcs.reduce((s: number, e: any) => s + Number(e.amount || 0), 0));
-          if (priorTotal + baseAmt > contract.value + 0.005) {
-            throw Object.assign(
-              new Error("Progress billing exceeds the contract value."),
-              { httpStatus: 400, code: "IPC_EXCEEDS_CONTRACT_VALUE" }
-            );
-          }
-        } else {
-          const retention = await getAvailableRetention(tx, { contractId });
-          if (baseAmt > retention.available + 0.005) {
-            throw Object.assign(
-              new Error("Retention release exceeds the contract's available held retention."),
-              { httpStatus: 400, code: "RETENTION_RELEASE_EXCEEDS_HELD" }
-            );
-          }
-        }
-
-        const selectedBank = parsed.bankAccountId ? await postingBank(tx, parsed.bankAccountId) : null;
-        const combinedNotes = parsed.notes
-          ? `${parsed.notes} | [Legacy Admin Reason: ${parsed.legacyReason}]`
-          : `[Legacy Admin Reason: ${parsed.legacyReason}]`;
-        const code = await generateCode(type === "IPC_PROGRESS" ? "IPC" : "RET", "treasury", undefined, tx);
+        const vatAmt = roundHalala(baseAmt * systemVatRate);
+        const code = await generateCode("ADV", "treasury", undefined, tx);
         const rec = await tx.contractBillingLedger.create({
           data: {
             code,
             contractId,
             clientId: parsed.clientId || contract.clientId || null,
-            entryType: type,
+            entryType: "ADVANCE_PAYMENT",
             invoiceId: parsed.invoiceId || null,
-            bankAccountId: selectedBank?.id || null,
+            bankAccountId: bank.id,
             amount: baseAmt,
             vatAmount: vatAmt,
-            retentionPct: retPct,
-            retentionHeld,
+            retentionPct: 0,
+            retentionHeld: 0,
             progressPct: parsed.progressPct ?? 0,
-            status: type === "RETENTION_RELEASE" ? "RELEASED" : "POSTED",
-            notes: combinedNotes,
+            status: "PENDING_APPROVAL",
+            journalEntryId: null,
+            notes: parsed.notes || null,
             createdBy: actor?.name || actor?.email || role,
             createdById: actor?.id || null,
           },
         });
 
-        let glLines: Array<{ accountCode: string; debit: number; credit: number; description: string }>;
-        if (type === "IPC_PROGRESS") {
-          const arCollectible = roundHalala(grossAmt - retentionHeld);
-          glLines = [
-            { accountCode: "1200", debit: arCollectible, credit: 0, description: `Legacy IPC Progress Receivable (${rec.code})` },
-            ...(retentionHeld > 0
-              ? [{ accountCode: "1260", debit: retentionHeld, credit: 0, description: `Contract Retention Holdback ${retPct}% (${rec.code})` }]
-              : []),
-            { accountCode: "4010", debit: 0, credit: baseAmt, description: `Legacy IPC Progress Revenue (${rec.code})` },
-            ...(vatAmt > 0 ? [{ accountCode: "2050", debit: 0, credit: vatAmt, description: `ZATCA IPC VAT Output (${rec.code})` }] : []),
-          ];
-        } else {
-          const debitAccountCode = selectedBank?.glAccount?.code || "1010";
-          glLines = [
-            { accountCode: debitAccountCode, debit: baseAmt, credit: 0, description: `Legacy Retention Cash Release (${rec.code})` },
-            { accountCode: "1260", debit: 0, credit: baseAmt, description: `Clear Contract Retention Receivable (${rec.code})` },
-          ];
-          if (selectedBank) {
-            await tx.bankAccount.update({
-              where: { id: selectedBank.id },
-              data: { currentBalance: { increment: baseAmt } },
-            });
-          }
-        }
-
-        const jv = await postBalancedGlInTx({
-          tx,
-          jvPrefix: "JV-CBL",
-          description: `Legacy Contract Billing (${type}) ${rec.code} — SAR ${baseAmt.toFixed(2)}`,
-          referenceType: "CONTRACT_BILLING",
-          referenceId: rec.id,
-          lines: glLines,
-          actor: actor || role,
-        });
-
-        const updated = await tx.contractBillingLedger.update({
-          where: { id: rec.id },
-          data: { journalEntryId: jv.id },
-        });
         await logAudit(
           "CREATE",
           "ContractBillingLedger",
-          updated.id,
-          `Legacy projectless contract billing (${type}) ${updated.code} for contract ${contract.code}: ${parsed.legacyReason}`,
+          rec.id,
+          `Created pending advance payment ${rec.code} on contract ${contract.code} (SAR ${baseAmt.toFixed(2)} + VAT SAR ${vatAmt.toFixed(2)}, bank ${bank.code}) awaiting second-person approval`,
           actor || role,
           tx
         );
 
-        const payload = { record: updated, journalEntry: jv };
-        if (idempotencyKey) {
-          await tx.paymentIdempotencyRecord.create({
-            data: {
-              invoiceId: idemScope,
-              idempotencyKey,
-              requestFingerprint,
-              status: "COMPLETED",
-              responseStatus: 201,
-              responsePayload: JSON.stringify(payload),
-            },
-          });
-        }
-        return { ...payload, _httpStatus: 201 };
+        return { record: rec, journalEntry: null };
+      },
+      {
+        defaultStatus: 201,
+        required: type === "ADVANCE_PAYMENT",
+        requiredMessage: "Supply an Idempotency-Key header (1-200 characters) for advance payments.",
+        fingerprintPayload,
+        res,
       }
+    );
 
-      // 5. ADVANCE_PAYMENT workflow: active bank account, system settings VAT, contract cap, PENDING_APPROVAL (no GL until second-person approval)
-      const bank = await postingBank(tx, parsed.bankAccountId);
-      if (!bank) {
-        throw Object.assign(new Error("Select an active bank account."), {
-          httpStatus: 400,
-          code: "BANK_ACCOUNT_REQUIRED",
-        });
-      }
-
-      if (!(contract.value > 0)) {
-        throw Object.assign(new Error("Contract value must be positive before recording an advance payment."), {
-          httpStatus: 400,
-          code: "INVALID_CONTRACT_VALUE",
-        });
-      }
-
-      const approvedAdvances = await computeApprovedContractAdvances(tx, contractId);
-      const remainingUncovered = roundHalala(Math.max(0, contract.value - approvedAdvances));
-      if (baseAmt > contract.value + 0.005 || baseAmt > remainingUncovered + 0.005) {
-        throw Object.assign(
-          new Error(
-            `Advance amount (SAR ${baseAmt.toFixed(2)}) exceeds remaining uncovered contract value (SAR ${remainingUncovered.toFixed(2)}).`
-          ),
-          { httpStatus: 400, code: "ADVANCE_EXCEEDS_CONTRACT_VALUE" }
-        );
-      }
-
-      const vatAmt = roundHalala(baseAmt * systemVatRate);
-      const code = await generateCode("ADV", "treasury", undefined, tx);
-      const rec = await tx.contractBillingLedger.create({
-        data: {
-          code,
-          contractId,
-          clientId: parsed.clientId || contract.clientId || null,
-          entryType: "ADVANCE_PAYMENT",
-          invoiceId: parsed.invoiceId || null,
-          bankAccountId: bank.id,
-          amount: baseAmt,
-          vatAmount: vatAmt,
-          retentionPct: 0,
-          retentionHeld: 0,
-          progressPct: parsed.progressPct ?? 0,
-          status: "PENDING_APPROVAL",
-          journalEntryId: null,
-          notes: parsed.notes || null,
-          createdBy: actor?.name || actor?.email || role,
-          createdById: actor?.id || null,
-        },
-      });
-
-      await logAudit(
-        "CREATE",
-        "ContractBillingLedger",
-        rec.id,
-        `Created pending advance payment ${rec.code} on contract ${contract.code} (SAR ${baseAmt.toFixed(2)} + VAT SAR ${vatAmt.toFixed(2)}, bank ${bank.code}) awaiting second-person approval`,
-        actor || role,
-        tx
-      );
-
-      const responsePayload = { record: rec, journalEntry: null };
-      await tx.paymentIdempotencyRecord.create({
-        data: {
-          invoiceId: idemScope,
-          idempotencyKey: idempotencyKey!,
-          requestFingerprint,
-          status: "COMPLETED",
-          responseStatus: 201,
-          responsePayload: JSON.stringify(responsePayload),
-        },
-      });
-
-      return { ...responsePayload, _httpStatus: 201 };
-    });
-
-    const httpStatus = (result as any)._httpStatus || 201;
-    const { _httpStatus, ...body } = result as any;
-    res.status(httpStatus).json(maskEntity(body, role));
+    const responseBody = outcome.replayed
+      ? { ...(outcome.body as Record<string, unknown>), idempotentReplay: true }
+      : outcome.body;
+    res.status(outcome.statusCode).json(maskEntity(responseBody, role));
   } catch (e: any) {
     sendRouteError(res, req, e, e?.httpStatus, "Failed to process contract billing entry", () => ({
       error: e.message || "Failed to process contract billing entry",
@@ -2185,166 +2158,175 @@ router.post("/contract-billing/:id/approve", async (req, res) => {
       return res.status(400).json({ error: "Contract billing entry ID is required." });
     }
 
-    const result = await withSerializableTransaction(async (tx) => {
-      const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
-      if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
-        await tx.$executeRaw`SELECT "id" FROM "ContractBillingLedger" WHERE "id" = ${entryId} FOR UPDATE`;
-      }
+    const outcome = await withIdempotency(
+      "treasury:contract-billing-approve",
+      req,
+      async (tx) => {
+        const dbUrl = (process.env.DATABASE_URL || "").toLowerCase();
+        if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+          await tx.$executeRaw`SELECT "id" FROM "ContractBillingLedger" WHERE "id" = ${entryId} FOR UPDATE`;
+        }
 
-      const existing = await tx.contractBillingLedger.findUnique({ where: { id: entryId } });
-      if (!existing) {
-        throw Object.assign(new Error("Contract billing entry not found."), { httpStatus: 404 });
-      }
-      if (existing.entryType !== "ADVANCE_PAYMENT") {
-        throw Object.assign(new Error("Only pending advance payment entries can be approved here."), {
-          httpStatus: 400,
-          code: "INVALID_ENTRY_TYPE",
-        });
-      }
-      if (existing.status !== "PENDING_APPROVAL") {
-        throw Object.assign(new Error(`Advance payment ${existing.code} has already been processed (${existing.status}).`), {
-          httpStatus: 409,
-          code: "ALREADY_PROCESSED",
-        });
-      }
+        const existing = await tx.contractBillingLedger.findUnique({ where: { id: entryId } });
+        if (!existing) {
+          throw Object.assign(new Error("Contract billing entry not found."), { httpStatus: 404 });
+        }
+        if (existing.entryType !== "ADVANCE_PAYMENT") {
+          throw Object.assign(new Error("Only pending advance payment entries can be approved here."), {
+            httpStatus: 400,
+            code: "INVALID_ENTRY_TYPE",
+          });
+        }
+        if (existing.status !== "PENDING_APPROVAL") {
+          throw Object.assign(new Error(`Advance payment ${existing.code} has already been processed (${existing.status}).`), {
+            httpStatus: 409,
+            code: "ALREADY_PROCESSED",
+          });
+        }
 
-      // Segregation of Duties: approver must be a different authenticated user than the creator
-      const actorId = actor?.id ? String(actor.id) : null;
-      const sameCreatorById = Boolean(actorId && existing.createdById && actorId === existing.createdById);
-      const sameCreatorByIdentity = Boolean(
-        !existing.createdById &&
-          ((actor?.email && existing.createdBy === actor.email) || (actor?.name && existing.createdBy === actor.name))
-      );
-      if (!actorId || sameCreatorById || sameCreatorByIdentity) {
-        throw Object.assign(
-          new Error("Segregation of Duties: the creator of an advance payment cannot approve it."),
-          { httpStatus: 403, code: "SOD_VIOLATION" }
+        // Segregation of Duties: approver must be a different authenticated user than the creator
+        const actorId = actor?.id ? String(actor.id) : null;
+        const sameCreatorById = Boolean(actorId && existing.createdById && actorId === existing.createdById);
+        const sameCreatorByIdentity = Boolean(
+          !existing.createdById &&
+            ((actor?.email && existing.createdBy === actor.email) || (actor?.name && existing.createdBy === actor.name))
         );
-      }
+        if (!actorId || sameCreatorById || sameCreatorByIdentity) {
+          throw Object.assign(
+            new Error("Segregation of Duties: the creator of an advance payment cannot approve it."),
+            { httpStatus: 403, code: "SOD_VIOLATION" }
+          );
+        }
 
-      // Lock parent contract before re-checking remaining uncovered contract value
-      if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
-        await tx.$executeRaw`SELECT "id" FROM "Contract" WHERE "id" = ${existing.contractId} FOR UPDATE`;
-      }
-      const lockedContract = await tx.contract.updateMany({
-        where: { id: existing.contractId },
-        data: { updatedAt: new Date() },
-      });
-      if (!lockedContract.count) {
-        throw Object.assign(new Error("Parent contract not found."), { httpStatus: 404 });
-      }
-
-      const contract = await tx.contract.findUnique({
-        where: { id: existing.contractId },
-        select: { id: true, code: true, value: true },
-      });
-      if (!contract || !(contract.value > 0)) {
-        throw Object.assign(new Error("Parent contract has no valid positive contract value."), {
-          httpStatus: 409,
-          code: "INVALID_CONTRACT_VALUE",
+        // Lock parent contract before re-checking remaining uncovered contract value
+        if (dbUrl.startsWith("postgres://") || dbUrl.startsWith("postgresql://")) {
+          await tx.$executeRaw`SELECT "id" FROM "Contract" WHERE "id" = ${existing.contractId} FOR UPDATE`;
+        }
+        const lockedContract = await tx.contract.updateMany({
+          where: { id: existing.contractId },
+          data: { updatedAt: new Date() },
         });
-      }
+        if (!lockedContract.count) {
+          throw Object.assign(new Error("Parent contract not found."), { httpStatus: 404 });
+        }
 
-      const approvedAdvances = await computeApprovedContractAdvances(tx, existing.contractId, existing.id);
-      const remainingUncovered = roundHalala(Math.max(0, contract.value - approvedAdvances));
-      if (existing.amount > contract.value + 0.005 || existing.amount > remainingUncovered + 0.005) {
-        throw Object.assign(
-          new Error(
-            `Advance amount (SAR ${existing.amount.toFixed(2)}) exceeds remaining uncovered contract value (SAR ${remainingUncovered.toFixed(2)}).`
-          ),
-          { httpStatus: 409, code: "ADVANCE_EXCEEDS_CONTRACT_VALUE" }
+        const contract = await tx.contract.findUnique({
+          where: { id: existing.contractId },
+          select: { id: true, code: true, value: true },
+        });
+        if (!contract || !(contract.value > 0)) {
+          throw Object.assign(new Error("Parent contract has no valid positive contract value."), {
+            httpStatus: 409,
+            code: "INVALID_CONTRACT_VALUE",
+          });
+        }
+
+        const approvedAdvances = await computeApprovedContractAdvances(tx, existing.contractId, existing.id);
+        const remainingUncovered = roundHalala(Math.max(0, contract.value - approvedAdvances));
+        if (existing.amount > contract.value + 0.005 || existing.amount > remainingUncovered + 0.005) {
+          throw Object.assign(
+            new Error(
+              `Advance amount (SAR ${existing.amount.toFixed(2)}) exceeds remaining uncovered contract value (SAR ${remainingUncovered.toFixed(2)}).`
+            ),
+            { httpStatus: 409, code: "ADVANCE_EXCEEDS_CONTRACT_VALUE" }
+          );
+        }
+
+        const bank = await postingBank(tx, existing.bankAccountId);
+        if (!bank) {
+          throw Object.assign(new Error("Advance payment requires an active bank account before posting."), {
+            httpStatus: 409,
+            code: "BANK_ACCOUNT_REQUIRED",
+          });
+        }
+
+        const baseAmt = roundHalala(existing.amount);
+        const vatAmt = roundHalala(existing.vatAmount || 0);
+        const grossAmt = roundHalala(baseAmt + vatAmt);
+
+        const glLines = [
+          {
+            accountCode: bank.glAccount.code,
+            debit: grossAmt,
+            credit: 0,
+            description: `Customer Advance Received in Bank ${bank.code} (${existing.code})`,
+          },
+          {
+            accountCode: "2150",
+            debit: 0,
+            credit: baseAmt,
+            description: `Unearned Customer Advance Liability (${existing.code})`,
+          },
+          ...(vatAmt > 0
+            ? [{ accountCode: "2050", debit: 0, credit: vatAmt, description: `ZATCA Advance VAT Output (${existing.code})` }]
+            : []),
+        ];
+
+        const approvalNote = bodyCheck.data.note;
+        const updatedNotes = approvalNote
+          ? existing.notes
+            ? `${existing.notes} | [Approval Note: ${approvalNote}]`
+            : `[Approval Note: ${approvalNote}]`
+          : existing.notes;
+
+        const claimed = await tx.contractBillingLedger.updateMany({
+          where: { id: existing.id, status: "PENDING_APPROVAL" },
+          data: {
+            status: "POSTED",
+            approvedById: actorId,
+            approvedBy: actor?.name || actor?.email || role,
+            approvedAt: new Date(),
+            notes: updatedNotes,
+          },
+        });
+        if (claimed.count !== 1) {
+          throw Object.assign(new Error(`Advance payment ${existing.code} has already been processed.`), {
+            httpStatus: 409,
+            code: "ALREADY_PROCESSED",
+          });
+        }
+
+        const jv = await postBalancedGlInTx({
+          tx,
+          jvPrefix: "JV-CBL",
+          description: `Contract Advance Payment ${existing.code} — SAR ${baseAmt.toFixed(2)} (Bank ${bank.code})`,
+          referenceType: "CONTRACT_BILLING",
+          referenceId: existing.id,
+          lines: glLines,
+          actor: actor || role,
+        });
+
+        await tx.bankAccount.update({
+          where: { id: bank.id },
+          data: { currentBalance: { increment: grossAmt } },
+        });
+
+        const updated = await tx.contractBillingLedger.update({
+          where: { id: existing.id },
+          data: {
+            journalEntryId: jv.id,
+          },
+        });
+
+        await logAudit(
+          "APPROVE",
+          "ContractBillingLedger",
+          updated.id,
+          `Approved and posted advance payment ${updated.code} (SAR ${baseAmt.toFixed(2)} + VAT SAR ${vatAmt.toFixed(2)}) to bank ${bank.code} (GL ${bank.glAccount.code}, JV ${jv.code})`,
+          actor || role,
+          tx
         );
+
+        return { record: updated, journalEntry: jv };
+      },
+      {
+        defaultStatus: 200,
+        fingerprintPayload: { entryId, note: bodyCheck.data.note ?? null },
+        res,
       }
+    );
 
-      const bank = await postingBank(tx, existing.bankAccountId);
-      if (!bank) {
-        throw Object.assign(new Error("Advance payment requires an active bank account before posting."), {
-          httpStatus: 409,
-          code: "BANK_ACCOUNT_REQUIRED",
-        });
-      }
-
-      const baseAmt = roundHalala(existing.amount);
-      const vatAmt = roundHalala(existing.vatAmount || 0);
-      const grossAmt = roundHalala(baseAmt + vatAmt);
-
-      const glLines = [
-        {
-          accountCode: bank.glAccount.code,
-          debit: grossAmt,
-          credit: 0,
-          description: `Customer Advance Received in Bank ${bank.code} (${existing.code})`,
-        },
-        {
-          accountCode: "2150",
-          debit: 0,
-          credit: baseAmt,
-          description: `Unearned Customer Advance Liability (${existing.code})`,
-        },
-        ...(vatAmt > 0
-          ? [{ accountCode: "2050", debit: 0, credit: vatAmt, description: `ZATCA Advance VAT Output (${existing.code})` }]
-          : []),
-      ];
-
-      const approvalNote = bodyCheck.data.note;
-      const updatedNotes = approvalNote
-        ? existing.notes
-          ? `${existing.notes} | [Approval Note: ${approvalNote}]`
-          : `[Approval Note: ${approvalNote}]`
-        : existing.notes;
-
-      const claimed = await tx.contractBillingLedger.updateMany({
-        where: { id: existing.id, status: "PENDING_APPROVAL" },
-        data: {
-          status: "POSTED",
-          approvedById: actorId,
-          approvedBy: actor?.name || actor?.email || role,
-          approvedAt: new Date(),
-          notes: updatedNotes,
-        },
-      });
-      if (claimed.count !== 1) {
-        throw Object.assign(new Error(`Advance payment ${existing.code} has already been processed.`), {
-          httpStatus: 409,
-          code: "ALREADY_PROCESSED",
-        });
-      }
-
-      const jv = await postBalancedGlInTx({
-        tx,
-        jvPrefix: "JV-CBL",
-        description: `Contract Advance Payment ${existing.code} — SAR ${baseAmt.toFixed(2)} (Bank ${bank.code})`,
-        referenceType: "CONTRACT_BILLING",
-        referenceId: existing.id,
-        lines: glLines,
-        actor: actor || role,
-      });
-
-      await tx.bankAccount.update({
-        where: { id: bank.id },
-        data: { currentBalance: { increment: grossAmt } },
-      });
-
-      const updated = await tx.contractBillingLedger.update({
-        where: { id: existing.id },
-        data: {
-          journalEntryId: jv.id,
-        },
-      });
-
-      await logAudit(
-        "APPROVE",
-        "ContractBillingLedger",
-        updated.id,
-        `Approved and posted advance payment ${updated.code} (SAR ${baseAmt.toFixed(2)} + VAT SAR ${vatAmt.toFixed(2)}) to bank ${bank.code} (GL ${bank.glAccount.code}, JV ${jv.code})`,
-        actor || role,
-        tx
-      );
-
-      return { record: updated, journalEntry: jv };
-    });
-
-    res.status(200).json(maskEntity(result, role));
+    res.status(outcome.statusCode).json(maskEntity(outcome.body, role));
   } catch (e: any) {
     sendRouteError(res, req, e, e?.httpStatus, "Failed to approve contract advance payment", () => ({
       error: e.message || "Failed to approve contract advance payment",

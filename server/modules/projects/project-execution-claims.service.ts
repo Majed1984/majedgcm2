@@ -12,6 +12,7 @@ import { lockProject, projectFault, finiteNumber, validDate } from "../../servic
 import { releaseRejectedClaim } from "../../services/project-claims";
 import { getAvailableRetention, resolveClaimRetentionPolicy } from "../../services/contract-retention";
 import { computeBoqCertifiedQty } from "./project-boq-wbs.service";
+import { accountingToday } from "../../lib/accounting-date";
 
 export async function createLocation(projectId: string, body: any, actor: any) {
   const code = String(body.code || "").trim().toUpperCase();
@@ -340,7 +341,7 @@ export async function evaluateActivityReadiness(db: any, projectId: string) {
 
 export async function recordProgressEntry(projectId: string, body: any, actor: any) {
   const activityId = String(body.activityId || "").trim();
-  const entryDate = validDate(body.entryDate || new Date().toISOString().slice(0, 10), "entryDate")!;
+  const entryDate = validDate(body.entryDate || accountingToday(), "entryDate")!;
   const reportedQty = finiteNumber(body.reportedQty ?? 0, "reportedQty");
   if (!activityId) throw projectFault("activityId is required.", 400);
   if (reportedQty <= 0) throw projectFault("reportedQty must be greater than zero.", 400);
@@ -552,7 +553,7 @@ export async function createMeasurementAdjustment(
     }
 
     const code = await generateCode("PMA", "projects", undefined, tx);
-    const ksaToday = new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
+    const ksaToday = accountingToday();
     const adj = await tx.progressMeasurementEntry.create({
       data: {
         code,
@@ -709,7 +710,7 @@ export async function computeQuantitativeProgress(db: any, projectId: string, st
   });
 
   // Planned cumulative curve through statusDate (duration-weighted over scheduled activities)
-  const effectiveCutoff = cutoff || new Date(Date.now() + 3 * 3600000).toISOString().slice(0, 10);
+  const effectiveCutoff = cutoff || accountingToday();
   let plannedPctThroughCutoff = 0;
   if (activities.length > 0) {
     const datedActivities = activities.filter(
@@ -750,7 +751,7 @@ export async function computeQuantitativeProgress(db: any, projectId: string, st
 
 export async function recordDelayEvent(projectId: string, body: any, actor: any) {
   const title = String(body.title || "").trim();
-  const eventDate = validDate(body.eventDate || new Date().toISOString().slice(0, 10), "eventDate")!;
+  const eventDate = validDate(body.eventDate || accountingToday(), "eventDate")!;
   if (!title) throw projectFault("Delay event title is required.", 400);
   const durationDays = Math.max(0, Number.parseInt(String(body.durationDays ?? 0), 10) || 0);
   const forecastImpactDays = Math.max(0, Number.parseInt(String(body.forecastImpactDays ?? durationDays), 10) || 0);

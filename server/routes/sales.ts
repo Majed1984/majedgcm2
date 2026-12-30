@@ -21,6 +21,7 @@ import {
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import { postJournalEntry } from "../services/journal-posting";
+import { accountingDate } from "../lib/accounting-date";
 import {
   createSalesOrderFromQuote,
   generateBackToBackPosFromSalesOrder,
@@ -81,7 +82,7 @@ router.get("/catalogue", async (req, res) => {
     const clientId = req.query.clientId ? String(req.query.clientId) : null;
     const priceListId = req.query.priceListId ? String(req.query.priceListId) : null;
     const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
-    const materialWhere = { status: "ACTIVE", ...(req.query.channel === "pos" ? { sellingPrice: { gt: 0 } } : {}) };
+    const materialWhere = { status: "ACTIVE" };
 
     const [rawItems, total] = await Promise.all([
       prisma.material.findMany({
@@ -1781,7 +1782,7 @@ router.get("/orders/:id/pdf", async (req, res) => {
   <div class="grid">
     <div><label>Client / العميل</label><span>${escapeHtml(order.client?.name || "—")}</span></div>
     <div><label>Client PO Ref</label><span>${escapeHtml(order.clientPoNumber || "—")}</span></div>
-    <div><label>Order Date</label><span>${new Date(order.orderDate).toISOString().slice(0, 10)}</span></div>
+    <div><label>Order Date</label><span>${accountingDate(order.orderDate)}</span></div>
     <div><label>Warehouse</label><span>${escapeHtml(order.warehouse?.name || "Main Warehouse")}</span></div>
     <div><label>Salesperson</label><span>${escapeHtml(order.salespersonName || "Commercial Team")}</span></div>
     <div><label>Payment Terms</label><span>${escapeHtml(order.client?.paymentTerms || "Net 30 Days")}</span></div>
@@ -1860,7 +1861,7 @@ router.get("/delivery-notes/:id/pdf", async (req, res) => {
   <div class="grid">
     <div><label>Client / العميل</label><span>${escapeHtml(dn.client?.name || "—")}</span></div>
     <div><label>Sales Order</label><span>${escapeHtml(dn.salesOrder?.code || "—")}</span></div>
-    <div><label>Delivery Date</label><span>${new Date(dn.deliveryDate).toISOString().slice(0, 10)}</span></div>
+    <div><label>Delivery Date</label><span>${accountingDate(dn.deliveryDate)}</span></div>
     <div><label>Warehouse</label><span>${escapeHtml(dn.warehouse?.name || "Main Warehouse")}</span></div>
     <div><label>Driver / Vehicle</label><span>${escapeHtml([dn.driverName, dn.vehiclePlate].filter(Boolean).join(" / ") || "—")}</span></div>
     <div><label>Remarks</label><span>${escapeHtml(dn.notes || "Dispatched in Good Order")}</span></div>

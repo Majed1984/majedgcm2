@@ -296,6 +296,11 @@
       "id": "M59",
       "name": "20270111000000_claim_retention_override_audit",
       "sha256": "70f0cebeab0f33ec27588220895b47269c988d43e9d42a8a12321da14a5de6d6"
+    },
+    {
+      "id": "M60",
+      "name": "20270112000000_idempotency_records",
+      "sha256": "d5d0467ab8e1d2ace5b3c81a6a757edefa00529bc90b21e442f9eab1fd687451"
     }
   ],
   "historicalMigrationCompatibility": {

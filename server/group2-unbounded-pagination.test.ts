@@ -27,7 +27,6 @@ import invoiceReadyRouter from "./routes/invoice_ready";
 import invoiceRequestsRouter from "./routes/invoice_requests";
 import manpowerRouter from "./routes/manpower";
 import payrollRouter from "./routes/payroll";
-import posRouter from "./routes/pos";
 import procurementRouter from "./routes/procurement";
 import projectsRouter from "./routes/projects";
 import proposalsRouter from "./routes/proposals";
@@ -275,7 +274,6 @@ describe("Group 2 — Bounded GET Endpoints, Pagination Headers & Report Date Ca
     app.use("/api/invoice-requests", invoiceRequestsRouter);
     app.use("/api/manpower", manpowerRouter);
     app.use("/api/payroll", payrollRouter);
-    app.use("/api/pos", posRouter);
     app.use("/api/procurement", procurementRouter);
     app.use("/api/projects", projectsRouter);
     app.use("/api/proposals", proposalsRouter);
@@ -424,7 +422,6 @@ describe("Group 2 — Bounded GET Endpoints, Pagination Headers & Report Date Ca
       `/manpower/requirements/${seededReqId}/deployment-groups`,
       "/payroll/sources",
       "/payroll/batches",
-      "/pos/b2c-queue",
       "/procurement/pos",
       "/procurement/suppliers",
       "/projects/managers",
@@ -461,7 +458,6 @@ describe("Group 2 — Bounded GET Endpoints, Pagination Headers & Report Date Ca
       `/finance/statements/balance-sheet?${wide}`,
       `/finance/statements/cash-flow?${wide}`,
       `/finance/statements/vat-return?${wide}`,
-      `/pos/reports/daily?${wide}`,
       `/sales/commissions?${wide}`,
       `/fleet/analytics?${wide}`,
       `/manpower/group-timesheets/preview?${wide}`,

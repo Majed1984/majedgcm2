@@ -4,6 +4,7 @@ export { projectPlanSignature } from './project-plan-signature';
 import { prisma, withSerializableTransaction, hasPermission, logAudit } from '../utils';
 
 import { projectFault } from './project-fault';
+import { accountingToday } from '../lib/accounting-date';
 export { projectFault } from './project-fault';
 
 export function projectError(res: any, error: any) {
@@ -221,7 +222,7 @@ export async function updateProjectDetails(id: string, body: any, actor: any) {
         if(ready.items.some((i: any) => i.count)) throw projectFault('Resolve project closeout blockers before completing or cancelling.', 409);
         if(target === 'COMPLETED' && !ready.canComplete) throw projectFault('Complete and certify the work and approve handover before completion.', 409);
         if(!hasPermission(actor.role, 'projects', 'approve')) throw projectFault('Project approval authority is required for completion/cancellation.', 403);
-        if(target === 'COMPLETED') data.actualEndDate = data.actualEndDate || new Date().toISOString().slice(0, 10);
+        if(target === 'COMPLETED') data.actualEndDate = data.actualEndDate || accountingToday();
       }
     }
     const row = await db.project.update({ where: { id }, data }); await logAudit('UPDATE', 'Project', id, `Updated project details${data.status ? `; state ${p.status} → ${data.status}` : ''}.`, actor, db); return row;

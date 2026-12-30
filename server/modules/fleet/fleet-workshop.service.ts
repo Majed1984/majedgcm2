@@ -1,5 +1,6 @@
 import { logAudit, roundHalala } from "../../utils";
 import { postFleetDepreciationGl, postWorkshopSparePartsGl } from "./fleet-accounting.service";
+import { accountingMonthAnchor } from "../../lib/accounting-date";
 
 /**
  * Fleet Workshop Spare Parts Issue, Yard Fuel Inventory Issue & Monthly CapEx Depreciation Service (Wave F4)
@@ -237,9 +238,8 @@ export async function runMonthlyFleetDepreciationBatch(
       statusCode: 400,
     });
   }
-  const [yrStr, moStr] = params.periodMonth.split("-");
-  // Use last day of the target month as GL entryDate (enforces accounting period lock for that month)
-  const entryDate = new Date(Date.UTC(Number(yrStr), Number(moStr), 0, 12, 0, 0));
+  // Use last day of the target month (12:00 in ACCOUNTING_TIMEZONE) as GL entryDate
+  const entryDate = accountingMonthAnchor(params.periodMonth);
 
   const equipmentList = await tx.equipment.findMany({
     where: {

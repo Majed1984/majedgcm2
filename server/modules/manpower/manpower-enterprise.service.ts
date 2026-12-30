@@ -14,13 +14,14 @@ import { recalculateCosts } from "../../services/project-controls";
 import { generatePdfFromHtml } from "../../lib/pdfGenerator";
 import {dispatchEligibility} from "../../services/dispatch-eligibility";
 import { postingBank } from "../../services/posting-bank";
+import { accountingMonthAnchor, accountingPeriod, accountingToday, accountingYear } from "../../lib/accounting-date";
 
 function mpFault(message: string, statusCode = 400, code = "MANPOWER_ERROR"): Error {
   return Object.assign(new Error(message), { statusCode, httpStatus: statusCode, code });
 }
 
 function makeCode(prefix: string): string {
-  return `${prefix}-${new Date().getFullYear()}-${Date.now().toString().slice(-6)}-${Math.random()
+  return `${prefix}-${accountingYear()}-${Date.now().toString().slice(-6)}-${Math.random()
     .toString(36)
     .substring(2, 6)
     .toUpperCase()}`;
@@ -373,7 +374,7 @@ export async function createAndPayGosiRemittance(body: any, actor: any) {
   const scope = String(body.scope || "ALL").toUpperCase();
   const sadadReference = body.sadadReference ? String(body.sadadReference).trim() : null;
   const bankAccountId = body.bankAccountId ? String(body.bankAccountId).trim() : null;
-  const entryDate = new Date(`${periodMonth}-28T12:00:00Z`);
+  const entryDate = accountingMonthAnchor(periodMonth, 28);
 
   return withSerializableTransaction(async (tx) => {
     const existing = await tx.gosiRemittance.findUnique({ where: { periodMonth } });
@@ -1030,7 +1031,7 @@ export async function postCampCostAllocationToProject(body: any, actor: any) {
   const campId = String(body.campId || "").trim();
   const projectId = String(body.projectId || "").trim();
   const days = Math.max(1, parseInt(body.days) || 30);
-  const periodLabel = String(body.periodLabel || new Date().toISOString().slice(0, 7)).trim();
+  const periodLabel = String(body.periodLabel || accountingPeriod()).trim();
   if (!campId || !projectId) throw mpFault("campId and projectId are required.", 400);
 
   return withSerializableTransaction(async (tx) => {
@@ -1221,7 +1222,7 @@ export async function renderWorkerGatePassBadgePdf(workerId: string): Promise<{ 
       <tr><td class="lbl">Blood Group &amp; Emergency • فصيلة الدم والطوارئ</td><td>${escapeHtml(w.blood_group || "—")} • ${escapeHtml(w.emergency_contact_phone || w.phone || "—")}</td></tr>
     </table>
     <div class="ftr">
-      <span>Issued: ${new Date().toISOString().slice(0, 10)}</span>
+      <span>Issued: ${accountingToday()}</span>
       <span>Authorized by HSE &amp; Manpower Operations • معتمد من السلامة والتشغيل</span>
     </div>
   </div>
@@ -1258,7 +1259,7 @@ export async function renderDeploymentLetterPdf(workerId: string): Promise<{ pdf
     </div>
     <div class="ar">خطاب توجيه ومباشرة عمل ميداني</div>
   </div>
-  <p>Date: <strong>${new Date().toISOString().slice(0, 10)}</strong> &nbsp;|&nbsp; Ref: <strong>DEP-${escapeHtml(w.code)}</strong></p>
+  <p>Date: <strong>${accountingToday()}</strong> &nbsp;|&nbsp; Ref: <strong>DEP-${escapeHtml(w.code)}</strong></p>
   <p>This certifies that the below personnel is formally cleared and deployed under GCM Manpower Logistics in compliance with Saudi Labor Law, GOSI, and site HSE protocols.</p>
   <table>
     <tr><th>Worker Name / الاسم</th><td>${escapeHtml(w.full_name)} (${escapeHtml(w.code)})</td></tr>

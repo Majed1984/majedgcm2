@@ -6,7 +6,6 @@ import { prisma, authenticateToken, notificationsRouter, maskEntity } from "./ut
 import financeRouter from "./routes/finance";
 import salesRouter from "./routes/sales";
 import inventoryRouter from "./routes/inventory";
-import posRouter from "./routes/pos";
 import hrPortalRouter from "./routes/hr-portal";
 import projectsRouter from "./routes/projects";
 import fleetRouter from "./routes/fleet";
@@ -57,7 +56,6 @@ describe("Audit Pass B — P1/P2 Operational, Period Locks, Stock Sync, POS, Pro
     app.use("/api/finance", financeRouter);
     app.use("/api/sales", salesRouter);
     app.use("/api/inventory", inventoryRouter);
-    app.use("/api/pos", posRouter);
     app.use("/api/hr", hrPortalRouter);
     app.use("/api/projects", projectsRouter);
     app.use("/api/fleet", fleetRouter);
@@ -222,41 +220,7 @@ describe("Audit Pass B — P1/P2 Operational, Period Locks, Stock Sync, POS, Pro
     });
     expect(loanRes.status).toBe(423);
 
-    // 4. POS Sale -> 423
-    const openPosRes = await fetch(`${baseUrl}/pos/sessions/open`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
-      body: JSON.stringify({ warehouseId: whAId, openingCash: 200, cashierName: `LockCashier ${suffix}` }),
-    });
-    expect(openPosRes.status).toBe(201);
-    const posSession = await openPosRes.json();
-
-    // POS ignores the client date. Lock the actual server posting window.
-    const serverPeriod = await prisma.accountingPeriod.create({ data: {
-      fiscalYearId: fy.id, periodNumber: 4, name: "Server time lock",
-      startDate: new Date(Date.now()-60000), endDate: new Date(Date.now()+60000), isLocked: true
-    } });
-    const posSaleRes = await fetch(`${baseUrl}/pos/sales`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
-      body: JSON.stringify({
-        sessionId: posSession.id,
-        entryDate: lockedDate,
-        items: [{ materialId: matId, description: "Valve", quantity: 1, unitPrice: 150 }],
-        payments: [{ paymentMethod: "CASH", amount: 172.5 }],
-      }),
-    });
-    await prisma.accountingPeriod.delete({ where: {id:serverPeriod.id} });
-    expect(posSaleRes.status).toBe(423);
-
-    // Close the shift cleanly
-    await fetch(`${baseUrl}/pos/sessions/${posSession.id}/close`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: reviewerAuth },
-      body: JSON.stringify({ countedCash: 200 }),
-    });
-
-    // 5. Delivery Note COGS Dispatch -> 423
+    // 4. Delivery Note COGS Dispatch -> 423
     const soRes = await fetch(`${baseUrl}/sales/orders`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminAuth },
@@ -409,43 +373,6 @@ describe("Audit Pass B — P1/P2 Operational, Period Locks, Stock Sync, POS, Pro
       body: JSON.stringify({}),
     });
     expect(dnDoubleInvRes.status).toBe(409);
-
-    // 3. POS: 100% MADA sale -> close shift -> refund -> closed shift expectedCash stays 500
-    const shiftOpen = await fetch(`${baseUrl}/pos/sessions/open`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
-      body: JSON.stringify({ warehouseId: whAId, openingCash: 500, cashierName: `MadaCashier ${suffix}` }),
-    });
-    const shift = await shiftOpen.json();
-    const madaSaleRes = await fetch(`${baseUrl}/pos/sales`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
-      body: JSON.stringify({
-        sessionId: shift.id,
-        items: [{ materialId: matId, description: "Valve MADA", quantity: 1, unitPrice: 100 }],
-        payments: [{ paymentMethod: "MADA", amount: 172.5, reference: "MADA-001" }],
-      }),
-    });
-    expect(madaSaleRes.status).toBe(201);
-    const madaSale = await madaSaleRes.json();
-
-    const shiftClose = await fetch(`${baseUrl}/pos/sessions/${shift.id}/close`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: reviewerAuth },
-      body: JSON.stringify({ countedCash: 500 }),
-    });
-    expect(shiftClose.status).toBe(200);
-    expect((await shiftClose.json()).expectedCash).toBe(500);
-
-    const madaRefund = await fetch(`${baseUrl}/pos/sales/${madaSale.id}/refund`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: adminAuth },
-      body: JSON.stringify({ reason: "Customer card reversal" }),
-    });
-    expect(madaRefund.status).toBe(200);
-
-    const closedShiftCheck = await prisma.posSession.findUnique({ where: { id: shift.id } });
-    expect(closedShiftCheck?.expectedCash).toBe(500);
   });
 
   it("B4. Rejects forged milestone/stage approval fields for non-approvers, rolls up project progress, and supports PUT /api/fleet/:id", async () => {

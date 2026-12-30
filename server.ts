@@ -40,7 +40,6 @@ import materialsRouter from "./server/routes/materials";
 import transactionsRouter from "./server/routes/transactions";
 import salesRouter from "./server/routes/sales";
 import inventoryRouter from "./server/routes/inventory";
-import posRouter from "./server/routes/pos";
 import hrPortalRouter from "./server/routes/hr-portal";
 import treasuryRouter from "./server/routes/treasury";
 import cronRouter from "./server/routes/cron";
@@ -687,7 +686,6 @@ async function startServer() {
   app.use("/api/transactions", transactionsRouter);
   app.use("/api/sales", salesRouter);
   app.use("/api/inventory", inventoryRouter);
-  app.use("/api/pos", posRouter);
   app.use("/api/hr", hrPortalRouter);
   app.use("/api/treasury", treasuryRouter);
 
