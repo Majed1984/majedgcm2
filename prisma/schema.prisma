@@ -75,6 +75,8 @@ model Client {
   vendorQuoteBids        VendorQuoteBid[]        @relation("VendorBidSupplier")
   preferredQuoteLines    TransactionLineItem[]   @relation("QuoteLinePreferredVendor")
   preferredSalesOrderItems SalesOrderItem[]      @relation("SalesOrderItemPreferredVendor")
+  poChargesSupplied        PurchaseOrderCharge[] @relation("PoChargeSupplier")
+  grnChargesSupplied       GrnCharge[]           @relation("GrnChargeSupplier")
   @@index([collectorUserId])
 }
 
@@ -151,7 +153,7 @@ model RfqLineSourcing {
   decidedById             String
   decidedAt               DateTime @default(now())
   createdAt               DateTime @default(now())
-  updatedAt               DateTime @updatedAt
+  updatedAt               DateTime @default(now()) @updatedAt
 
   rfq                   Rfq        @relation(fields: [rfqId], references: [id], onDelete: Cascade)
   material              Material?  @relation(fields: [materialId], references: [id], onDelete: SetNull)
@@ -937,6 +939,8 @@ model PurchaseOrder {
   items       PoItem[]
   grns        Grn[]
   vendorBills VendorBill[]
+  charges     PurchaseOrderCharge[]
+  grnCharges  GrnCharge[]
 
   @@index([vendorId])
   @@index([salesOrderId])
@@ -953,6 +957,7 @@ model PoItem {
   description       String
   quantity          Float
   unitPrice         Float
+  weightKg          Float?
   receivedQuantity  Float   @default(0)
 
   po              PurchaseOrder                @relation(fields: [poId], references: [id])
@@ -960,6 +965,7 @@ model PoItem {
   salesOrderItem  SalesOrderItem?              @relation(fields: [salesOrderItemId], references: [id], onDelete: SetNull)
   material        Material?                    @relation(fields: [materialId], references: [id])
   billItems       VendorBillItem[]
+  grnItems        GrnItem[]
 
   @@index([salesOrderItemId])
   @@index([poId])
@@ -968,16 +974,108 @@ model PoItem {
 }
 
 model Grn {
-  receiptHash String?
-  id           String   @id @default(uuid())
-  code         String   @unique
-  poId         String
-  receivedDate DateTime @default(now())
-  receivedBy   String
-  createdAt    DateTime @default(now())
+  receiptHash       String?
+  id                String   @id @default(uuid())
+  code              String   @unique
+  poId              String
+  warehouseId       String?
+  totalGoodsValue   Float    @default(0)
+  totalChargesValue Float    @default(0)
+  receivedDate      DateTime @default(now())
+  receivedBy        String
+  createdAt         DateTime @default(now())
 
-  po PurchaseOrder @relation(fields: [poId], references: [id])
+  po        PurchaseOrder @relation(fields: [poId], references: [id])
+  warehouse Warehouse?    @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+  items     GrnItem[]
+  charges   GrnCharge[]
+
   @@index([poId])
+  @@index([warehouseId])
+}
+
+model GrnItem {
+  id               String   @id @default(uuid())
+  grnId            String
+  poItemId         String
+  materialId       String?
+  warehouseId      String?
+  receivedQuantity Float
+  unitPrice        Float
+  allocatedCharges Float    @default(0)
+  landedUnitCost   Float
+  totalLandedValue Float
+  createdAt        DateTime @default(now())
+
+  grn       Grn        @relation(fields: [grnId], references: [id], onDelete: Restrict)
+  poItem    PoItem     @relation(fields: [poItemId], references: [id], onDelete: Restrict)
+  material  Material?  @relation(fields: [materialId], references: [id], onDelete: SetNull)
+  warehouse Warehouse? @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+
+  @@index([grnId])
+  @@index([poItemId])
+  @@index([materialId])
+  @@index([warehouseId])
+}
+
+model PurchaseOrderCharge {
+  id                 String    @id @default(uuid())
+  purchaseOrderId    String
+  chargeType         String    // FREIGHT, CUSTOMS, INSURANCE, HANDLING, OTHER
+  description        String?
+  amount             Float
+  vatAmount          Float     @default(0)
+  allocationBasis    String    @default("VALUE") // VALUE, QUANTITY, WEIGHT
+  supplierId         String?
+  invoiceRef         String?
+  status             String    @default("PENDING_APPROVAL") // PENDING_APPROVAL, APPROVED, REJECTED, APPLIED
+  allocatedAmount    Float     @default(0)
+  allocatedVatAmount Float     @default(0)
+  createdById        String
+  approvedById       String?
+  approvedAt         DateTime?
+  journalEntryId     String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @default(now()) @updatedAt
+
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  supplier      Client?       @relation("PoChargeSupplier", fields: [supplierId], references: [id], onDelete: SetNull)
+
+  @@index([purchaseOrderId])
+  @@index([supplierId])
+  @@index([status])
+}
+
+model GrnCharge {
+  id                 String    @id @default(uuid())
+  grnId              String
+  purchaseOrderId    String
+  chargeType         String    // FREIGHT, CUSTOMS, INSURANCE, HANDLING, OTHER
+  description        String?
+  amount             Float
+  vatAmount          Float     @default(0)
+  allocationBasis    String    @default("VALUE") // VALUE, QUANTITY, WEIGHT
+  supplierId         String?
+  invoiceRef         String?
+  status             String    @default("PENDING_APPROVAL") // PENDING_APPROVAL, APPROVED, REJECTED, APPLIED
+  isLateAdjustment   Boolean   @default(false)
+  capitalizedAmount  Float     @default(0)
+  expensedCogsAmount Float     @default(0)
+  createdById        String
+  approvedById       String?
+  approvedAt         DateTime?
+  journalEntryId     String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @default(now()) @updatedAt
+
+  grn           Grn           @relation(fields: [grnId], references: [id], onDelete: Restrict)
+  purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  supplier      Client?       @relation("GrnChargeSupplier", fields: [supplierId], references: [id], onDelete: SetNull)
+
+  @@index([grnId])
+  @@index([purchaseOrderId])
+  @@index([supplierId])
+  @@index([status])
 }
 
 model SiteMaterialRequisition {
@@ -1205,6 +1303,7 @@ model Material {
   sellingPrice         Float                         @default(0)
   floorPrice           Float?
   unit                 String                        @default("PCS")
+  weightKg             Float?
   taxCategoryCode      String                        @default("S") // S, Z, E, O
   vatRate              Float                         @default(0.15)
   trackBatch           Boolean                       @default(false)
@@ -1215,6 +1314,7 @@ model Material {
   movements            MaterialMovement[]
   siteRequisitionItems SiteMaterialRequisitionItem[]
   poItems              PoItem[]
+  grnItems             GrnItem[]
   invoiceLines         FinanceInvoiceLine[]
   warehouseStocks      WarehouseStock[]
   salesOrderItems      SalesOrderItem[]
@@ -2558,6 +2658,8 @@ model Warehouse {
   maintenancePartIssues    MaintenancePartIssue[]
   sourcingStockLines       RfqLineSourcing[] @relation("SourcingStockWarehouse")
   sourcingTransferLines    RfqLineSourcing[] @relation("SourcingTransferWarehouse")
+  grns                     Grn[]
+  grnItems                 GrnItem[]
 }
 
 model WarehouseStock {

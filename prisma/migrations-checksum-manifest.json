@@ -311,6 +311,11 @@
       "id": "M62",
       "name": "20270114000000_rfq_line_sourcing_and_cost_snapshots",
       "sha256": "1e7cefe292c607e42c02eeaaaebf31dcb25e9cb4634d592d2fdc6db05d05ad95"
+    },
+    {
+      "id": "M63",
+      "name": "20270115000000_landed_cost_charges_and_grn_items",
+      "sha256": "b24103ce7a639958720f6b1d7fb6641d905bfc4b9bf61caa8a798bb0fc199cb7"
     }
   ],
   "historicalMigrationCompatibility": {

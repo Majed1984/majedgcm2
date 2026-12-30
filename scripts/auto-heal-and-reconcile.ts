@@ -87,6 +87,8 @@ export async function runAutoHealAndReconcile(options?: AutoHealOptions | Prisma
   console.log("[1/6] Reconciling missing SMR headers and linkages for linked Purchase Orders...");
   const allSmrs = await prismaClient.siteMaterialRequisition.findMany({ select: { id: true } });
   const validSmrIds = new Set(allSmrs.map((s) => s.id));
+  const allProjects = await prismaClient.project.findMany({ select: { id: true } });
+  const validProjectIds = new Set(allProjects.map((p) => p.id));
 
   const posNeedingSmr = await prismaClient.purchaseOrder.findMany({
     where: {
@@ -99,17 +101,17 @@ export async function runAutoHealAndReconcile(options?: AutoHealOptions | Prisma
   });
 
   for (const po of posNeedingSmr) {
-    if (!po.projectId) {
+    if (!po.projectId || !validProjectIds.has(po.projectId)) {
       preservedAmbiguousPosCount++;
       proposedPlan.push({
         step: 1,
         action: "PRESERVE",
         entity: "PurchaseOrder",
         entityId: po.id,
-        reason: `PO ${po.code} has no associated project. Preserved unlinked for procurement review without arbitrary assignment.`,
-        before: { projectId: null, code: po.code },
+        reason: `PO ${po.code} has no valid associated project. Preserved unlinked for procurement review without arbitrary assignment.`,
+        before: { projectId: po.projectId ?? null, code: po.code },
       });
-      console.warn(`⚠️ Warning: PO ${po.code} has no associated project. Preserving unlinked PO for review.`);
+      console.warn(`⚠️ Warning: PO ${po.code} has no valid associated project. Preserving unlinked PO for review.`);
       continue;
     }
 

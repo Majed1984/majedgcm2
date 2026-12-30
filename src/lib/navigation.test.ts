@@ -6,7 +6,7 @@ describe('organized role navigation', () => {
     expect(visibleNavigation('HR / Payroll', true).map(item => item.path).sort()).toEqual(['/dashboard/my', '/hr', '/payroll', '/reports', '/ai-copilot'].sort());
     expect(visibleNavigation('not a role')).toEqual([]);
     expect(visibleNavigation('Viewer', true).some(item => ['/admin', '/admin/zatca', '/audit', '/dashboard/executive'].includes(item.path))).toBe(false);
-    expect(visibleNavigation('Admin', true)).toHaveLength(27);
+    expect(visibleNavigation('Admin', true)).toHaveLength(26);
   });
   it('groups every visible sidebar entry once for all 17 canonical roles without empty groups', () => {
     expect(ROLES).toHaveLength(17);

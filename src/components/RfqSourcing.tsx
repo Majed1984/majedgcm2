@@ -635,6 +635,14 @@ export default function RfqSourcing() {
                             <span className="text-xs font-mono text-slate-600">
                               Req: <strong>{line.requestedQty}</strong> {line.unit}
                             </span>
+                            {line.wacFallbackWarning && (
+                              <span
+                                className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200"
+                                title={line.wacFallbackMessage || "Warehouse WAC missing; using material list cost"}
+                              >
+                                <AlertTriangle size={11} /> List Cost Fallback
+                              </span>
+                            )}
                           </div>
                           {line.selectedBid && (
                             <div className="text-[11px] text-emerald-700 font-medium">

@@ -8,6 +8,10 @@ export interface GrnPostingParams {
   txClient?: any;
   grnId: string;
   totalReceivedValue: number;
+  chargesAccrued?: number;
+  chargesAccruedVat?: number;
+  chargesPayable?: number;
+  chargesPayableVat?: number;
   description?: string;
   performedByRole?: string;
   debitAccountCode?: string;
@@ -325,7 +329,7 @@ export class AccountingAutomationService {
   /**
    * Helper to retrieve or automatically initialize standard SOCPA Chart of Accounts
    */
-  private static async getOrCreateAccount(
+  public static async getOrCreateAccount(
     params: {
       code: string;
       name: string;
@@ -429,14 +433,24 @@ export class AccountingAutomationService {
     const amount = params.totalReceivedValue;
     if (!Number.isFinite(amount) || amount < 0) throw new Error("GRN_VALUE_REQUIRED: Supply the finite value of this receipt; cumulative PO quantities cannot identify a receipt's value.");
 
-    const postingAmount = roundHalala(amount);
-    if (postingAmount <= 0) {
+    const goodsAmount = roundHalala(amount);
+    const chargesAccrued = roundHalala(Number(params.chargesAccrued || 0));
+    const chargesAccruedVat = roundHalala(Number(params.chargesAccruedVat || 0));
+    const chargesPayable = roundHalala(Number(params.chargesPayable || 0));
+    const chargesPayableVat = roundHalala(Number(params.chargesPayableVat || 0));
+    const totalChargesExVat = roundHalala(chargesAccrued + chargesPayable);
+    const totalChargeVat = roundHalala(chargesAccruedVat + chargesPayableVat);
+    const inventoryOrCogsDebit = roundHalala(goodsAmount + totalChargesExVat);
+
+    if (inventoryOrCogsDebit <= 0 && totalChargeVat <= 0) {
       console.warn(`[AccountingAutomation] Skipping GL posting for GRN ${grn.code}: Calculated amount is 0.`);
       return null;
     }
 
-    const totalDebit = postingAmount;
-    const totalCredit = postingAmount;
+    const totalDebit = roundHalala(inventoryOrCogsDebit + totalChargeVat);
+    const accruedCreditTotal = roundHalala(chargesAccrued + chargesAccruedVat);
+    const payableCreditTotal = roundHalala(chargesPayable + chargesPayableVat);
+    const totalCredit = roundHalala(goodsAmount + accruedCreditTotal + payableCreditTotal);
     if (Math.abs(totalDebit - totalCredit) >= 0.001) {
       throw new Error(`Unbalanced GRN journal entry: Debit ${totalDebit} !== Credit ${totalCredit}`);
     }
@@ -444,8 +458,8 @@ export class AccountingAutomationService {
     const debitAccountMeta = debitAccountCode === "1300"
       ? {
           code: "1300",
-          name: "Inventory & Materials In-Transit",
-          nameAr: "المخزون والمواد في الطريق",
+          name: "Materials & Spare Parts Inventory",
+          nameAr: "مخزون المواد وقطع الغيار",
           type: "ASSET",
           category: "CURRENT_ASSETS",
         }
@@ -478,6 +492,84 @@ export class AccountingAutomationService {
       this.getOrCreateAccount(creditAccountMeta, db),
     ]);
 
+    const lines: Array<{ accountId: string; debit: number; credit: number; description: string }> = [
+      {
+        accountId: debitAccount.id,
+        debit: inventoryOrCogsDebit,
+        credit: 0,
+        description:
+          totalChargesExVat > 0
+            ? `Debit ${debitAccount.code} (${debitAccount.name}): Received goods (${goodsAmount}) + landed charges (${totalChargesExVat}) for PO ${grn.po.code} under GRN ${grn.code}`
+            : `Debit ${debitAccount.code} (${debitAccount.name}): Received goods for PO ${grn.po.code} under GRN ${grn.code}`,
+      },
+    ];
+
+    if (totalChargeVat > 0) {
+      const vatInputAccount = await this.getOrCreateAccount(
+        {
+          code: "1050",
+          name: "VAT Input Tax Receivable (ZATCA)",
+          nameAr: "ضريبة القيمة المضافة المدخلات المستردة",
+          type: "ASSET",
+          category: "CURRENT_ASSETS",
+        },
+        db
+      );
+      lines.push({
+        accountId: vatInputAccount.id,
+        debit: totalChargeVat,
+        credit: 0,
+        description: `Debit 1050 (VAT Input): Recoverable VAT on landed-cost charges for GRN ${grn.code}`,
+      });
+    }
+
+    if (goodsAmount > 0) {
+      lines.push({
+        accountId: creditAccount.id,
+        debit: 0,
+        credit: goodsAmount,
+        description: `Credit ${creditAccount.code} (${creditAccount.name}): Liability accrual for GRN ${grn.code} (PO ${grn.po.code})`,
+      });
+    }
+
+    if (accruedCreditTotal > 0) {
+      const accruedChargesAccount = await this.getOrCreateAccount(
+        {
+          code: "2025",
+          name: "Accrued Landed Cost Charges (Freight & Customs)",
+          nameAr: "مصروفات الاستيراد والشحن والجمارك المستحقة",
+          type: "LIABILITY",
+          category: "CURRENT_LIABILITIES",
+        },
+        db
+      );
+      lines.push({
+        accountId: accruedChargesAccount.id,
+        debit: 0,
+        credit: accruedCreditTotal,
+        description: `Credit 2025 (Accrued Landed Cost Charges): Uninvoiced landed charges for PO ${grn.po.code} under GRN ${grn.code}`,
+      });
+    }
+
+    if (payableCreditTotal > 0) {
+      const apAccount = await this.getOrCreateAccount(
+        {
+          code: "2010",
+          name: "Accounts Payable (Trade Vendors)",
+          nameAr: "الموردون والذمم الدائنة التجارية",
+          type: "LIABILITY",
+          category: "CURRENT_LIABILITIES",
+        },
+        db
+      );
+      lines.push({
+        accountId: apAccount.id,
+        debit: 0,
+        credit: payableCreditTotal,
+        description: `Credit 2010 (Accounts Payable): Invoiced landed-cost charges for PO ${grn.po.code} under GRN ${grn.code}`,
+      });
+    }
+
     const jvCode = await this.generateJvCode("JV-GRN", db);
     const entryDate = new Date();
 
@@ -487,22 +579,9 @@ export class AccountingAutomationService {
       description: `Automated Goods Receipt accrual for GRN ${grn.code} (PO ${grn.po.code})`,
       referenceType: "GRN",
       referenceId: grn.id,
-      lines: [
-        {
-          accountId: debitAccount.id,
-          debit: totalDebit,
-          credit: 0,
-          description: `Debit ${debitAccount.code} (${debitAccount.name}): Received goods for PO ${grn.po.code} under GRN ${grn.code}`,
-        },
-        {
-          accountId: creditAccount.id,
-          debit: 0,
-          credit: totalCredit,
-          description: `Credit ${creditAccount.code} (${creditAccount.name}): Liability accrual for GRN ${grn.code} (PO ${grn.po.code})`,
-        },
-      ],
+      lines,
       actor: performedByRole,
-      auditDetails: `Posted automated GL journal ${jvCode} for GRN ${grn.code}: SAR ${postingAmount.toLocaleString()} (Dr ${debitAccount.code} / Cr ${creditAccount.code}).`,
+      auditDetails: `Posted automated GL journal ${jvCode} for GRN ${grn.code}: Goods SAR ${goodsAmount.toLocaleString()}, Landed Charges SAR ${totalChargesExVat.toLocaleString()}, Charge VAT SAR ${totalChargeVat.toLocaleString()} (Dr ${debitAccount.code} / Cr ${creditAccount.code}).`,
     });
 
     return journalEntry;

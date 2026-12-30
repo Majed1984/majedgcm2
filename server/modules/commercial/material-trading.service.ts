@@ -13,6 +13,7 @@ import {
 import { updateTransactionFinancialSummary } from "../../routes/transactions";
 import { projectOperation } from "../../services/project-operation";
 import { accountingYear } from "../../lib/accounting-date";
+import { enrichPurchaseOrderWithLandedCosts } from "../procurement/landed-cost.service";
 
 function httpError(message: string, httpStatus = 400, code?: string, extra?: Record<string, unknown>) {
   return Object.assign(new Error(message), { httpStatus, code, ...(extra || {}) });
@@ -496,8 +497,10 @@ export async function getRfqSourcingAvailabilityTx(tx: any, rfqId: string) {
       const reserved = roundHalala(Number(ws?.reservedQuantity ?? 0));
       const available = roundHalala(Math.max(0, onHand - reserved));
       const incoming = wh.id === defaultWarehouseId ? totalIncomingForMat : 0;
+      const hasWarehouseWac = Boolean(ws && Number(ws.avgUnitCost) > 0);
+      const wacFallback = !hasWarehouseWac;
       const wac = roundHalala(
-        ws && Number(ws.avgUnitCost) > 0 ? Number(ws.avgUnitCost) : Number(mat?.unitCost ?? 0)
+        hasWarehouseWac ? Number(ws.avgUnitCost) : Number(mat?.unitCost ?? 0)
       );
       return {
         warehouseId: wh.id,
@@ -509,6 +512,7 @@ export async function getRfqSourcingAvailabilityTx(tx: any, rfqId: string) {
         available,
         incoming,
         wac,
+        wacFallback,
         lastPurchaseCost: lastCost,
       };
     });
@@ -522,6 +526,20 @@ export async function getRfqSourcingAvailabilityTx(tx: any, rfqId: string) {
     const availableToPromise = roundHalala(totals.available + totals.incoming);
 
     const dec = line.sourcingDecision;
+    const whById = new Map<string, any>(warehouseRows.map((w: any) => [w.warehouseId, w]));
+    const chosenWhIds = [
+      dec && Number(dec.stockQty) > 0 ? dec.stockWarehouseId : null,
+      dec && Number(dec.transferQty) > 0 ? dec.transferFromWarehouseId : null,
+    ].filter((id): id is string => Boolean(id));
+    const wacFallbackWarning =
+      chosenWhIds.length > 0
+        ? chosenWhIds.some((id) => Boolean(whById.get(id)?.wacFallback))
+        : warehouseRows.some((w: any) => w.onHand > 0 && w.wacFallback) ||
+          (warehouseRows.length > 0 && warehouseRows.every((w: any) => w.wacFallback));
+    const wacFallbackMessage = wacFallbackWarning
+      ? "Warehouse has no WAC; cost fell back to material list cost."
+      : null;
+
     if (!dec) {
       incompleteReasons.push(`Line "${line.description}" has no sourcing decision.`);
     } else {
@@ -551,6 +569,8 @@ export async function getRfqSourcingAvailabilityTx(tx: any, rfqId: string) {
       unit: line.unit,
       requestedQty: line.requestedQty,
       needsMaterialMapping: false,
+      wacFallbackWarning,
+      wacFallbackMessage,
       warehouses: warehouseRows,
       totals,
       availableToPromise,
@@ -1624,14 +1644,29 @@ export async function getSalesOrderFulfillmentChain(salesOrderId: string) {
         include: {
           material: true,
           preferredVendor: { select: { id: true, code: true, name: true } },
-          poItems: { include: { po: { select: { id: true, code: true, status: true, deliveryMode: true, supplierName: true } } } },
+          poItems: {
+            include: {
+              po: { select: { id: true, code: true, status: true, deliveryMode: true, supplierName: true } },
+              grnItems: true,
+            },
+          },
         },
       },
       purchaseOrders: {
         include: {
           vendor: { select: { id: true, code: true, name: true } },
-          items: true,
-          grns: true,
+          items: { include: { material: { select: { id: true, weightKg: true } } } },
+          charges: {
+            include: { supplier: { select: { id: true, code: true, name: true } } },
+            orderBy: { createdAt: "asc" },
+          },
+          grns: {
+            include: {
+              items: true,
+              charges: true,
+            },
+            orderBy: { receivedDate: "desc" },
+          },
           vendorBills: true,
         },
         orderBy: { createdAt: "desc" },
@@ -1703,6 +1738,20 @@ export async function getSalesOrderFulfillmentChain(salesOrderId: string) {
           })
       : [];
 
+    const activePoItems = item.poItems.filter((pi) => pi.po && !["CANCELLED", "REJECTED"].includes(pi.po.status));
+    const lineGrnItems = activePoItems.flatMap((pi) => pi.grnItems || []);
+    const grnReceivedQty = lineGrnItems.reduce((s, gi) => s + Number(gi.receivedQuantity || 0), 0);
+    const grnTotalLanded = lineGrnItems.reduce((s, gi) => s + Number(gi.totalLandedValue || 0), 0);
+    const grnAllocatedCharges = roundHalala(
+      lineGrnItems.reduce((s, gi) => s + Number(gi.allocatedCharges || 0), 0)
+    );
+    const lineLandedUnitCost =
+      grnReceivedQty > 0
+        ? roundHalala(grnTotalLanded / grnReceivedQty)
+        : assignedWhStock?.avgUnitCost
+          ? roundHalala(assignedWhStock.avgUnitCost)
+          : roundHalala(item.estimatedUnitCost || item.material?.unitCost || 0);
+
     return {
       salesOrderItemId: item.id,
       materialId: item.materialId,
@@ -1717,13 +1766,15 @@ export async function getSalesOrderFulfillmentChain(salesOrderId: string) {
       uncoveredShortageQty,
       assignedWhAvailable,
       estimatedUnitCost: item.estimatedUnitCost,
+      landedUnitCost: lineLandedUnitCost,
+      allocatedLandedCharges: grnAllocatedCharges,
       sellingUnitPrice: item.unitPrice,
       preferredVendor: item.preferredVendor,
       transferSuggestions,
     };
   });
 
-  // Compute live Deal Economics & Realized Margin
+  // Compute live Deal Economics & Realized Margin (including landed-cost charges and late COGS adjustments)
   const orderRevenueExVat = roundHalala(order.subtotal);
   const quotedRevenueExVat = roundHalala(order.transaction?.financialSummary?.totalRevenueExVat ?? order.subtotal);
   const activeInvoices = order.invoices.filter((inv) => inv.status !== "CANCELLED");
@@ -1742,26 +1793,54 @@ export async function getSalesOrderFulfillmentChain(salesOrderId: string) {
       0
     )
   );
-  const activePos = order.purchaseOrders.filter((po) => !["CANCELLED", "REJECTED"].includes(po.status));
-  const committedPoCostExVat = roundHalala(activePos.reduce((s, po) => s + Number(po.totalAmount || 0), 0));
+  const enrichedPurchaseOrders = order.purchaseOrders.map((po) => enrichPurchaseOrderWithLandedCosts(po));
+  const activePos = enrichedPurchaseOrders.filter((po) => !["CANCELLED", "REJECTED"].includes(po.status));
+  const committedPoGoodsExVat = roundHalala(activePos.reduce((s, po) => s + Number(po.totalAmount || 0), 0));
+  const totalLandedChargesExVat = roundHalala(
+    activePos.reduce((s, po) => s + Number(po.landedCostSummary?.totalAllocatedCharges || 0), 0)
+  );
+  const committedPoCostExVat = roundHalala(committedPoGoodsExVat + totalLandedChargesExVat);
+
+  const lateCogsAdjustmentExVat = roundHalala(
+    activePos.reduce(
+      (sum, po) =>
+        sum +
+        (po.grns || []).reduce(
+          (gSum, grn) =>
+            gSum +
+            (grn.charges || [])
+              .filter((c) => c.status === "APPLIED")
+              .reduce((cSum, c) => cSum + Number(c.expensedCogsAmount || 0), 0),
+          0
+        ),
+      0
+    )
+  );
+
   const approvedVendorBills = activePos.flatMap((po) =>
     po.vendorBills.filter((vb) => ["APPROVED", "PAID"].includes(vb.status))
   );
   const vendorBilledExVat = roundHalala(
     approvedVendorBills.reduce((s, vb) => s + Number(vb.subtotal ?? vb.totalAmount ?? 0), 0)
   );
-  const actualCogsExVat = roundHalala(
+  const deliveryNotesCogsExVat = roundHalala(
     order.deliveryNotes
       .filter((dn) => ["DELIVERED", "INVOICED"].includes(dn.status))
       .reduce((s, dn) => s + Number(dn.totalCogs || 0), 0)
   );
+  const actualCogsExVat = roundHalala(deliveryNotesCogsExVat + lateCogsAdjustmentExVat);
 
   const expectedGrossProfit = roundHalala(orderRevenueExVat - estimatedCostExVat);
   const expectedMarginPct =
     orderRevenueExVat > 0 ? roundHalala((expectedGrossProfit / orderRevenueExVat) * 100) : 0;
 
   const realizedRevenueBase = invoicedRevenueExVat > 0 ? invoicedRevenueExVat : orderRevenueExVat;
-  const realizedCostBase = actualCogsExVat > 0 ? actualCogsExVat : (vendorBilledExVat > 0 ? vendorBilledExVat : committedPoCostExVat);
+  const realizedCostBase =
+    actualCogsExVat > 0
+      ? actualCogsExVat
+      : vendorBilledExVat > 0
+        ? roundHalala(vendorBilledExVat + totalLandedChargesExVat)
+        : committedPoCostExVat;
   const realizedGrossProfit = roundHalala(realizedRevenueBase - realizedCostBase);
   const realizedMarginPct =
     realizedRevenueBase > 0 ? roundHalala((realizedGrossProfit / realizedRevenueBase) * 100) : 0;
@@ -1836,7 +1915,10 @@ export async function getSalesOrderFulfillmentChain(salesOrderId: string) {
   ];
 
   return {
-    salesOrder: order,
+    salesOrder: {
+      ...order,
+      purchaseOrders: enrichedPurchaseOrders,
+    },
     lineFulfillment,
     stages,
     economics: {
@@ -1846,8 +1928,12 @@ export async function getSalesOrderFulfillmentChain(salesOrderId: string) {
       invoicedGrossIncVat,
       collectedCash,
       estimatedCostExVat,
+      committedPoGoodsExVat,
+      totalLandedChargesExVat,
       committedPoCostExVat,
       vendorBilledExVat,
+      deliveryNotesCogsExVat,
+      lateCogsAdjustmentExVat,
       actualCogsExVat,
       expectedGrossProfit,
       expectedMarginPct,

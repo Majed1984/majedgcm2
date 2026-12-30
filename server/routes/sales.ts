@@ -852,6 +852,7 @@ router.put("/orders/:id/confirm", async (req, res) => {
 
       for (const item of order.items) {
         if (
+          (item.costBasis === "STOCK" || item.costBasis === "TRANSFER") &&
           item.materialId &&
           item.unitCostSnapshot !== null &&
           item.unitCostSnapshot !== undefined &&
@@ -876,7 +877,7 @@ router.put("/orders/:id/confirm", async (req, res) => {
               materialId: item.materialId,
               materialCode: item.material?.code || null,
               description: item.description,
-              costBasis: item.costBasis || null,
+              costBasis: item.costBasis,
               warehouseId: targetWhId,
               unitCostSnapshot: snapshotCost,
               currentWac,

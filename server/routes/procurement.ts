@@ -15,6 +15,9 @@ import {
   VendorInvoiceApproveByPoSchema,
   VendorInvoiceApproveRootSchema,
   VendorBillReasonSchema,
+  PurchaseOrderChargeCreateSchema,
+  GrnChargeCreateSchema,
+  ChargeApprovalSchema,
 } from "../validation/group4-schemas";
 import { APPROVAL_ROUTING_MATRIX, HIGH_VALUE_PO_SOD_THRESHOLD } from "../../src/lib/approvalRouting";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
@@ -22,6 +25,12 @@ import { generatePurchaseOrderHtml } from "../lib/templates/purchaseOrderPdfTemp
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import { ThreeWayMatchingService } from "../modules/procurement/three-way-matching.service";
 import { recomputeSalesOrderProcurementStatus } from "../modules/commercial/material-trading.service";
+import {
+  enrichPurchaseOrderWithLandedCosts,
+  computeApprovedPoChargesForGrn,
+  processGrnChargeApprovalTx,
+} from "../modules/procurement/landed-cost.service";
+import { withIdempotency, idempotentResult } from "../services/idempotency";
 
 const router = express.Router();
 
@@ -66,7 +75,24 @@ const router = express.Router();
     const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
     const rows = await prisma.purchaseOrder.findMany({
       include: {
-        items: true,
+        items: {
+          include: {
+            material: { select: { id: true, code: true, name: true, weightKg: true } },
+          },
+        },
+        charges: {
+          include: {
+            supplier: { select: { id: true, code: true, name: true } },
+          },
+          orderBy: { createdAt: "asc" },
+        },
+        grns: {
+          include: {
+            items: true,
+            charges: true,
+          },
+          orderBy: { receivedDate: "desc" },
+        },
         vendor: { select: { id: true, code: true, name: true, vatNumber: true } },
         salesOrder: {
           select: { id: true, code: true, status: true, clientPoNumber: true, client: { select: { id: true, name: true } } },
@@ -82,10 +108,12 @@ const router = express.Router();
       ? await prisma.project.findMany({ where: { id: { in: projectIds } } })
       : [];
     const projectMap = new Map(projects.map(p => [p.id, p]));
-    const enriched = items.map(p => ({
-      ...p,
-      project: p.projectId ? projectMap.get(p.projectId) || null : null
-    }));
+    const enriched = items.map(p =>
+      enrichPurchaseOrderWithLandedCosts({
+        ...p,
+        project: p.projectId ? projectMap.get(p.projectId) || null : null,
+      })
+    );
     res.json(maskEntity(enriched, role));
   });
 
@@ -292,6 +320,7 @@ const router = express.Router();
                 description: it.description,
                 quantity: Number(it.quantity),
                 unitPrice: Number(it.unitPrice),
+                weightKg: it.weightKg != null ? Number(it.weightKg) : null,
                 receivedQuantity: 0
               }
             });
@@ -332,8 +361,36 @@ const router = express.Router();
     const item = await prisma.purchaseOrder.findUnique({
       where: { id: req.params.id },
       include: {
-        items: true,
-        grns: true,
+        items: {
+          include: {
+            material: { select: { id: true, code: true, name: true, weightKg: true } },
+          },
+        },
+        charges: {
+          include: {
+            supplier: { select: { id: true, code: true, name: true } },
+          },
+          orderBy: { createdAt: "asc" },
+        },
+        grns: {
+          include: {
+            warehouse: { select: { id: true, code: true, name: true } },
+            items: {
+              include: {
+                poItem: { select: { id: true, description: true, unitPrice: true, weightKg: true } },
+                material: { select: { id: true, code: true, name: true } },
+              },
+              orderBy: { createdAt: "asc" },
+            },
+            charges: {
+              include: {
+                supplier: { select: { id: true, code: true, name: true } },
+              },
+              orderBy: { createdAt: "asc" },
+            },
+          },
+          orderBy: { receivedDate: "desc" },
+        },
         vendor: { select: { id: true, code: true, name: true, vatNumber: true } },
         salesOrder: {
           select: { id: true, code: true, status: true, clientPoNumber: true, client: { select: { id: true, name: true } } },
@@ -346,7 +403,282 @@ const router = express.Router();
     if (project) {
       (project as any).name = (project as any).title || (project as any).name;
     }
-    res.json(maskEntity({ ...item, project }, role));
+    const enriched = enrichPurchaseOrderWithLandedCosts({ ...item, project });
+    res.json(maskEntity(enriched, role));
+  });
+
+  // --- Landed Cost Charges on Purchase Orders & GRNs ---
+
+  router.get("/pos/:id/charges", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "procurement", "view")) {
+      return res.status(403).json({ error: "Access denied: Role cannot view PO charges." });
+    }
+    try {
+      const po = await prisma.purchaseOrder.findUnique({
+        where: { id: req.params.id },
+        select: { id: true },
+      });
+      if (!po) return res.status(404).json({ error: "Purchase Order not found" });
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const charges = await prisma.purchaseOrderCharge.findMany({
+        where: { purchaseOrderId: req.params.id },
+        include: { supplier: { select: { id: true, code: true, name: true } } },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
+      });
+      const pageCharges = applyPaginationHeaders(res, charges, pagination.limit);
+      res.json(maskEntity(pageCharges, role));
+    } catch (e: any) {
+      sendServerError(res, req, e, "Failed to load PO charges");
+    }
+  });
+
+  router.post("/pos/:id/charges", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "procurement", "create") && !hasPermission(role, "procurement", "edit")) {
+      return res.status(403).json({ error: "Access denied: Role cannot add landed-cost charges to purchase orders." });
+    }
+    const body = validateStrictBody(PurchaseOrderChargeCreateSchema, req, res);
+    if (!body) return;
+    try {
+      const created = await withSerializableTransaction(async (tx) => {
+        const po = await tx.purchaseOrder.findUnique({
+          where: { id: req.params.id },
+          include: { items: true },
+        });
+        const fail = (message: string, code: string, httpStatus = 400): never => {
+          throw Object.assign(new Error(message), { code, httpStatus });
+        };
+        if (!po) fail("Purchase Order not found", "PO_NOT_FOUND", 404);
+        const allItemsReceived =
+          po.items.length > 0 && po.items.every((it) => Number(it.receivedQuantity || 0) >= Number(it.quantity || 0) - 0.0001);
+        if (["DELIVERED", "FULLY_RECEIVED", "CANCELLED", "REJECTED"].includes(po.status) || allItemsReceived) {
+          fail(
+            `Cannot add PO landed-cost charge: PO ${po.code} is already ${po.status} / fully received. Record a late GRN charge instead.`,
+            "PO_ALREADY_FULLY_RECEIVED",
+            409
+          );
+        }
+        let supplierId: string | null = null;
+        if (body.supplierId) {
+          const supplier = await tx.client.findUnique({ where: { id: body.supplierId }, select: { id: true } });
+          if (!supplier) fail("Charge supplier not found.", "SUPPLIER_NOT_FOUND", 404);
+          supplierId = supplier.id;
+        }
+        const charge = await tx.purchaseOrderCharge.create({
+          data: {
+            purchaseOrderId: po.id,
+            chargeType: body.chargeType,
+            description: body.description || null,
+            amount: roundHalala(Number(body.amount)),
+            vatAmount: roundHalala(Number(body.vatAmount ?? 0)),
+            allocationBasis: body.allocationBasis || "VALUE",
+            supplierId,
+            invoiceRef: body.invoiceRef ? String(body.invoiceRef).trim() : null,
+            status: "PENDING_APPROVAL",
+            createdById: String(user?.id || "SYSTEM"),
+          },
+          include: { supplier: { select: { id: true, code: true, name: true } } },
+        });
+        await logAudit(
+          "CREATE",
+          "PurchaseOrderCharge",
+          charge.id,
+          `Added ${charge.chargeType} charge on PO ${po.code} (${charge.allocationBasis}) for SAR ${charge.amount} + VAT ${charge.vatAmount}`,
+          user || role,
+          tx
+        );
+        return charge;
+      });
+      res.status(201).json(maskEntity(created, role));
+    } catch (e: any) {
+      if (e?.httpStatus) {
+        return sendRouteError(res, req, e, e.httpStatus, "Unable to add PO charge.", () => ({ error: e.message, code: e.code }));
+      }
+      sendServerError(res, req, e, "Failed to add purchase order landed-cost charge");
+    }
+  });
+
+  router.post("/pos/:id/charges/:chargeId/approve", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "procurement", "approve")) {
+      return res.status(403).json({ error: "Access denied: procurement:approve permission required to approve PO charges." });
+    }
+    const body = validateStrictBody(ChargeApprovalSchema, req, res);
+    if (!body) return;
+    try {
+      const updated = await withSerializableTransaction(async (tx) => {
+        const fail = (message: string, code: string, httpStatus = 400): never => {
+          throw Object.assign(new Error(message), { code, httpStatus });
+        };
+        const charge = await tx.purchaseOrderCharge.findUnique({
+          where: { id: req.params.chargeId },
+          include: { purchaseOrder: { select: { id: true, code: true, status: true } } },
+        });
+        if (!charge || charge.purchaseOrderId !== req.params.id) {
+          fail("Purchase order charge not found.", "PO_CHARGE_NOT_FOUND", 404);
+        }
+        if (charge.status !== "PENDING_APPROVAL") {
+          fail(`Charge is already in '${charge.status}' status.`, "PO_CHARGE_NOT_PENDING", 409);
+        }
+        if (
+          !user?.id ||
+          String(charge.createdById) === String(user.id) ||
+          isSameActor(charge.createdById, user, role)
+        ) {
+          fail(
+            "Separation of Duties violation: the user who created a PO landed-cost charge cannot approve or reject it.",
+            "SOD_VIOLATION",
+            403
+          );
+        }
+        const decision = body.decision || "APPROVE";
+        const nextStatus = decision === "REJECT" ? "REJECTED" : "APPROVED";
+        const saved = await tx.purchaseOrderCharge.update({
+          where: { id: charge.id },
+          data: {
+            status: nextStatus,
+            approvedById: String(user.id),
+            approvedAt: new Date(),
+          },
+          include: { supplier: { select: { id: true, code: true, name: true } } },
+        });
+        await logAudit(
+          decision,
+          "PurchaseOrderCharge",
+          saved.id,
+          `${decision === "REJECT" ? "Rejected" : "Approved"} ${saved.chargeType} charge on PO ${charge.purchaseOrder.code} (SAR ${saved.amount})`,
+          user || role,
+          tx
+        );
+        return saved;
+      });
+      res.json(maskEntity(updated, role));
+    } catch (e: any) {
+      if (e?.httpStatus) {
+        return sendRouteError(res, req, e, e.httpStatus, "Unable to process PO charge approval.", () => ({ error: e.message, code: e.code }));
+      }
+      sendServerError(res, req, e, "Failed to approve purchase order charge");
+    }
+  });
+
+  router.get("/grns/:grnId/charges", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "procurement", "view")) {
+      return res.status(403).json({ error: "Access denied: Role cannot view GRN charges." });
+    }
+    try {
+      const grn = await prisma.grn.findUnique({ where: { id: req.params.grnId }, select: { id: true } });
+      if (!grn) return res.status(404).json({ error: "GRN not found" });
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const charges = await prisma.grnCharge.findMany({
+        where: { grnId: req.params.grnId },
+        include: { supplier: { select: { id: true, code: true, name: true } } },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        ...paginationPrismaArgs(pagination),
+      });
+      const pageCharges = applyPaginationHeaders(res, charges, pagination.limit);
+      res.json(maskEntity(pageCharges, role));
+    } catch (e: any) {
+      sendServerError(res, req, e, "Failed to load GRN charges");
+    }
+  });
+
+  router.post("/grns/:grnId/charges", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "procurement", "create") && !hasPermission(role, "procurement", "edit")) {
+      return res.status(403).json({ error: "Access denied: Role cannot record GRN landed-cost charges." });
+    }
+    const body = validateStrictBody(GrnChargeCreateSchema, req, res);
+    if (!body) return;
+    try {
+      const created = await withSerializableTransaction(async (tx) => {
+        const fail = (message: string, code: string, httpStatus = 400): never => {
+          throw Object.assign(new Error(message), { code, httpStatus });
+        };
+        const grn = await tx.grn.findUnique({
+          where: { id: req.params.grnId },
+          include: { po: { select: { id: true, code: true } } },
+        });
+        if (!grn) fail("GRN not found.", "GRN_NOT_FOUND", 404);
+        let supplierId: string | null = null;
+        if (body.supplierId) {
+          const supplier = await tx.client.findUnique({ where: { id: body.supplierId }, select: { id: true } });
+          if (!supplier) fail("Charge supplier not found.", "SUPPLIER_NOT_FOUND", 404);
+          supplierId = supplier.id;
+        }
+        const charge = await tx.grnCharge.create({
+          data: {
+            grnId: grn.id,
+            purchaseOrderId: grn.poId,
+            chargeType: body.chargeType,
+            description: body.description || null,
+            amount: roundHalala(Number(body.amount)),
+            vatAmount: roundHalala(Number(body.vatAmount ?? 0)),
+            allocationBasis: body.allocationBasis || "VALUE",
+            supplierId,
+            invoiceRef: body.invoiceRef ? String(body.invoiceRef).trim() : null,
+            status: "PENDING_APPROVAL",
+            isLateAdjustment: true,
+            createdById: String(user?.id || "SYSTEM"),
+          },
+          include: { supplier: { select: { id: true, code: true, name: true } } },
+        });
+        await logAudit(
+          "CREATE",
+          "GrnCharge",
+          charge.id,
+          `Recorded late ${charge.chargeType} charge on GRN ${grn.code} (PO ${grn.po.code}) for SAR ${charge.amount} + VAT ${charge.vatAmount}`,
+          user || role,
+          tx
+        );
+        return charge;
+      });
+      res.status(201).json(maskEntity(created, role));
+    } catch (e: any) {
+      if (e?.httpStatus) {
+        return sendRouteError(res, req, e, e.httpStatus, "Unable to record GRN charge.", () => ({ error: e.message, code: e.code }));
+      }
+      sendServerError(res, req, e, "Failed to record GRN landed-cost charge");
+    }
+  });
+
+  router.post("/grns/:grnId/charges/:chargeId/approve", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "procurement", "approve")) {
+      return res.status(403).json({ error: "Access denied: procurement:approve permission required to approve GRN charges." });
+    }
+    const body = validateStrictBody(ChargeApprovalSchema, req, res);
+    if (!body) return;
+    try {
+      const outcome = await withIdempotency(
+        "POST /api/procurement/grns/:grnId/charges/:chargeId/approve",
+        req,
+        async (tx) => {
+          const result = await processGrnChargeApprovalTx(tx, {
+            grnId: req.params.grnId,
+            chargeId: req.params.chargeId,
+            decision: body.decision || "APPROVE",
+            actor: { id: String(user?.id || ""), name: user?.name, role },
+          });
+          return idempotentResult(200, maskEntity(result, role));
+        },
+        { required: true }
+      );
+      if (outcome.replayed) res.setHeader("Idempotency-Replayed", "true");
+      res.status(outcome.statusCode).json(outcome.body);
+    } catch (e: any) {
+      if (e?.httpStatus || e?.statusCode) {
+        const status = Number(e.httpStatus || e.statusCode);
+        return sendRouteError(res, req, e, status, "Unable to process GRN charge approval.", () => ({ error: e.message, code: e.code }));
+      }
+      sendServerError(res, req, e, "Failed to approve GRN landed-cost charge");
+    }
   });
 
 
@@ -448,25 +780,35 @@ const router = express.Router();
       const result = await withSerializableTransaction(async tx => {
         const poId = req.params.id;
         await tx.purchaseOrder.updateMany({ where: { id: poId }, data: { id: poId } });
-        const po = await tx.purchaseOrder.findUnique({ where: { id: poId }, include: { items: true } });
+        const po = await tx.purchaseOrder.findUnique({
+          where: { id: poId },
+          include: {
+            items: { include: { material: { select: { id: true, weightKg: true } } } },
+            charges: { where: { status: "APPROVED" }, orderBy: { createdAt: "asc" } },
+          },
+        });
         const fail = (message: string, code: string, httpStatus = 400): never => { throw Object.assign(new Error(message), { code, httpStatus }); };
         if (!po) fail("Purchase Order not found", "PO_NOT_FOUND", 404);
         // Normalize every supported input shape before validation. Never guess an unknown line.
-        const raw: Array<{ itemId?: string | null; poItemId?: string | null; id?: string | null; receivedQuantity?: number }> = Array.isArray(body.items) ? body.items : body.itemReceipts && typeof body.itemReceipts === "object"
+        const raw: Array<{ itemId?: string | null; poItemId?: string | null; id?: string | null; receivedQuantity?: number; weightKg?: number | null }> = Array.isArray(body.items) ? body.items : body.itemReceipts && typeof body.itemReceipts === "object"
           ? Object.entries(body.itemReceipts).map(([itemId, receivedQuantity]) => ({ itemId, receivedQuantity }))
           : body.receivedQty !== undefined && po.items.length === 1 ? [{ itemId: po.items[0].id, receivedQuantity: body.receivedQty }] : [];
         const quantities = new Map<string, number>();
+        const weightOverrides = new Map<string, number>();
         for (const line of raw) {
           const id = String(line.itemId || line.poItemId || line.id || "");
           const qty = Number(line.receivedQuantity);
           if (!po.items.some(item => item.id === id)) fail("Receipt contains an item outside this purchase order.", "GRN_INVALID_ITEM");
           if (!Number.isFinite(qty) || qty < 0) fail("Received quantity must be finite and non-negative.", "GRN_INVALID_QUANTITY");
           quantities.set(id, (quantities.get(id) || 0) + qty);
+          if (line.weightKg != null && Number.isFinite(Number(line.weightKg)) && Number(line.weightKg) > 0) {
+            weightOverrides.set(id, Number(line.weightKg));
+          }
         }
         if (body.code && (typeof body.code !== "string" || body.code.length > 150)) fail("Invalid receipt identity.", "GRN_INVALID_CODE");
         const receiptHash = crypto.createHash("sha256").update(JSON.stringify({ poId, warehouseId: body.warehouseId || null, materialSelections: Array.isArray(body.items) ? body.items.map((line: any)=>[line.itemId || line.poItemId || line.id, line.materialId || null]).sort(([a],[b])=>String(a).localeCompare(String(b))) : [], quantities: [...quantities].sort(([a],[b])=>a.localeCompare(b)) })).digest("hex");
         const code = body.code || (req.headers["idempotency-key"] ? `GRN-${String(req.headers["idempotency-key"]).slice(0,100)}` : `GRN-${crypto.randomUUID()}`);
-        const existing = await tx.grn.findUnique({ where: { code } });
+        const existing = await tx.grn.findUnique({ where: { code }, include: { items: true, charges: true } });
         if (existing) {
           if (existing.poId !== poId || existing.receiptHash !== receiptHash) fail("Receipt identity was already used for different contents.", "GRN_IDEMPOTENCY_MISMATCH", 409);
           const journalEntry = await tx.journalEntry.findUnique({ where: { referenceType_referenceId: { referenceType: "GRN", referenceId: existing.id } }, include: { lines: { include: { account: true } } } });
@@ -498,7 +840,30 @@ const router = express.Router();
             : await tx.warehouse.findFirst({ where: { isActive: true }, orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }] });
           if (!warehouse) fail("Select an active warehouse before receiving stock.", "GRN_WAREHOUSE_REQUIRED");
         }
-        const grn = await tx.grn.create({ data: { code, receiptHash, poId, receivedBy: body.receivedBy || (req as any).user?.name || role } });
+
+        // Compute approved PO landed-cost charge allocations across received lines
+        const chargeApp = computeApprovedPoChargesForGrn({
+          poItems: po.items.map((it) => ({
+            id: it.id,
+            quantity: it.quantity,
+            unitPrice: it.unitPrice,
+            receivedQuantity: it.receivedQuantity,
+            weightKg: weightOverrides.get(it.id) ?? it.weightKg ?? null,
+            materialWeightKg: it.material?.weightKg ?? null,
+          })),
+          receiptQuantities: quantities,
+          approvedCharges: po.charges || [],
+        });
+
+        const grn = await tx.grn.create({
+          data: {
+            code,
+            receiptHash,
+            poId,
+            warehouseId: warehouse?.id || null,
+            receivedBy: body.receivedBy || (req as any).user?.name || role,
+          },
+        });
         let value = 0;
         // Stable lock order prevents stock lost updates across different POs.
         const mapped: Array<{ item: typeof po.items[number]; materialId: string }> = [];
@@ -519,18 +884,43 @@ const router = express.Router();
           const locked = await tx.material.updateMany({ where: { id }, data: { id } });
           if (!locked.count) fail("Mapped material no longer exists.", "GRN_MATERIAL_REQUIRED");
         }
+        const createdGrnItems: any[] = [];
+        const lineLandedMeta = new Map<string, { allocatedCharges: number; landedUnitCost: number; totalLandedValue: number }>();
+
         for (const item of receipts) {
           const qty = quantities.get(item.id)!;
-          value = Math.round((value + qty * item.unitPrice) * 100) / 100;
+          const goodsLineTotal = roundHalala(qty * item.unitPrice);
+          const allocatedCharges = roundHalala(chargeApp.lineChargeMap.get(item.id) || 0);
+          const totalLandedValue = roundHalala(goodsLineTotal + allocatedCharges);
+          const landedUnitCost = roundHalala(totalLandedValue / qty);
+          lineLandedMeta.set(item.id, { allocatedCharges, landedUnitCost, totalLandedValue });
+
+          value = roundHalala(value + goodsLineTotal);
           await tx.poItem.update({ where: { id: item.id }, data: { receivedQuantity: { increment: qty } } });
+
           const mapping = mapped.find(line => line.item.id === item.id);
+          const grnItemRecord = await tx.grnItem.create({
+            data: {
+              grnId: grn.id,
+              poItemId: item.id,
+              materialId: mapping?.materialId || item.materialId || null,
+              warehouseId: warehouse?.id || null,
+              receivedQuantity: qty,
+              unitPrice: roundHalala(item.unitPrice),
+              allocatedCharges,
+              landedUnitCost,
+              totalLandedValue,
+            },
+          });
+          createdGrnItems.push(grnItemRecord);
+
           if (!mapping) continue;
           const material = await tx.material.findUniqueOrThrow({ where: { id: mapping.materialId } });
           const stock = await tx.warehouseStock.findUnique({ where: { warehouseId_materialId: { warehouseId: warehouse.id, materialId: material.id } } });
           const stockCount = stock ? 1 : await tx.warehouseStock.count({ where: { materialId: material.id } });
           const previousQty = stock?.quantity ?? (stockCount === 0 ? material.quantity : 0);
           const nextQty = previousQty + qty;
-          const avgUnitCost = Math.round(((previousQty * (stock?.avgUnitCost ?? material.unitCost) + qty * item.unitPrice) / nextQty) * 100) / 100;
+          const avgUnitCost = roundHalala((previousQty * (stock?.avgUnitCost ?? material.unitCost) + totalLandedValue) / nextQty);
 
           // Auto-reserve received stock for Back-to-Back Sales Order fulfillment
           let allocForSalesOrder = 0;
@@ -573,17 +963,59 @@ const router = express.Router();
           });
           const totalWacQty = material.quantity + qty;
           const nextUnitCost = totalWacQty <= 0
-            ? roundHalala(item.unitPrice)
-            : Math.round(((material.quantity * material.unitCost + qty * item.unitPrice) / totalWacQty) * 100) / 100;
+            ? landedUnitCost
+            : roundHalala((material.quantity * material.unitCost + totalLandedValue) / totalWacQty);
           await tx.material.update({ where: { id: material.id }, data: { quantity: { increment: qty }, unitCost: nextUnitCost } });
-          await tx.materialMovement.create({ data: { code: `MM-GRN-${crypto.randomUUID()}`, materialId: material.id, warehouseId: warehouse.id,
-            type: "RECEIVE", quantity: qty, unitCost: item.unitPrice, reference: grn.code, notes: `PO ${po.code}${linkedSalesOrder ? ` / Back-to-Back ${linkedSalesOrder.code}` : ""}${body.deliveryNote ? ` / DN ${body.deliveryNote}` : ""}`, createdBy: (req as any).user?.name || role } });
+          await tx.materialMovement.create({
+            data: {
+              code: `MM-GRN-${crypto.randomUUID()}`,
+              materialId: material.id,
+              warehouseId: warehouse.id,
+              type: "RECEIVE",
+              quantity: qty,
+              unitCost: landedUnitCost,
+              reference: grn.code,
+              notes: `PO ${po.code}${allocatedCharges > 0 ? ` (Landed SAR ${landedUnitCost}/u incl. ${allocatedCharges} charges)` : ""}${linkedSalesOrder ? ` / Back-to-Back ${linkedSalesOrder.code}` : ""}${body.deliveryNote ? ` / DN ${body.deliveryNote}` : ""}`,
+              createdBy: (req as any).user?.name || role,
+            },
+          });
         }
+
+        const updatedGrn = await tx.grn.update({
+          where: { id: grn.id },
+          data: {
+            totalGoodsValue: value,
+            totalChargesValue: chargeApp.totalAllocatedCharges,
+          },
+        });
+
         const updated = await tx.poItem.findMany({ where: { poId } });
         const poStatus = updated.every(item => item.receivedQuantity >= item.quantity) ? "DELIVERED" : "PARTIALLY_RECEIVED";
         await projectOperation(tx, "purchaseOrder", "update", { where: { id: poId }, data: { status: poStatus } });
-        const journalEntry = await AccountingAutomationService.postGrnAccepted({ grnId: grn.id, totalReceivedValue: value, performedByRole: role,
-          debitAccountCode: isDirectExpenseMode ? "5010" : "1300", creditAccountCode: "2020", txClient: tx });
+        const journalEntry = await AccountingAutomationService.postGrnAccepted({
+          grnId: grn.id,
+          totalReceivedValue: value,
+          chargesAccrued: chargeApp.chargesAccrued,
+          chargesAccruedVat: chargeApp.chargesAccruedVat,
+          chargesPayable: chargeApp.chargesPayable,
+          chargesPayableVat: chargeApp.chargesPayableVat,
+          performedByRole: role,
+          debitAccountCode: isDirectExpenseMode ? "5010" : "1300",
+          creditAccountCode: "2020",
+          txClient: tx,
+        });
+
+        for (const cu of chargeApp.chargeUpdates) {
+          await tx.purchaseOrderCharge.update({
+            where: { id: cu.chargeId },
+            data: {
+              allocatedAmount: cu.nextAllocatedAmount,
+              allocatedVatAmount: cu.nextAllocatedVatAmount,
+              status: cu.nextStatus,
+              ...(cu.nextStatus === "APPLIED" && journalEntry?.id ? { journalEntryId: journalEntry.id } : {}),
+            },
+          });
+        }
 
         // Drop-Ship mode: supplier shipped directly to client -> auto-create DELIVERED DeliveryNote & update SO
         let dropShipDeliveryNote: any = null;
@@ -591,6 +1023,7 @@ const router = express.Router();
           const dnCode = await generateCode("DeliveryNote", "sales", undefined, tx);
           const dnItemsData = receipts.map((item) => {
             const qty = quantities.get(item.id)!;
+            const meta = lineLandedMeta.get(item.id)!;
             const soItem =
               (item.salesOrderItemId ? linkedSalesOrder.items.find((si) => si.id === item.salesOrderItemId) : null) ||
               (item.materialId ? linkedSalesOrder.items.find((si) => si.materialId === item.materialId) : null);
@@ -599,8 +1032,8 @@ const router = express.Router();
               materialId: item.materialId || soItem?.materialId || null,
               description: item.description,
               quantity: qty,
-              unitCost: roundHalala(item.unitPrice),
-              totalCost: roundHalala(qty * item.unitPrice),
+              unitCost: meta.landedUnitCost,
+              totalCost: meta.totalLandedValue,
             };
           });
           dropShipDeliveryNote = await tx.deliveryNote.create({
@@ -610,7 +1043,7 @@ const router = express.Router();
               clientId: linkedSalesOrder.clientId,
               warehouseId: linkedSalesOrder.warehouseId || null,
               status: "DELIVERED",
-              totalCogs: value,
+              totalCogs: roundHalala(value + chargeApp.totalAllocatedCharges),
               journalEntryId: journalEntry?.id || null,
               notes: `Auto-recorded Drop-Ship delivery via GRN ${grn.code} (PO ${po.code})`,
               items: { create: dnItemsData },
@@ -643,9 +1076,17 @@ const router = express.Router();
           salesOrderProcurementStatus = await recomputeSalesOrderProcurementStatus(linkedSalesOrder.id, tx);
         }
 
-        await logAudit("CREATE", "Grn", grn.id, `Logged ${grn.code} for ${po.code}${linkedSalesOrder ? ` (linked SO ${linkedSalesOrder.code})` : ""}`, (req as any).user || role, tx);
+        await logAudit(
+          "CREATE",
+          "Grn",
+          grn.id,
+          `Logged ${grn.code} for ${po.code}${chargeApp.totalAllocatedCharges > 0 ? ` (Goods SAR ${value}, Landed Charges SAR ${chargeApp.totalAllocatedCharges})` : ""}${linkedSalesOrder ? ` (linked SO ${linkedSalesOrder.code})` : ""}`,
+          (req as any).user || role,
+          tx
+        );
         return {
-          ...grn,
+          ...updatedGrn,
+          items: createdGrnItems,
           journalEntry,
           poStatus,
           salesOrderId: linkedSalesOrder?.id || null,

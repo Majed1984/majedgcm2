@@ -816,4 +816,122 @@ describe("Trading Workflow Group 1: RFQ Sourcing Decision, Availability, Quote C
     expect(driftAudit?.actorId).toBe(financeManagerUser.id);
     expect(driftAudit?.details).toContain("Approved 10% copper WAC increase");
   });
+
+  it("4. BUY lines at 100 with default-warehouse WAC 130 confirm without drift error, while STOCK drift returns 409; sourcing availability flags wacFallbackWarning when warehouse has no WAC", async () => {
+    // Seed WH1 stock for matC at WAC 130 (30% higher than BUY bid of 100)
+    await prisma.warehouseStock.upsert({
+      where: { warehouseId_materialId: { warehouseId: wh1.id, materialId: matC.id } },
+      update: { quantity: 10, reservedQuantity: 0, avgUnitCost: 130 },
+      create: { warehouseId: wh1.id, materialId: matC.id, quantity: 10, reservedQuantity: 0, avgUnitCost: 130 },
+    });
+
+    const rfq = await prisma.rfq.create({
+      data: {
+        code: `RFQ-BUY-DRIFT-${suffix}`,
+        clientId: client.id,
+        enquiryCategory: "MATERIAL",
+        title: `BUY Drift Skip & WAC Fallback ${suffix}`,
+        status: "On Sourcing",
+      },
+    });
+    createdRfqIds.push(rfq.id);
+
+    // Record and select BUY bid at 100 for matC
+    const bidRes = await api(
+      "POST",
+      `/api/rfqs/${rfq.id}/vendor-bids`,
+      { materialId: matC.id, vendorId: vendorA.id, quantity: 5, unitCost: 100, leadTimeDays: 5 },
+      salespersonAuth
+    );
+    expect(bidRes.status).toBe(201);
+    expect((await api("POST", `/api/rfqs/${rfq.id}/vendor-bids/${bidRes.data.id}/select`, {}, salespersonAuth)).status).toBe(200);
+
+    // Save BUY sourcing decision for matC
+    const saveRes = await api(
+      "PUT",
+      `/api/rfqs/${rfq.id}/sourcing`,
+      [{ materialId: matC.id, requestedQty: 5, mode: "BUY", buyQty: 5 }],
+      salespersonAuth
+    );
+    expect(saveRes.status).toBe(200);
+    // matC has WAC 130 in wh1, so line-level wacFallbackWarning is false, while wh2 has no stock -> wh2.wacFallback === true
+    const matCLine = saveRes.data.lines.find((l: any) => l.materialId === matC.id);
+    expect(matCLine.wacFallbackWarning).toBe(false);
+    expect(matCLine.warehouses.find((w: any) => w.warehouseId === wh2.id)?.wacFallback).toBe(true);
+
+    // Check wacFallbackWarning === true on a material with NO warehouse WAC anywhere
+    const matNoWac = await prisma.material.create({
+      data: {
+        code: `MAT-NOWAC-${suffix}`,
+        name: `Unstocked Spec Item ${suffix}`,
+        category: "General",
+        itemType: "PRODUCT",
+        unit: "PCS",
+        quantity: 0,
+        minStock: 1,
+        unitCost: 75,
+        sellingPrice: 100,
+        status: "ACTIVE",
+      },
+    });
+    const rfqFallback = await prisma.rfq.create({
+      data: {
+        code: `RFQ-FB-${suffix}`,
+        clientId: client.id,
+        enquiryCategory: "MATERIAL",
+        title: `WAC Fallback Check ${suffix}`,
+        status: "On Sourcing",
+      },
+    });
+    createdRfqIds.push(rfqFallback.id);
+    await api(
+      "POST",
+      `/api/rfqs/${rfqFallback.id}/vendor-bids`,
+      { materialId: matNoWac.id, vendorId: vendorA.id, quantity: 2, unitCost: 70 },
+      salespersonAuth
+    );
+    const fbAvail = await api("GET", `/api/rfqs/${rfqFallback.id}/sourcing-availability`, undefined, salespersonAuth);
+    expect(fbAvail.status).toBe(200);
+    const fbLine = fbAvail.data.lines.find((l: any) => l.materialId === matNoWac.id);
+    expect(fbLine.wacFallbackWarning).toBe(true);
+    expect(fbLine.wacFallbackMessage).toBeTruthy();
+
+    // Build quote from BUY sourcing (unitCostSnapshot = 100, costBasis = "BID"), approve, convert to SO on WH1 (where WAC is 130)
+    const quoteRes = await api(
+      "POST",
+      `/api/rfqs/${rfq.id}/build-quote-from-bids`,
+      { markupPct: 25 },
+      salesManagerAuth
+    );
+    expect(quoteRes.status).toBe(201);
+    createdTxIds.push(quoteRes.data.id);
+    expect(quoteRes.data.lineItems[0].costBasis).toBe("BID");
+    expect(quoteRes.data.lineItems[0].unitCostSnapshot).toBe(100);
+
+    expect((await api("POST", `/api/transactions/${quoteRes.data.id}/workflow`, { action: "SUBMIT" }, salespersonAuth)).status).toBe(200);
+    expect((await api("POST", `/api/transactions/${quoteRes.data.id}/workflow`, { action: "APPROVE" }, adminAuth)).status).toBe(200);
+
+    const soRes = await api(
+      "POST",
+      `/api/sales/orders/from-quote/${quoteRes.data.id}`,
+      { warehouseId: wh1.id, clientPoNumber: `CPO-BUY-${suffix}` },
+      salesManagerAuth
+    );
+    expect(soRes.status).toBe(201);
+    createdSoIds.push(soRes.data.id);
+
+    // Confirming a BUY line at 100 when WH1 WAC is 130 MUST succeed (200 CONFIRMED) without drift error!
+    const confirmBuyRes = await api(
+      "PUT",
+      `/api/sales/orders/${soRes.data.id}/confirm`,
+      { allowBackToBack: true },
+      salesManagerAuth
+    );
+    expect(confirmBuyRes.status).toBe(200);
+    expect(confirmBuyRes.data.status).toBe("CONFIRMED");
+
+    // Clean up local helper material
+    await prisma.vendorQuoteBid.deleteMany({ where: { rfqId: rfqFallback.id } });
+    await prisma.material.delete({ where: { id: matNoWac.id } });
+  });
 });

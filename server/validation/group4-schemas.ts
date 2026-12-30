@@ -462,6 +462,7 @@ export const PurchaseOrderCreateSchema = z
             description: requiredStr(500, "Item description"),
             quantity: finiteNumber({ positive: true, max: MAX_QUANTITY }),
             unitPrice: finiteNumber({ min: 0, max: MAX_MONETARY }),
+            weightKg: optionalFiniteNumber({ positive: true, max: MAX_QUANTITY }),
             materialId: optionalStr(100),
             salesOrderItemId: optionalStr(100),
           })
@@ -502,12 +503,37 @@ export const GrnCreateSchema = z
             poItemId: optionalStr(100),
             id: optionalStr(100),
             materialId: optionalStr(100),
+            weightKg: optionalFiniteNumber({ positive: true, max: MAX_QUANTITY }),
             receivedQuantity: finiteNumber({ min: 0, max: MAX_QUANTITY }),
           })
           .strict()
       )
       .max(500)
       .optional(),
+  })
+  .strict();
+
+export const LANDED_COST_CHARGE_TYPES = ["FREIGHT", "CUSTOMS", "INSURANCE", "HANDLING", "OTHER"] as const;
+export const LANDED_COST_ALLOCATION_BASES = ["VALUE", "QUANTITY", "WEIGHT"] as const;
+
+export const PurchaseOrderChargeCreateSchema = z
+  .object({
+    chargeType: upperEnum(LANDED_COST_CHARGE_TYPES),
+    description: optionalStr(400),
+    amount: finiteNumber({ positive: true, max: MAX_MONETARY }),
+    vatAmount: optionalFiniteNumber({ min: 0, max: MAX_MONETARY }),
+    allocationBasis: upperEnum(LANDED_COST_ALLOCATION_BASES).optional(),
+    supplierId: optionalStr(100),
+    invoiceRef: optionalStr(150),
+  })
+  .strict();
+
+export const GrnChargeCreateSchema = PurchaseOrderChargeCreateSchema;
+
+export const ChargeApprovalSchema = z
+  .object({
+    decision: upperEnum(["APPROVE", "REJECT"] as const).optional(),
+    notes: optionalStr(500),
   })
   .strict();
 

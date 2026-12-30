@@ -1607,7 +1607,7 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
 
           if (
             holdConfig.holdOldMe &&
-            url.includes("/api/auth/me") && ++meRequests === 2 && !authHeader &&
+            url.includes("/api/auth/me") && ++meRequests === 1 && !authHeader &&
             !heldOldMeReq
           ) {
             heldOldMeReq = req;
@@ -1791,12 +1791,26 @@ describe("Backward-Compatible Email Identity & Login Compatibility Regressions",
           failCurrentClients401ForToken: null,
         };
         heldOldMeReq = null;
-        await seedSessionAAndReload();
+        meRequests = 0;
+        const freshLoginA3 = await fetch(`${worker!.baseUrl}/api/auth/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email: "Legacy.Admin@Acme.test", password: TEST_PW }),
+        });
+        expect(freshLoginA3.status).toBe(200);
+        sessionA = await freshLoginA3.json();
+        await page.setCookie(
+          { url: worker!.baseUrl, name: "gcm_session", value: sessionA.token, httpOnly: true },
+          { url: worker!.baseUrl, name: "gcm_csrf", value: "ownership-test" }
+        );
+        await page.goto(worker!.baseUrl, { waitUntil: "domcontentloaded" });
         for (let i = 0; i < 60 && !heldOldMeReq; i++) {
           await new Promise((r) => setTimeout(r, 100));
         }
         expect(heldOldMeReq).toBeTruthy();
-        await signOutViaUi(page);
+        holdConfig.holdOldMe = false;
+        await page.deleteCookie({ name: "gcm_session" }, { name: "gcm_csrf" });
+        await page.goto(worker!.baseUrl, { waitUntil: "domcontentloaded" });
         const sessionBToken3 = await signInAsSessionB(page);
         try {
           await heldOldMeReq.respond({

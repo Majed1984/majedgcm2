@@ -1683,13 +1683,12 @@ function LogGrnView({ id, onDone }: any) {
 
   useEffect(() => {
     Promise.all([
-      axios.get(`/api/procurement/pos`),
+      axios.get(`/api/procurement/pos/${id}`),
       axios.get(`/api/inventory/warehouses`),
       loadOptions("/api/procurement/material-options").then(items=>({data:items})),
     ]).then(([res, whRes, matRes]) => {
       setMaterials(matRes.data);
-      const list = Array.isArray(res.data) ? res.data : [];
-      const found = list.find((x: any) => x.id === id);
+      const found = res.data;
       setPo(found);
       const whList = (Array.isArray(whRes.data) ? whRes.data : []).filter((warehouse: any) => warehouse.isActive);
       setWarehouses(whList);
@@ -1890,10 +1889,21 @@ function LogGrnView({ id, onDone }: any) {
         </div>
 
         {/* SECTION 2: Physical Quantity Verification Table */}
-        <div className="border-b border-slate-200/60 pb-5">
-          <h4 className="text-xs font-bold uppercase tracking-wider text-brand-purple mb-3">
-            2. Physical Quantity Verification Table
-          </h4>
+        <div className="border-b border-slate-200/60 pb-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-brand-purple">
+              2. Physical Quantity Verification &amp; Landed Cost Preview
+            </h4>
+            {Number(po.landedCostSummary?.totalAllocatedCharges || 0) > 0 && (
+              <span className="text-xs font-mono font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded">
+                Approved Landed Charges Capitalized: SAR{" "}
+                {Number(po.landedCostSummary.totalAllocatedCharges).toLocaleString(undefined, {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}
+              </span>
+            )}
+          </div>
           <div className="overflow-x-auto bg-white rounded-xl border border-slate-200">
             <table className="w-full text-start text-xs whitespace-nowrap">
               <thead className="bg-slate-50 text-slate-600 font-bold uppercase text-[11px] border-b border-slate-200">
@@ -1902,12 +1912,16 @@ function LogGrnView({ id, onDone }: any) {
                   <th className="px-4 py-2.5 text-center">Ordered Qty</th>
                   <th className="px-4 py-2.5 text-center">Previously Received</th>
                   <th className="px-4 py-2.5 text-center">Remaining Balance</th>
+                  <th className="px-4 py-2.5 text-end">PO Unit Price</th>
+                  <th className="px-4 py-2.5 text-end">Est. Landed Unit Cost</th>
                   <th className="px-4 py-2.5 w-36 text-center">Received Now (This GRN) *</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {po.items?.map((item: any) => {
                   const remaining = Math.max(0, item.quantity - (item.receivedQuantity || 0));
+                  const unitPriceNum = typeof item.unitPrice === "number" ? item.unitPrice : null;
+                  const landedUnitNum = typeof item.landedUnitCost === "number" ? item.landedUnitCost : unitPriceNum;
 
                   return (
                     <tr key={item.id} className="hover:bg-slate-50/50">
@@ -1922,6 +1936,12 @@ function LogGrnView({ id, onDone }: any) {
                       </td>
                       <td className="px-4 py-3 text-center font-mono font-bold text-slate-700">
                         {remaining}
+                      </td>
+                      <td className="px-4 py-3 text-end font-mono text-slate-600 tabular-nums">
+                        {unitPriceNum === null ? "Restricted" : `SAR ${unitPriceNum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                      </td>
+                      <td className="px-4 py-3 text-end font-mono font-bold text-emerald-700 tabular-nums">
+                        {landedUnitNum === null ? "Restricted" : `SAR ${landedUnitNum.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                       </td>
                       <td className="px-4 py-3 text-center">
                         <input
@@ -2026,8 +2046,21 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
   const detailRole = sessionRoleValue() || "Viewer";
   const canApproveOverride = hasPermission(detailRole, "finance", "approve");
   const canEditBill = hasPermission(detailRole, "finance", "edit") || canApproveOverride;
+  const canCreateCharge = hasPermission(detailRole, "procurement", "create") || hasPermission(detailRole, "procurement", "edit");
+  const canApproveCharge = hasPermission(detailRole, "procurement", "approve");
   const [discrepancyActionBusyId, setDiscrepancyActionBusyId] = useState<string | null>(null);
   const [discrepancyActionNotice, setDiscrepancyActionNotice] = useState<string | null>(null);
+
+  // Landed-Cost Charge State (PO charges + late GRN charges)
+  const [chargeTarget, setChargeTarget] = useState<string>("PO");
+  const [chargeType, setChargeType] = useState<string>("FREIGHT");
+  const [chargeBasis, setChargeBasis] = useState<string>("VALUE");
+  const [chargeAmount, setChargeAmount] = useState<string>("");
+  const [chargeVatAmount, setChargeVatAmount] = useState<string>("0");
+  const [chargeInvoiceRef, setChargeInvoiceRef] = useState<string>("");
+  const [chargeDescription, setChargeDescription] = useState<string>("");
+  const [chargeBusy, setChargeBusy] = useState<boolean>(false);
+  const [chargeNotice, setChargeNotice] = useState<string | null>(null);
 
   // 3-Way Matching State
   const [invoiceNumber, setInvoiceNumber] = useState<string>("");
@@ -2052,11 +2085,10 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
   const fetchPo = async () => {
     try {
       const [poRes, billsRes] = await Promise.all([
-        axios.get(`/api/procurement/pos`),
+        axios.get(`/api/procurement/pos/${id}`),
         axios.get(`/api/procurement/vendor-bills`).catch(() => ({ data: [] })),
       ]);
-      const list = Array.isArray(poRes.data) ? poRes.data : [];
-      const found = list.find((x: any) => x.id === id);
+      const found = poRes.data;
       const allBills = Array.isArray(billsRes.data) ? billsRes.data : [];
       const relatedBills = allBills.filter((b: any) => b.poId === id);
       setPoVendorBills(relatedBills);
@@ -2178,6 +2210,73 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
       setMatchResult(errData || { passed: false, error: err.response?.data?.error || "Failed to approve vendor invoice." });
     } finally {
       setApproving(false);
+    }
+  };
+
+  const handleAddLandedCharge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    setChargeNotice(null);
+    const amountNum = Number(chargeAmount);
+    const vatNum = Number(chargeVatAmount || 0);
+    if (!Number.isFinite(amountNum) || amountNum <= 0) {
+      setFormError("Charge amount must be a positive number.");
+      return;
+    }
+    setChargeBusy(true);
+    try {
+      const payload = {
+        chargeType,
+        allocationBasis: chargeBasis,
+        amount: amountNum,
+        vatAmount: Number.isFinite(vatNum) && vatNum >= 0 ? vatNum : 0,
+        invoiceRef: chargeInvoiceRef.trim() || undefined,
+        description: chargeDescription.trim() || undefined,
+      };
+      if (chargeTarget === "PO") {
+        await axios.post(`/api/procurement/pos/${id}/charges`, payload);
+        setChargeNotice("PO landed-cost charge submitted for independent approval.");
+      } else {
+        await axios.post(`/api/procurement/grns/${chargeTarget}/charges`, payload);
+        setChargeNotice("Late GRN landed-cost charge submitted for independent approval.");
+      }
+      setChargeAmount("");
+      setChargeVatAmount("0");
+      setChargeInvoiceRef("");
+      setChargeDescription("");
+      await fetchPo();
+    } catch (err: any) {
+      setFormError(err.response?.data?.error || "Failed to add landed-cost charge.");
+    } finally {
+      setChargeBusy(false);
+    }
+  };
+
+  const handleChargeDecision = async (
+    scope: "PO" | "GRN",
+    parentId: string,
+    chargeId: string,
+    decision: "APPROVE" | "REJECT"
+  ) => {
+    setFormError(null);
+    setChargeNotice(null);
+    setChargeBusy(true);
+    try {
+      if (scope === "PO") {
+        await axios.post(`/api/procurement/pos/${parentId}/charges/${chargeId}/approve`, { decision });
+      } else {
+        await axios.post(
+          `/api/procurement/grns/${parentId}/charges/${chargeId}/approve`,
+          { decision },
+          { headers: { "Idempotency-Key": `grn-charge-${chargeId}-${decision}-${crypto.randomUUID()}` } }
+        );
+      }
+      setChargeNotice(`Landed-cost charge ${decision === "APPROVE" ? "approved" : "rejected"}.`);
+      await fetchPo();
+    } catch (err: any) {
+      setFormError(err.response?.data?.error || "Failed to process landed-cost charge decision.");
+    } finally {
+      setChargeBusy(false);
     }
   };
 
@@ -2312,15 +2411,19 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
         </div>
 
         <div className="bg-white rounded-xl border border-brand-border p-4 shadow-xs">
-          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Committed Total</span>
+          <span className="text-xs font-semibold text-slate-400 uppercase tracking-wider block">Committed Landed Total</span>
           <div className="font-mono font-bold text-brand-purple text-lg mt-0.5 tabular-nums">
             {isCostMasked ? (
               <span>SAR [RESTRICTED]</span>
             ) : (
-              `SAR ${Number(po.totalAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+              `SAR ${Number(po.landedCostSummary?.totalLandedAmount ?? po.totalAmount ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
             )}
           </div>
-          <p className="text-[11px] text-slate-400 mt-0.5">Official contract value</p>
+          <p className="text-[11px] text-slate-400 mt-0.5">
+            {isCostMasked
+              ? "Goods + approved landed charges"
+              : `Goods SAR ${Number(po.totalAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} + Charges SAR ${Number(po.landedCostSummary?.totalAllocatedCharges || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+          </p>
         </div>
       </div>
 
@@ -2328,7 +2431,7 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
       <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
         <div className="p-4 border-b border-brand-border flex items-center justify-between">
           <h3 className="font-bold text-xs uppercase tracking-wider text-brand-text-primary">
-            Itemized Purchase Order Lines
+            Itemized Purchase Order Lines &amp; Landed Unit Cost
           </h3>
           <span className="text-xs font-mono font-bold text-brand-purple bg-indigo-50 px-2 py-0.5 rounded">
             {po.items?.length || 0} Items
@@ -2342,8 +2445,10 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
                 <th className="px-5 py-3">Item Description</th>
                 <th className="px-5 py-3 text-center">Ordered Qty</th>
                 <th className="px-5 py-3 text-center">Received Qty</th>
-                <th className="px-5 py-3 text-center">Unit Price (SAR)</th>
-                <th className="px-5 py-3 text-end">Line Total (SAR)</th>
+                <th className="px-5 py-3 text-end">Unit Price (SAR)</th>
+                <th className="px-5 py-3 text-end">Landed Charges / Unit</th>
+                <th className="px-5 py-3 text-end">Landed Unit Cost (SAR)</th>
+                <th className="px-5 py-3 text-end">Landed Total (SAR)</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
@@ -2354,17 +2459,288 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
                   <td className="px-5 py-3 text-center font-mono font-bold text-brand-purple">
                     {item.receivedQuantity || 0}
                   </td>
-                  <td className="px-5 py-3 text-center font-mono text-slate-700 tabular-nums">
+                  <td className="px-5 py-3 text-end font-mono text-slate-700 tabular-nums">
                     {isCostMasked ? "SAR •.••" : `SAR ${Number(item.unitPrice || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                   </td>
+                  <td className="px-5 py-3 text-end font-mono text-amber-700 tabular-nums">
+                    {isCostMasked ? "SAR •.••" : `SAR ${Number(item.allocatedChargesPerUnit || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                  </td>
+                  <td className="px-5 py-3 text-end font-mono font-bold text-emerald-700 tabular-nums">
+                    {isCostMasked ? "SAR •.••" : `SAR ${Number(item.landedUnitCost ?? item.unitPrice ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                  </td>
                   <td className="px-5 py-3 text-end font-mono font-bold text-slate-900 tabular-nums">
-                    {isCostMasked ? "SAR •.••" : `SAR ${Number(item.quantity * item.unitPrice || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                    {isCostMasked ? "SAR •.••" : `SAR ${Number(item.totalLandedValue ?? item.quantity * item.unitPrice ?? 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      </div>
+
+      {/* Landed Cost Charges & Late GRN Adjustments Panel */}
+      <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-border pb-3">
+          <div>
+            <h3 className="font-bold text-sm text-brand-text-primary">
+              Landed Cost Charges (Freight, Customs, Insurance &amp; Late GRN Invoices)
+            </h3>
+            <p className="text-xs text-brand-text-secondary">
+              Approved PO charges capitalize into Inventory WAC upon GRN receipt; late GRN charges split automatically between remaining on-hand Inventory (1300) and COGS (5010).
+            </p>
+          </div>
+          {chargeNotice && (
+            <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded">
+              {chargeNotice}
+            </span>
+          )}
+        </div>
+
+        {canCreateCharge && (
+          <form onSubmit={handleAddLandedCharge} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3 bg-slate-50 p-3.5 rounded-lg border border-slate-200">
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Apply To</label>
+              <select
+                value={chargeTarget}
+                onChange={(e) => setChargeTarget(e.target.value)}
+                className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold"
+              >
+                <option value="PO">PO (Pre-Receipt)</option>
+                {(po.grns || []).map((grn: any) => (
+                  <option key={grn.id} value={grn.id}>
+                    Late GRN: {grn.code}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Charge Type</label>
+              <select
+                value={chargeType}
+                onChange={(e) => setChargeType(e.target.value)}
+                className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold"
+              >
+                <option value="FREIGHT">Freight</option>
+                <option value="CUSTOMS">Customs</option>
+                <option value="INSURANCE">Insurance</option>
+                <option value="HANDLING">Handling</option>
+                <option value="OTHER">Other</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Allocation Basis</label>
+              <select
+                value={chargeBasis}
+                onChange={(e) => setChargeBasis(e.target.value)}
+                className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs font-semibold"
+              >
+                <option value="VALUE">By Value</option>
+                <option value="QUANTITY">By Quantity</option>
+                <option value="WEIGHT">By Weight (kg)</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Amount Ex-VAT (SAR)</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                required
+                value={chargeAmount}
+                onChange={(e) => setChargeAmount(e.target.value)}
+                placeholder="0.00"
+                className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">VAT Amount (SAR)</label>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                value={chargeVatAmount}
+                onChange={(e) => setChargeVatAmount(e.target.value)}
+                placeholder="0.00"
+                className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-bold text-slate-600 mb-1">Invoice Ref (Optional)</label>
+              <input
+                type="text"
+                value={chargeInvoiceRef}
+                onChange={(e) => setChargeInvoiceRef(e.target.value)}
+                placeholder="FRT-INV-001"
+                className="w-full px-2.5 py-2 bg-white border border-slate-200 rounded-lg text-xs font-mono"
+              />
+            </div>
+            <div className="flex items-end">
+              <button
+                type="submit"
+                disabled={chargeBusy}
+                className="w-full px-3 py-2 bg-brand-purple hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {chargeBusy ? "Saving..." : "Add Charge"}
+              </button>
+            </div>
+          </form>
+        )}
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-start text-xs whitespace-nowrap">
+            <thead className="bg-slate-50 text-slate-600 font-bold uppercase text-[11px] border-b border-brand-border">
+              <tr>
+                <th className="px-4 py-2.5">Scope</th>
+                <th className="px-4 py-2.5">Type</th>
+                <th className="px-4 py-2.5">Basis</th>
+                <th className="px-4 py-2.5 text-end">Amount (Ex-VAT)</th>
+                <th className="px-4 py-2.5 text-end">VAT (1050)</th>
+                <th className="px-4 py-2.5">Invoice / Posting</th>
+                <th className="px-4 py-2.5 text-center">Status</th>
+                <th className="px-4 py-2.5 text-end">Action</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {(po.charges || []).map((c: any) => (
+                <tr key={c.id} className="hover:bg-slate-50/50">
+                  <td className="px-4 py-2.5 font-mono font-bold text-slate-700">PO Charge</td>
+                  <td className="px-4 py-2.5 font-semibold text-slate-800">{c.chargeType}</td>
+                  <td className="px-4 py-2.5 text-slate-600">{c.allocationBasis}</td>
+                  <td className="px-4 py-2.5 text-end font-mono font-bold text-slate-800 tabular-nums">
+                    {isCostMasked ? "Restricted" : `SAR ${Number(c.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                  </td>
+                  <td className="px-4 py-2.5 text-end font-mono text-slate-600 tabular-nums">
+                    {isCostMasked ? "Restricted" : `SAR ${Number(c.vatAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                  </td>
+                  <td className="px-4 py-2.5 font-mono text-slate-600">
+                    {c.invoiceRef ? `AP 2010 (${c.invoiceRef})` : "Accrued 2025"}
+                  </td>
+                  <td className="px-4 py-2.5 text-center">
+                    <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-100 text-slate-700">
+                      {c.status}
+                    </span>
+                  </td>
+                  <td className="px-4 py-2.5 text-end">
+                    {c.status === "PENDING_APPROVAL" && canApproveCharge && (
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={chargeBusy}
+                          onClick={() => handleChargeDecision("PO", po.id, c.id, "APPROVE")}
+                          className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded cursor-pointer"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={chargeBusy}
+                          onClick={() => handleChargeDecision("PO", po.id, c.id, "REJECT")}
+                          className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold rounded cursor-pointer"
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {(po.grns || []).flatMap((grn: any) =>
+                (grn.charges || []).map((gc: any) => (
+                  <tr key={gc.id} className="hover:bg-slate-50/50 bg-amber-50/20">
+                    <td className="px-4 py-2.5 font-mono font-bold text-amber-800">GRN {grn.code}</td>
+                    <td className="px-4 py-2.5 font-semibold text-slate-800">{gc.chargeType}</td>
+                    <td className="px-4 py-2.5 text-slate-600">{gc.allocationBasis}</td>
+                    <td className="px-4 py-2.5 text-end font-mono font-bold text-slate-800 tabular-nums">
+                      {isCostMasked ? "Restricted" : `SAR ${Number(gc.amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                    </td>
+                    <td className="px-4 py-2.5 text-end font-mono text-slate-600 tabular-nums">
+                      {isCostMasked ? "Restricted" : `SAR ${Number(gc.vatAmount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                    </td>
+                    <td className="px-4 py-2.5 font-mono text-slate-600">
+                      {gc.status === "APPLIED" && !isCostMasked
+                        ? `Inv ${Number(gc.capitalizedAmount || 0).toFixed(2)} / COGS ${Number(gc.expensedCogsAmount || 0).toFixed(2)}`
+                        : gc.invoiceRef
+                          ? `AP 2010 (${gc.invoiceRef})`
+                          : "Accrued 2025"}
+                    </td>
+                    <td className="px-4 py-2.5 text-center">
+                      <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-100 text-amber-800">
+                        {gc.status}
+                      </span>
+                    </td>
+                    <td className="px-4 py-2.5 text-end">
+                      {gc.status === "PENDING_APPROVAL" && canApproveCharge && (
+                        <div className="inline-flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={chargeBusy}
+                            onClick={() => handleChargeDecision("GRN", grn.id, gc.id, "APPROVE")}
+                            className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded cursor-pointer"
+                          >
+                            Approve &amp; Adjust
+                          </button>
+                          <button
+                            type="button"
+                            disabled={chargeBusy}
+                            onClick={() => handleChargeDecision("GRN", grn.id, gc.id, "REJECT")}
+                            className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold rounded cursor-pointer"
+                          >
+                            Reject
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+              {(po.charges || []).length === 0 && (po.grns || []).every((g: any) => !(g.charges || []).length) && (
+                <tr>
+                  <td colSpan={8} className="px-4 py-4 text-center text-slate-400">
+                    No landed-cost charges recorded on this Purchase Order or its Goods Receipts yet.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {(po.grns || []).length > 0 && (
+          <div className="border-t border-slate-200 pt-3 space-y-2">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600">
+              Recorded GRNs &amp; Line-Level Landed Cost
+            </h4>
+            <div className="space-y-2">
+              {(po.grns || []).map((grn: any) => (
+                <div key={grn.id} className="rounded-lg border border-slate-200 bg-slate-50/50 p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <span className="font-mono font-bold text-xs text-brand-purple">{grn.code}</span>
+                    <span className="text-[11px] font-mono text-slate-600">
+                      {isCostMasked
+                        ? "Landed values restricted"
+                        : `Goods SAR ${Number(grn.totalGoodsValue || 0).toFixed(2)} • Landed Charges SAR ${Number(grn.totalChargesValue || 0).toFixed(2)}`}
+                    </span>
+                  </div>
+                  {(grn.items || []).length > 0 && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                      {grn.items.map((gi: any) => (
+                        <div key={gi.id} className="bg-white rounded border border-slate-200 px-3 py-2 text-xs flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-700 truncate">
+                            {gi.poItem?.description || gi.material?.name || gi.poItemId} (Qty {gi.receivedQuantity})
+                          </span>
+                          <span className="font-mono font-bold text-emerald-700 shrink-0">
+                            {isCostMasked
+                              ? "SAR •.••"
+                              : `Landed SAR ${Number(gi.landedUnitCost || 0).toFixed(2)}/u`}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Enterprise 3-Way Matching & Vendor Invoice Approval Section */}
