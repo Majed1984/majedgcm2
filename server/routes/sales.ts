@@ -2,6 +2,7 @@ import { sendRouteError, sendServerError } from "../lib/http-runtime";
 import {catalogueError} from "../services/quotation-catalogue";
 import {checkCustomerCreditLimit} from "../services/customer-credit";
 import express from "express";
+import { z } from "zod";
 import {
   prisma,
   generateCode,
@@ -751,6 +752,15 @@ router.post("/orders/from-proposal/:proposalId", async (req, res) => {
   }
 });
 
+const ConfirmSalesOrderBodySchema = z.object({
+  overrideCreditLimit: z.boolean().optional(),
+  allowBackToBack: z.boolean().optional(),
+  approveCostDrift: z.boolean().optional(),
+  costDriftReason: z.string().trim().max(500).optional(),
+  costDriftApprovalReason: z.string().trim().max(500).optional(),
+  reason: z.string().trim().max(500).optional(),
+}).strict();
+
 // Confirm Sales Order & Reserve Warehouse Stock
 router.put("/orders/:id/confirm", async (req, res) => {
   try {
@@ -760,8 +770,20 @@ router.put("/orders/:id/confirm", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
 
-    const overrideCreditLimit = Boolean(req.body?.overrideCreditLimit);
-    const allowBackToBack = Boolean(req.body?.allowBackToBack);
+    const parsedBody = ConfirmSalesOrderBodySchema.safeParse(req.body ?? {});
+    if (!parsedBody.success) {
+      return res.status(400).json({
+        error: parsedBody.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "),
+        code: "VALIDATION_ERROR",
+      });
+    }
+
+    const overrideCreditLimit = Boolean(parsedBody.data.overrideCreditLimit);
+    const allowBackToBack = Boolean(parsedBody.data.allowBackToBack);
+    const approveCostDrift = Boolean(parsedBody.data.approveCostDrift);
+    const costDriftReason = String(
+      parsedBody.data.costDriftReason || parsedBody.data.costDriftApprovalReason || parsedBody.data.reason || ""
+    ).trim();
 
     const updated = await withSerializableTransaction(async (tx) => {
       const order = await tx.salesOrder.findUnique({
@@ -811,6 +833,94 @@ router.put("/orders/:id/confirm", async (req, res) => {
       const wh = order.warehouseId
         ? await tx.warehouse.findUnique({ where: { id: order.warehouseId } })
         : await ensureDefaultWarehouse(tx);
+
+      // Compare current WAC against quote unitCostSnapshot (setting tradingCostDriftPct, default 5%)
+      const sysSettings = await getSystemSettings(tx);
+      const driftThresholdPct = Number(sysSettings.tradingCostDriftPct ?? 5);
+      const driftList: Array<{
+        salesOrderItemId: string;
+        materialId: string;
+        materialCode: string | null;
+        description: string;
+        costBasis: string | null;
+        warehouseId: string | null;
+        unitCostSnapshot: number;
+        currentWac: number;
+        driftPct: number;
+        thresholdPct: number;
+      }> = [];
+
+      for (const item of order.items) {
+        if (
+          item.materialId &&
+          item.unitCostSnapshot !== null &&
+          item.unitCostSnapshot !== undefined &&
+          Number(item.unitCostSnapshot) > 0
+        ) {
+          const targetWhId = item.sourcingWarehouseId || wh?.id || null;
+          const ws = targetWhId
+            ? await tx.warehouseStock.findUnique({
+                where: { warehouseId_materialId: { warehouseId: targetWhId, materialId: item.materialId } },
+              })
+            : null;
+          const currentWac = roundHalala(
+            ws && Number(ws.avgUnitCost) > 0
+              ? Number(ws.avgUnitCost)
+              : Number(item.material?.unitCost ?? 0)
+          );
+          const snapshotCost = roundHalala(Number(item.unitCostSnapshot));
+          const driftPct = roundHalala(((currentWac - snapshotCost) / snapshotCost) * 100);
+          if (driftPct > driftThresholdPct + 0.0001) {
+            driftList.push({
+              salesOrderItemId: item.id,
+              materialId: item.materialId,
+              materialCode: item.material?.code || null,
+              description: item.description,
+              costBasis: item.costBasis || null,
+              warehouseId: targetWhId,
+              unitCostSnapshot: snapshotCost,
+              currentWac,
+              driftPct,
+              thresholdPct: driftThresholdPct,
+            });
+          }
+        }
+      }
+
+      if (driftList.length > 0) {
+        if (approveCostDrift) {
+          const canApproveDrift =
+            hasPermission(role, "finance", "approve") || hasPermission(role, "rfqs", "approve");
+          if (!canApproveDrift) {
+            throw Object.assign(
+              new Error("finance:approve or rfqs:approve permission is required to approve WAC cost drift."),
+              { httpStatus: 403, code: "COST_DRIFT_APPROVAL_FORBIDDEN", driftList, thresholdPct: driftThresholdPct }
+            );
+          }
+          if (costDriftReason.length < 5) {
+            throw Object.assign(
+              new Error("A written reason (at least 5 characters) is required to approve WAC cost drift."),
+              { httpStatus: 400, code: "COST_DRIFT_REASON_REQUIRED", driftList, thresholdPct: driftThresholdPct }
+            );
+          }
+          const maxDrift = Math.max(...driftList.map((d) => d.driftPct));
+          await logAudit(
+            "COST_DRIFT_OVERRIDE",
+            "SalesOrder",
+            order.id,
+            `COST_DRIFT_OVERRIDE on confirmation of ${order.code}: ${driftList.length} line(s) drifted up to +${maxDrift}% above snapshot (threshold ${driftThresholdPct}%). Reason: ${costDriftReason}`,
+            user || role,
+            tx
+          );
+        } else {
+          throw Object.assign(
+            new Error(
+              `Current WAC exceeds quote cost snapshot by more than ${driftThresholdPct}% on ${driftList.length} line(s). Approval with finance:approve or rfqs:approve and a reason is required.`
+            ),
+            { httpStatus: 409, code: "COST_DRIFT_APPROVAL_REQUIRED", driftList, thresholdPct: driftThresholdPct }
+          );
+        }
+      }
 
       const shortages: Array<{
         salesOrderItemId: string;
@@ -958,7 +1068,11 @@ router.put("/orders/:id/confirm", async (req, res) => {
 
     res.json(maskEntity(updated, role));
   } catch (e: any) {
-    sendRouteError(res, req, e, e?.httpStatus, "Failed to confirm Sales Order", () => ({ error: e.message || "Failed to confirm Sales Order", code: e.code }));
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to confirm Sales Order", () => ({
+      error: e.message || "Failed to confirm Sales Order",
+      code: e.code,
+      ...(e.driftList ? { driftList: e.driftList, thresholdPct: e.thresholdPct } : {}),
+    }));
   }
 });
 

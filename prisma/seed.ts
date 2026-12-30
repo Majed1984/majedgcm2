@@ -164,10 +164,6 @@ async function main() {
     prisma.payrollAdjustment.deleteMany(),
     prisma.workerLoan.deleteMany(),
     prisma.leaveRequest.deleteMany(),
-    prisma.posPayment.deleteMany(),
-    prisma.posSaleItem.deleteMany(),
-    prisma.posSale.deleteMany(),
-    prisma.posSession.deleteMany(),
     prisma.deliveryNoteItem.deleteMany(),
     prisma.salesOrderItem.deleteMany(),
     prisma.financeInvoiceLine.deleteMany(),
@@ -1627,6 +1623,9 @@ async function main() {
   console.log("\n[13/13] Seeding SOCPA / IFRS Chart of Accounts & Initial General Ledger Journal Entries...");
   const accountsData = [
     { code: "1010", name: "Cash and Bank Balances", nameAr: "النقد وما في حكمه لدى البنوك", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 1450000 },
+    // Account 1025 (Card Clearing) is retained as an inactive control account because Point of Sale (POS) was removed on purpose on 2026-12-30.
+    // Nothing posts to 1025; existing accounts with historical journal lines must never be deleted.
+    { code: "1025", name: "Card Clearing Account (Inactive — POS removed 2026-12-30)", nameAr: "حساب تسوية البطاقات (غير نشط — تمت إزالة نقاط البيع)", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 0, isActive: false, isControl: true },
     { code: "1050", name: "VAT Input Tax Receivable (ZATCA)", nameAr: "ضريبة القيمة المضافة المدخلات المستردة", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 120000 },
     { code: "1120", name: "Post-Dated Cheques (PDC) Receivable", nameAr: "شيكات مؤجلة تحت التحصيل", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 85000 },
     { code: "1150", name: "Cash on Delivery (COD) Clearing Receivable", nameAr: "ذمم التحصيل عند الاستلام (COD)", type: "ASSET", category: "CURRENT_ASSETS", currency: "SAR", balance: 4500 },

@@ -66,7 +66,6 @@ model Client {
   salesOrders          SalesOrder[]
   deliveryNotes        DeliveryNote[]
   priceOverrides       ClientPriceOverride[]
-  posSales             PosSale[]
   subcontracts         Subcontract[]           @relation("SubcontractVendor")
   purchaseOrders       PurchaseOrder[]        @relation("PurchaseOrderVendor")
   rentedInEquipment    Equipment[]            @relation("EquipmentVendor")
@@ -124,13 +123,47 @@ model Rfq {
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
 
-  client         Client           @relation(fields: [clientId], references: [id])
+  client         Client            @relation(fields: [clientId], references: [id])
   proposals      Proposal[]
   messages       RfqMessage[]
   vendorBids     VendorQuoteBid[]
+  lineSourcings  RfqLineSourcing[]
   salesOrders    SalesOrder[]
   purchaseOrders PurchaseOrder[]
   @@index([clientId])
+}
+
+model RfqLineSourcing {
+  id                      String   @id @default(uuid())
+  rfqId                   String
+  rfqLineKey              String
+  transactionLineItemId   String?
+  materialId              String?
+  description             String
+  unit                    String   @default("PCS")
+  requestedQty            Float
+  mode                    String   // STOCK, TRANSFER, BUY, MIXED
+  stockQty                Float    @default(0)
+  stockWarehouseId        String?
+  transferQty             Float    @default(0)
+  transferFromWarehouseId String?
+  buyQty                  Float    @default(0)
+  decidedById             String
+  decidedAt               DateTime @default(now())
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  rfq                   Rfq        @relation(fields: [rfqId], references: [id], onDelete: Cascade)
+  material              Material?  @relation(fields: [materialId], references: [id], onDelete: SetNull)
+  stockWarehouse        Warehouse? @relation("SourcingStockWarehouse", fields: [stockWarehouseId], references: [id], onDelete: SetNull)
+  transferFromWarehouse Warehouse? @relation("SourcingTransferWarehouse", fields: [transferFromWarehouseId], references: [id], onDelete: SetNull)
+
+  @@unique([rfqId, rfqLineKey])
+  @@index([rfqId])
+  @@index([materialId])
+  @@index([stockWarehouseId])
+  @@index([transferFromWarehouseId])
+  @@index([transactionLineItemId])
 }
 
 model VendorQuoteBid {
@@ -479,8 +512,6 @@ model FinanceInvoice {
   lines           FinanceInvoiceLine[]
   readyRecords    InvoiceReadyRecord[] @relation("InvoiceReadyRecordInvoice")
   fiscalDocuments FiscalDocument[]
-  posSales        PosSale[]            @relation("PosSaleInvoice")
-  posRefundSales  PosSale[]            @relation("PosRefundCreditNote")
 
   @@index([groupTimesheetId])
   @@index([clientId])
@@ -1193,9 +1224,9 @@ model Material {
   cycleCountItems      CycleCountItem[]
   priceListItems       PriceListItem[]
   clientOverrides       ClientPriceOverride[]
-  posSaleItems          PosSaleItem[]
   maintenancePartIssues MaintenancePartIssue[]
   vendorQuoteBids       VendorQuoteBid[]
+  rfqLineSourcings      RfqLineSourcing[]
   transactionLineItems  TransactionLineItem[]
 }
 
@@ -1348,6 +1379,10 @@ model TransactionLineItem {
   vatRatePercentage        Float
   vatAmount                Float
   totalIncVat              Float
+  costBasis                String?           // STOCK, TRANSFER, BID
+  unitCostSnapshot         Float?
+  costSnapshotAt           DateTime?
+  sourcingWarehouseId      String?
   createdAt                DateTime          @default(now())
   updatedAt                DateTime          @updatedAt
   transaction              TransactionHeader @relation(fields: [transactionId], references: [id], onDelete: Cascade)
@@ -2519,10 +2554,10 @@ model Warehouse {
   adjustments      StockAdjustment[]
   cycleCounts      CycleCount[]
   salesOrders      SalesOrder[]
-  deliveryNotes    DeliveryNote[]
-  posSessions           PosSession[]
-  posSales              PosSale[]
-  maintenancePartIssues MaintenancePartIssue[]
+  deliveryNotes            DeliveryNote[]
+  maintenancePartIssues    MaintenancePartIssue[]
+  sourcingStockLines       RfqLineSourcing[] @relation("SourcingStockWarehouse")
+  sourcingTransferLines    RfqLineSourcing[] @relation("SourcingTransferWarehouse")
 }
 
 model WarehouseStock {
@@ -2740,6 +2775,10 @@ model SalesOrderItem {
   lineTotal              Float
   vatAmount              Float
   grossAmount            Float
+  costBasis              String? // STOCK, TRANSFER, BID
+  unitCostSnapshot       Float?
+  costSnapshotAt         DateTime?
+  sourcingWarehouseId    String?
 
   salesOrder        SalesOrder         @relation(fields: [salesOrderId], references: [id], onDelete: Cascade)
   material          Material?          @relation(fields: [materialId], references: [id])
@@ -2796,117 +2835,6 @@ model DeliveryNoteItem {
   @@index([deliveryNoteId])
   @@index([salesOrderItemId])
   @@index([materialId])
-}
-
-// ============================================================================
-// WAVE 3: POINT OF SALE (POS), CASHIER SESSIONS & ZATCA B2C REPORTING QUEUE
-// ============================================================================
-
-model PosSession {
-  id                  String    @id @default(uuid())
-  code                String    @unique
-  warehouseId         String
-  cashierUserId       String?
-  cashierName         String
-  openedAt            DateTime  @default(now())
-  closedAt            DateTime?
-  openingCash         Float     @default(0)
-  expectedCash        Float     @default(0)
-  countedCash         Float?
-  cashVariance        Float     @default(0)
-  totalCashSales      Float     @default(0)
-  totalCardSales      Float     @default(0)
-  totalTransferSales  Float     @default(0)
-  totalRefunds        Float     @default(0)
-  status              String    @default("OPEN") // OPEN, CLOSED
-  closedByUserId      String?
-  varianceJournalEntryId String?
-  notes               String?
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @default(now()) @updatedAt
-
-  warehouse Warehouse @relation(fields: [warehouseId], references: [id])
-  sales     PosSale[]
-  @@index([warehouseId])
-}
-
-model PosSale {
-  id                  String    @id @default(uuid())
-  code                String    @unique
-  sessionId           String
-  warehouseId         String
-  clientId            String?
-  customerName        String    @default("Walk-In Customer")
-  customerPhone       String?
-  cashierName         String
-  subtotal            Float
-  discountTotal       Float     @default(0)
-  vatTotal            Float     @default(0)
-  grossTotal          Float
-  totalPaid           Float
-  changeDue           Float     @default(0)
-  totalCogs           Float     @default(0)
-  status              String    @default("COMPLETED") // COMPLETED, REFUNDED, PARTIALLY_REFUNDED, VOIDED
-  refundReason        String?
-  refundedAmount      Float     @default(0)
-  invoiceId           String?
-  refundCreditNoteId  String?
-  journalEntryId      String?
-  cogsJournalEntryId  String?
-  zatcaReportingState String    @default("PENDING") // PENDING, REPORTED, QUEUED_RETRY, REJECTED
-  zatcaRetryCount     Int       @default(0)
-  zatcaReportedAt     DateTime?
-  zatcaLastError      String?
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @default(now()) @updatedAt
-
-  session          PosSession      @relation(fields: [sessionId], references: [id])
-  warehouse        Warehouse       @relation(fields: [warehouseId], references: [id])
-  client           Client?         @relation(fields: [clientId], references: [id])
-  invoice          FinanceInvoice? @relation("PosSaleInvoice", fields: [invoiceId], references: [id])
-  refundCreditNote FinanceInvoice? @relation("PosRefundCreditNote", fields: [refundCreditNoteId], references: [id])
-  items            PosSaleItem[]
-  payments         PosPayment[]
-  @@index([sessionId])
-  @@index([warehouseId])
-  @@index([clientId])
-  @@index([invoiceId])
-  @@index([refundCreditNoteId])
-}
-
-model PosSaleItem {
-  id              String  @id @default(uuid())
-  posSaleId       String
-  materialId      String?
-  description     String
-  quantity        Float
-  refundedQty     Float   @default(0)
-  unitPrice       Float
-  unitCost        Float   @default(0)
-  discountPct     Float   @default(0)
-  discountAmount  Float   @default(0)
-  taxCategoryCode String  @default("S")
-  vatRate         Float   @default(0.15)
-  lineTotal       Float
-  vatAmount       Float
-  grossAmount     Float
-
-  posSale  PosSale   @relation(fields: [posSaleId], references: [id], onDelete: Cascade)
-  material Material? @relation(fields: [materialId], references: [id])
-  @@index([posSaleId])
-  @@index([materialId])
-}
-
-model PosPayment {
-  id            String   @id @default(uuid())
-  posSaleId     String
-  paymentMethod String // CASH, CARD, MADA, BANK_TRANSFER, APPLE_PAY
-  amount        Float
-  reference     String?
-  createdAt     DateTime @default(now())
-
-  posSale PosSale @relation(fields: [posSaleId], references: [id], onDelete: Cascade)
-  @@index([posSaleId])
 }
 
 // ============================================================================

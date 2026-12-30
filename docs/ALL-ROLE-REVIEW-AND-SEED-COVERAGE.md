@@ -26,7 +26,7 @@ The new all-role workspace suite executes eight boundary scenarios per role: thr
 
 All **109 Prisma models** are audited. **107 are populated**. `ConsumedDownloadToken` and `PaymentIdempotencyRecord` intentionally start empty because they record actual security/payment-retry activity. Foreign-key checks return zero violations. All **17 canonical roles** have active synthetic accounts.
 
-The module catalog covers administration/governance, CRM/commercial, quotation transactions, projects/resources, manpower/attendance, company HR/self-service, payroll sources, fleet, procurement, materials/warehouses, sales/delivery, POS, finance/invoicing, treasury/fiscal controls and documents. Reports and dashboards derive from these records rather than separate report tables.
+The module catalog covers administration/governance, CRM/commercial, quotation transactions, projects/resources, manpower/attendance, company HR/self-service, payroll sources, fleet, procurement, materials/warehouses, sales/delivery, finance/invoicing, treasury/fiscal controls and documents. Point of Sale (POS) was removed on purpose on 2026-12-30. Reports and dashboards derive from these records rather than separate report tables.
 
 New examples fill the previously empty workflow areas: company employee/contract/portal link, company and hourly draft salary sources, company leave/bonus/advance, project time, department dispatch with estimate-only commitment, independent project requisition, fuel, draft stock transfer/adjustment/count, customer pricing, open bank reconciliation, refund and FX records. New treasury examples have balanced synthetic journals; no real bank payment or statutory submission occurs. Seeded enquiries cover all four types and three project disciplines.
 

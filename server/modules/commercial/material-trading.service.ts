@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { z } from "zod";
 import {
   prisma,
   generateCode,
@@ -13,8 +14,8 @@ import { updateTransactionFinancialSummary } from "../../routes/transactions";
 import { projectOperation } from "../../services/project-operation";
 import { accountingYear } from "../../lib/accounting-date";
 
-function httpError(message: string, httpStatus = 400, code?: string) {
-  return Object.assign(new Error(message), { httpStatus, code });
+function httpError(message: string, httpStatus = 400, code?: string, extra?: Record<string, unknown>) {
+  return Object.assign(new Error(message), { httpStatus, code, ...(extra || {}) });
 }
 
 async function ensureDefaultWarehouseTx(tx: any) {
@@ -203,11 +204,647 @@ export async function selectRfqVendorBid(rfqId: string, bidId: string, actor: an
   });
 }
 
+const RfqLineSourcingItemSchema = z.object({
+  rfqLineKey: z.string().trim().min(1).max(200).optional(),
+  transactionLineItemId: z.string().trim().min(1).max(120).nullable().optional(),
+  materialId: z.string().trim().min(1).max(120).nullable().optional(),
+  description: z.string().trim().min(1).max(500).optional(),
+  unit: z.string().trim().min(1).max(40).optional(),
+  requestedQty: z.number().finite().positive().optional(),
+  mode: z.enum(["STOCK", "TRANSFER", "BUY", "MIXED"]),
+  stockQty: z.number().finite().min(0).default(0),
+  stockWarehouseId: z.string().trim().min(1).max(120).nullable().optional(),
+  transferQty: z.number().finite().min(0).default(0),
+  transferFromWarehouseId: z.string().trim().min(1).max(120).nullable().optional(),
+  buyQty: z.number().finite().min(0).default(0),
+}).strict();
+
+export const RfqSourcingBodySchema = z.union([
+  z.array(RfqLineSourcingItemSchema).min(1, "At least one sourcing line is required"),
+  z.object({
+    lines: z.array(RfqLineSourcingItemSchema).min(1, "At least one sourcing line is required"),
+  }).strict(),
+]);
+
+const CLOSED_PO_STATUSES = ["CANCELLED", "REJECTED", "FULLY_RECEIVED", "CLOSED", "DELIVERED"];
+
+function normalizedLineDesc(desc: string) {
+  return String(desc || "").trim().toLowerCase();
+}
+
+function buildGroupKey(materialId?: string | null, description?: string | null) {
+  return materialId ? `mat:${materialId}` : `desc:${normalizedLineDesc(description || "")}`;
+}
+
+export async function getRfqSourcingAvailabilityTx(tx: any, rfqId: string) {
+  const rfq = await tx.rfq.findUnique({
+    where: { id: rfqId },
+    select: { id: true, code: true, title: true, status: true },
+  });
+  if (!rfq) throw httpError("RFQ not found", 404);
+
+  const [activeWarehouses, savedSourcings, bids, draftHeader] = await Promise.all([
+    tx.warehouse.findMany({
+      where: { isActive: true },
+      orderBy: [{ isDefault: "desc" }, { code: "asc" }],
+      select: { id: true, code: true, name: true, location: true, isDefault: true, isActive: true },
+    }),
+    tx.rfqLineSourcing.findMany({
+      where: { rfqId },
+      include: {
+        material: { select: { id: true, code: true, name: true, unit: true, unitCost: true } },
+        stockWarehouse: { select: { id: true, code: true, name: true } },
+        transferFromWarehouse: { select: { id: true, code: true, name: true } },
+      },
+      orderBy: { createdAt: "asc" },
+    }),
+    tx.vendorQuoteBid.findMany({
+      where: { rfqId },
+      include: {
+        vendor: { select: { id: true, code: true, name: true } },
+        material: { select: { id: true, code: true, name: true, unit: true, unitCost: true } },
+      },
+      orderBy: [{ isSelected: "desc" }, { unitCost: "asc" }, { createdAt: "asc" }],
+    }),
+    tx.transactionHeader.findFirst({
+      where: { rfqId, status: { not: "Cancelled" } },
+      orderBy: { createdAt: "desc" },
+      include: {
+        lineItems: {
+          orderBy: { itemNumber: "asc" },
+          include: {
+            material: { select: { id: true, code: true, name: true, unit: true, unitCost: true } },
+          },
+        },
+      },
+    }),
+  ]);
+
+  type DiscoveredLine = {
+    rfqLineKey: string;
+    transactionLineItemId: string | null;
+    materialId: string | null;
+    description: string;
+    unit: string;
+    requestedQty: number;
+    sourcingDecision: any | null;
+  };
+
+  const discovered: DiscoveredLine[] = [];
+  const usedSourcingIds = new Set<string>();
+  const coveredMaterialIds = new Set<string>();
+  const coveredUnmappedDescs = new Set<string>();
+
+  // 1. Pre-sourcing draft BoQ lines (only those without costBasis so already-built split quotes are not re-expanded)
+  const preSourcingTxLines = (draftHeader?.lineItems || []).filter((li: any) => !li.costBasis);
+  for (const li of preSourcingTxLines) {
+    const matched = savedSourcings.find(
+      (s: any) =>
+        !usedSourcingIds.has(s.id) &&
+        (s.transactionLineItemId === li.id ||
+          s.rfqLineKey === `txLine:${li.id}` ||
+          (li.materialId && s.materialId === li.materialId && !s.transactionLineItemId))
+    );
+    if (matched) usedSourcingIds.add(matched.id);
+    const matId = matched?.materialId ?? li.materialId ?? null;
+    const desc = matched?.description || li.description;
+    if (matId) coveredMaterialIds.add(matId);
+    else coveredUnmappedDescs.add(normalizedLineDesc(desc));
+
+    discovered.push({
+      rfqLineKey: matched?.rfqLineKey || `txLine:${li.id}`,
+      transactionLineItemId: li.id,
+      materialId: matId,
+      description: desc,
+      unit: matched?.unit || li.unit || li.material?.unit || "PCS",
+      requestedQty: roundHalala(Number(li.quantity)),
+      sourcingDecision: matched || null,
+    });
+  }
+
+  // 2. Remaining saved RfqLineSourcing records (e.g. pure STOCK/TRANSFER or direct sourcing lines)
+  for (const s of savedSourcings) {
+    if (usedSourcingIds.has(s.id)) continue;
+    usedSourcingIds.add(s.id);
+    if (s.materialId) coveredMaterialIds.add(s.materialId);
+    else coveredUnmappedDescs.add(normalizedLineDesc(s.description));
+
+    discovered.push({
+      rfqLineKey: s.rfqLineKey,
+      transactionLineItemId: s.transactionLineItemId || null,
+      materialId: s.materialId || null,
+      description: s.description,
+      unit: s.unit || s.material?.unit || "PCS",
+      requestedQty: roundHalala(Number(s.requestedQty)),
+      sourcingDecision: s,
+    });
+  }
+
+  // 3. Distinct item groups from VendorQuoteBid not already represented
+  const seenBidGroups = new Set<string>();
+  for (const bid of bids) {
+    const gk = buildGroupKey(bid.materialId, bid.description);
+    if (seenBidGroups.has(gk)) continue;
+    seenBidGroups.add(gk);
+    if (bid.materialId && coveredMaterialIds.has(bid.materialId)) continue;
+    if (!bid.materialId && coveredUnmappedDescs.has(normalizedLineDesc(bid.description))) continue;
+
+    if (bid.materialId) coveredMaterialIds.add(bid.materialId);
+    else coveredUnmappedDescs.add(normalizedLineDesc(bid.description));
+
+    discovered.push({
+      rfqLineKey: gk,
+      transactionLineItemId: null,
+      materialId: bid.materialId || null,
+      description: bid.description,
+      unit: bid.unit || bid.material?.unit || "PCS",
+      requestedQty: roundHalala(Number(bid.quantity)),
+      sourcingDecision: null,
+    });
+  }
+
+  const materialIds = Array.from(
+    new Set(discovered.map((l) => l.materialId).filter((m): m is string => Boolean(m)))
+  );
+  const activeWarehouseIds = activeWarehouses.map((w: any) => w.id);
+  const defaultWarehouseId =
+    activeWarehouses.find((w: any) => w.isDefault)?.id || activeWarehouses[0]?.id || null;
+
+  const [materials, warehouseStocks, openUnreservedPoItems, allPoItemsForLastCost] =
+    materialIds.length > 0
+      ? await Promise.all([
+          tx.material.findMany({
+            where: { id: { in: materialIds } },
+            select: { id: true, code: true, name: true, unit: true, unitCost: true, quantity: true },
+          }),
+          activeWarehouseIds.length > 0
+            ? tx.warehouseStock.findMany({
+                where: { materialId: { in: materialIds }, warehouseId: { in: activeWarehouseIds } },
+              })
+            : Promise.resolve([]),
+          tx.poItem.findMany({
+            where: {
+              materialId: { in: materialIds },
+              salesOrderItemId: null,
+              po: {
+                salesOrderId: null,
+                status: { notIn: CLOSED_PO_STATUSES },
+              },
+            },
+            select: { materialId: true, quantity: true, receivedQuantity: true },
+          }),
+          tx.poItem.findMany({
+            where: {
+              materialId: { in: materialIds },
+              po: { status: { notIn: ["CANCELLED", "REJECTED"] } },
+            },
+            include: { po: { select: { createdAt: true } } },
+            orderBy: { po: { createdAt: "desc" } },
+          }),
+        ])
+      : [[], [], [], []];
+
+  const materialMap = new Map<string, any>(materials.map((m: any) => [m.id, m]));
+  const stockMap = new Map<string, any>(
+    warehouseStocks.map((ws: any) => [`${ws.warehouseId}:${ws.materialId}`, ws])
+  );
+
+  const incomingByMaterial = new Map<string, number>();
+  for (const poi of openUnreservedPoItems) {
+    if (!poi.materialId) continue;
+    const openQty = roundHalala(Math.max(0, Number(poi.quantity) - Number(poi.receivedQuantity)));
+    if (openQty > 0) {
+      incomingByMaterial.set(
+        poi.materialId,
+        roundHalala((incomingByMaterial.get(poi.materialId) || 0) + openQty)
+      );
+    }
+  }
+
+  const lastPurchaseCostByMaterial = new Map<string, number>();
+  for (const poi of allPoItemsForLastCost) {
+    if (!poi.materialId || lastPurchaseCostByMaterial.has(poi.materialId)) continue;
+    lastPurchaseCostByMaterial.set(poi.materialId, roundHalala(Number(poi.unitPrice)));
+  }
+
+  const incompleteReasons: string[] = [];
+  if (discovered.length === 0) {
+    incompleteReasons.push("No RFQ lines or sourcing decisions defined.");
+  }
+
+  const enrichedLines = discovered.map((line) => {
+    const matchingBids = bids.filter((b: any) =>
+      line.materialId
+        ? b.materialId === line.materialId
+        : !b.materialId && normalizedLineDesc(b.description) === normalizedLineDesc(line.description)
+    );
+    const selectedBid = matchingBids.find((b: any) => b.isSelected) || null;
+    const mat = line.materialId ? materialMap.get(line.materialId) || null : null;
+
+    if (!line.materialId) {
+      const dec = line.sourcingDecision;
+      if (!dec) {
+        incompleteReasons.push(`Line "${line.description}" has no sourcing decision.`);
+      } else {
+        const sumQty = roundHalala(Number(dec.stockQty) + Number(dec.transferQty) + Number(dec.buyQty));
+        if (Math.abs(sumQty - line.requestedQty) > 0.001) {
+          incompleteReasons.push(`Line "${line.description}" sourcing quantities (${sumQty}) do not match requested quantity (${line.requestedQty}).`);
+        }
+        if (Number(dec.stockQty) > 0 || Number(dec.transferQty) > 0) {
+          incompleteReasons.push(`Line "${line.description}" requires material mapping before using STOCK or TRANSFER.`);
+        }
+        if (Number(dec.buyQty) > 0 && !selectedBid) {
+          incompleteReasons.push(`Line "${line.description}" requires a selected vendor bid for BUY quantity (${dec.buyQty}).`);
+        }
+      }
+
+      return {
+        rfqLineKey: line.rfqLineKey,
+        transactionLineItemId: line.transactionLineItemId,
+        materialId: null,
+        material: null,
+        description: line.description,
+        unit: line.unit,
+        requestedQty: line.requestedQty,
+        needsMaterialMapping: true,
+        warehouses: [],
+        totals: { onHand: 0, reserved: 0, available: 0, incoming: 0 },
+        availableToPromise: 0,
+        bidCount: matchingBids.length,
+        selectedBid: selectedBid
+          ? {
+              id: selectedBid.id,
+              code: selectedBid.code,
+              vendorId: selectedBid.vendorId,
+              vendorName: selectedBid.vendor?.name || null,
+              unitCost: roundHalala(Number(selectedBid.unitCost)),
+              leadTimeDays: selectedBid.leadTimeDays ?? null,
+            }
+          : null,
+        sourcingDecision: line.sourcingDecision,
+      };
+    }
+
+    const totalIncomingForMat = incomingByMaterial.get(line.materialId) || 0;
+    const lastCost = roundHalala(
+      lastPurchaseCostByMaterial.get(line.materialId) ?? Number(mat?.unitCost ?? 0)
+    );
+
+    const warehouseRows = activeWarehouses.map((wh: any) => {
+      const ws = stockMap.get(`${wh.id}:${line.materialId}`);
+      const onHand = roundHalala(Number(ws?.quantity ?? 0));
+      const reserved = roundHalala(Number(ws?.reservedQuantity ?? 0));
+      const available = roundHalala(Math.max(0, onHand - reserved));
+      const incoming = wh.id === defaultWarehouseId ? totalIncomingForMat : 0;
+      const wac = roundHalala(
+        ws && Number(ws.avgUnitCost) > 0 ? Number(ws.avgUnitCost) : Number(mat?.unitCost ?? 0)
+      );
+      return {
+        warehouseId: wh.id,
+        warehouseCode: wh.code,
+        warehouseName: wh.name,
+        isDefault: Boolean(wh.isDefault),
+        onHand,
+        reserved,
+        available,
+        incoming,
+        wac,
+        lastPurchaseCost: lastCost,
+      };
+    });
+
+    const totals = {
+      onHand: roundHalala(warehouseRows.reduce((s: number, w: any) => s + w.onHand, 0)),
+      reserved: roundHalala(warehouseRows.reduce((s: number, w: any) => s + w.reserved, 0)),
+      available: roundHalala(warehouseRows.reduce((s: number, w: any) => s + w.available, 0)),
+      incoming: roundHalala(warehouseRows.reduce((s: number, w: any) => s + w.incoming, 0)),
+    };
+    const availableToPromise = roundHalala(totals.available + totals.incoming);
+
+    const dec = line.sourcingDecision;
+    if (!dec) {
+      incompleteReasons.push(`Line "${line.description}" has no sourcing decision.`);
+    } else {
+      const sumQty = roundHalala(Number(dec.stockQty) + Number(dec.transferQty) + Number(dec.buyQty));
+      if (Math.abs(sumQty - line.requestedQty) > 0.001) {
+        incompleteReasons.push(`Line "${line.description}" sourcing quantities (${sumQty}) do not match requested quantity (${line.requestedQty}).`);
+      }
+      if (Number(dec.stockQty) > 0 && !dec.stockWarehouseId) {
+        incompleteReasons.push(`Line "${line.description}" is missing stockWarehouseId.`);
+      }
+      if (Number(dec.transferQty) > 0 && !dec.transferFromWarehouseId) {
+        incompleteReasons.push(`Line "${line.description}" is missing transferFromWarehouseId.`);
+      }
+      if (Number(dec.buyQty) > 0 && !selectedBid) {
+        incompleteReasons.push(`Line "${line.description}" requires a selected vendor bid for BUY quantity (${dec.buyQty}).`);
+      }
+    }
+
+    return {
+      rfqLineKey: line.rfqLineKey,
+      transactionLineItemId: line.transactionLineItemId,
+      materialId: line.materialId,
+      material: mat
+        ? { id: mat.id, code: mat.code, name: mat.name, unit: mat.unit, unitCost: roundHalala(Number(mat.unitCost)) }
+        : null,
+      description: line.description,
+      unit: line.unit,
+      requestedQty: line.requestedQty,
+      needsMaterialMapping: false,
+      warehouses: warehouseRows,
+      totals,
+      availableToPromise,
+      bidCount: matchingBids.length,
+      selectedBid: selectedBid
+        ? {
+            id: selectedBid.id,
+            code: selectedBid.code,
+            vendorId: selectedBid.vendorId,
+            vendorName: selectedBid.vendor?.name || null,
+            unitCost: roundHalala(Number(selectedBid.unitCost)),
+            leadTimeDays: selectedBid.leadTimeDays ?? null,
+          }
+        : null,
+      sourcingDecision: line.sourcingDecision,
+    };
+  });
+
+  return {
+    rfqId: rfq.id,
+    rfqCode: rfq.code,
+    rfqTitle: rfq.title,
+    activeWarehouses,
+    lines: enrichedLines,
+    sourcingComplete: enrichedLines.length > 0 && incompleteReasons.length === 0,
+    incompleteReasons,
+  };
+}
+
+export async function getRfqSourcingAvailability(rfqId: string) {
+  return getRfqSourcingAvailabilityTx(prisma, rfqId);
+}
+
+export async function saveRfqLineSourcing(rfqId: string, rawBody: unknown, actor: any, role: string) {
+  const parsed = RfqSourcingBodySchema.safeParse(rawBody);
+  if (!parsed.success) {
+    throw httpError(
+      parsed.error.issues.map((i) => `${i.path.join(".") || "body"}: ${i.message}`).join("; "),
+      400,
+      "VALIDATION_ERROR"
+    );
+  }
+  const inputLines = Array.isArray(parsed.data) ? parsed.data : parsed.data.lines;
+  const actorId = String(actor?.id || actor?.email || role || "SYSTEM");
+
+  return withSerializableTransaction(async (tx) => {
+    const rfq = await tx.rfq.findUnique({ where: { id: rfqId } });
+    if (!rfq) throw httpError("RFQ not found", 404);
+
+    const activeWarehouses = await tx.warehouse.findMany({
+      where: { isActive: true },
+      select: { id: true, code: true, name: true },
+    });
+    const activeWarehouseMap = new Map<string, any>(activeWarehouses.map((w: any) => [w.id, w]));
+
+    const bids = await tx.vendorQuoteBid.findMany({ where: { rfqId } });
+    const seenLineKeys = new Set<string>();
+    const cumulativeAllocated = new Map<string, number>();
+
+    const normalizedUpserts: Array<{
+      rfqLineKey: string;
+      transactionLineItemId: string | null;
+      materialId: string | null;
+      description: string;
+      unit: string;
+      requestedQty: number;
+      mode: string;
+      stockQty: number;
+      stockWarehouseId: string | null;
+      transferQty: number;
+      transferFromWarehouseId: string | null;
+      buyQty: number;
+    }> = [];
+
+    for (const item of inputLines) {
+      let txLine: any = null;
+      if (item.transactionLineItemId) {
+        txLine = await tx.transactionLineItem.findUnique({
+          where: { id: item.transactionLineItemId },
+          include: { transaction: { select: { rfqId: true } }, material: true },
+        });
+        if (!txLine || txLine.transaction?.rfqId !== rfqId) {
+          throw httpError("Referenced transaction line item does not belong to this RFQ.", 404, "LINE_NOT_FOUND");
+        }
+      }
+
+      const materialId = item.materialId !== undefined ? item.materialId : (txLine?.materialId ?? null);
+      const material = materialId
+        ? await tx.material.findUnique({ where: { id: materialId } })
+        : null;
+      if (materialId && !material) {
+        throw httpError(`Material ${materialId} not found.`, 404, "MATERIAL_NOT_FOUND");
+      }
+
+      const matchingBid = bids.find((b: any) =>
+        materialId
+          ? b.materialId === materialId
+          : item.description && !b.materialId && normalizedLineDesc(b.description) === normalizedLineDesc(item.description)
+      );
+
+      const description = String(
+        item.description || txLine?.description || material?.name || matchingBid?.description || ""
+      ).trim();
+      if (!description) {
+        throw httpError("Each sourcing line must specify a description, materialId, or transactionLineItemId.", 400, "VALIDATION_ERROR");
+      }
+
+      const unit = String(item.unit || txLine?.unit || material?.unit || matchingBid?.unit || "PCS").trim();
+      const stockQty = roundHalala(Number(item.stockQty ?? 0));
+      const transferQty = roundHalala(Number(item.transferQty ?? 0));
+      const buyQty = roundHalala(Number(item.buyQty ?? 0));
+      const sumQty = roundHalala(stockQty + transferQty + buyQty);
+
+      const inferredRequested =
+        item.requestedQty !== undefined
+          ? roundHalala(Number(item.requestedQty))
+          : txLine
+          ? roundHalala(Number(txLine.quantity))
+          : matchingBid
+          ? roundHalala(Number(matchingBid.quantity))
+          : sumQty;
+
+      if (txLine && item.requestedQty !== undefined && Math.abs(inferredRequested - roundHalala(Number(txLine.quantity))) > 0.001) {
+        throw httpError(
+          `Requested quantity (${inferredRequested}) does not match quote line quantity (${txLine.quantity}) for "${description}".`,
+          400,
+          "SOURCING_QTY_MISMATCH"
+        );
+      }
+
+      if (inferredRequested <= 0) {
+        throw httpError(`Requested quantity for "${description}" must be greater than zero.`, 400, "INVALID_QUANTITY");
+      }
+      if (Math.abs(sumQty - inferredRequested) > 0.001) {
+        throw httpError(
+          `Sourcing split (stock ${stockQty} + transfer ${transferQty} + buy ${buyQty} = ${sumQty}) must equal requested quantity (${inferredRequested}) for "${description}".`,
+          400,
+          "SOURCING_QTY_MISMATCH"
+        );
+      }
+
+      const mode = item.mode;
+      if (mode === "STOCK" && (stockQty <= 0 || transferQty > 0 || buyQty > 0)) {
+        throw httpError(`Mode STOCK requires stockQty > 0 and transferQty = buyQty = 0 for "${description}".`, 400, "INVALID_SOURCING_MODE");
+      }
+      if (mode === "TRANSFER" && (transferQty <= 0 || stockQty > 0 || buyQty > 0)) {
+        throw httpError(`Mode TRANSFER requires transferQty > 0 and stockQty = buyQty = 0 for "${description}".`, 400, "INVALID_SOURCING_MODE");
+      }
+      if (mode === "BUY" && (buyQty <= 0 || stockQty > 0 || transferQty > 0)) {
+        throw httpError(`Mode BUY requires buyQty > 0 and stockQty = transferQty = 0 for "${description}".`, 400, "INVALID_SOURCING_MODE");
+      }
+      if (mode === "MIXED") {
+        const positiveBuckets = [stockQty > 0, transferQty > 0, buyQty > 0].filter(Boolean).length;
+        if (positiveBuckets < 2) {
+          throw httpError(`Mode MIXED requires at least two positive sourcing quantities for "${description}".`, 400, "INVALID_SOURCING_MODE");
+        }
+      }
+
+      if ((stockQty > 0 || transferQty > 0) && !materialId) {
+        throw httpError(`Line "${description}" needs a materialId before sourcing from STOCK or TRANSFER.`, 400, "MATERIAL_MAPPING_REQUIRED");
+      }
+
+      let stockWarehouseId: string | null = null;
+      if (stockQty > 0) {
+        stockWarehouseId = item.stockWarehouseId ? String(item.stockWarehouseId).trim() : null;
+        if (!stockWarehouseId || !activeWarehouseMap.has(stockWarehouseId)) {
+          throw httpError(`Active stockWarehouseId is required when stockQty > 0 for "${description}".`, 400, "INVALID_WAREHOUSE");
+        }
+        const ws = await tx.warehouseStock.findUnique({
+          where: { warehouseId_materialId: { warehouseId: stockWarehouseId, materialId: materialId! } },
+        });
+        const available = roundHalala(Math.max(0, Number(ws?.quantity ?? 0) - Number(ws?.reservedQuantity ?? 0)));
+        const allocKey = `${stockWarehouseId}:${materialId}`;
+        const nextAlloc = roundHalala((cumulativeAllocated.get(allocKey) || 0) + stockQty);
+        if (nextAlloc > available + 0.0001) {
+          const wh = activeWarehouseMap.get(stockWarehouseId);
+          throw httpError(
+            `Stock allocation (${nextAlloc}) exceeds available stock (${available}) in warehouse ${wh.code} (${wh.name}) for "${description}".`,
+            409,
+            "INSUFFICIENT_WAREHOUSE_STOCK"
+          );
+        }
+        cumulativeAllocated.set(allocKey, nextAlloc);
+      }
+
+      let transferFromWarehouseId: string | null = null;
+      if (transferQty > 0) {
+        transferFromWarehouseId = item.transferFromWarehouseId ? String(item.transferFromWarehouseId).trim() : null;
+        if (!transferFromWarehouseId || !activeWarehouseMap.has(transferFromWarehouseId)) {
+          throw httpError(`Active transferFromWarehouseId is required when transferQty > 0 for "${description}".`, 400, "INVALID_WAREHOUSE");
+        }
+        if (stockWarehouseId && stockWarehouseId === transferFromWarehouseId) {
+          throw httpError(`stockWarehouseId and transferFromWarehouseId must be different warehouses for "${description}".`, 400, "SAME_WAREHOUSE_TRANSFER");
+        }
+        const ws = await tx.warehouseStock.findUnique({
+          where: { warehouseId_materialId: { warehouseId: transferFromWarehouseId, materialId: materialId! } },
+        });
+        const available = roundHalala(Math.max(0, Number(ws?.quantity ?? 0) - Number(ws?.reservedQuantity ?? 0)));
+        const allocKey = `${transferFromWarehouseId}:${materialId}`;
+        const nextAlloc = roundHalala((cumulativeAllocated.get(allocKey) || 0) + transferQty);
+        if (nextAlloc > available + 0.0001) {
+          const wh = activeWarehouseMap.get(transferFromWarehouseId);
+          throw httpError(
+            `Transfer allocation (${nextAlloc}) exceeds available stock (${available}) in source warehouse ${wh.code} (${wh.name}) for "${description}".`,
+            409,
+            "INSUFFICIENT_TRANSFER_STOCK"
+          );
+        }
+        cumulativeAllocated.set(allocKey, nextAlloc);
+      }
+
+      const rfqLineKey =
+        item.rfqLineKey ||
+        (txLine ? `txLine:${txLine.id}` : buildGroupKey(materialId, description));
+      if (seenLineKeys.has(rfqLineKey)) {
+        throw httpError(`Duplicate sourcing decision for line key "${rfqLineKey}".`, 400, "DUPLICATE_SOURCING_LINE");
+      }
+      seenLineKeys.add(rfqLineKey);
+
+      normalizedUpserts.push({
+        rfqLineKey,
+        transactionLineItemId: txLine?.id || null,
+        materialId: materialId || null,
+        description,
+        unit,
+        requestedQty: inferredRequested,
+        mode,
+        stockQty,
+        stockWarehouseId,
+        transferQty,
+        transferFromWarehouseId,
+        buyQty,
+      });
+    }
+
+    const decidedAt = new Date();
+    for (const row of normalizedUpserts) {
+      await tx.rfqLineSourcing.upsert({
+        where: { rfqId_rfqLineKey: { rfqId, rfqLineKey: row.rfqLineKey } },
+        update: {
+          transactionLineItemId: row.transactionLineItemId,
+          materialId: row.materialId,
+          description: row.description,
+          unit: row.unit,
+          requestedQty: row.requestedQty,
+          mode: row.mode,
+          stockQty: row.stockQty,
+          stockWarehouseId: row.stockWarehouseId,
+          transferQty: row.transferQty,
+          transferFromWarehouseId: row.transferFromWarehouseId,
+          buyQty: row.buyQty,
+          decidedById: actorId,
+          decidedAt,
+        },
+        create: {
+          rfqId,
+          rfqLineKey: row.rfqLineKey,
+          transactionLineItemId: row.transactionLineItemId,
+          materialId: row.materialId,
+          description: row.description,
+          unit: row.unit,
+          requestedQty: row.requestedQty,
+          mode: row.mode,
+          stockQty: row.stockQty,
+          stockWarehouseId: row.stockWarehouseId,
+          transferQty: row.transferQty,
+          transferFromWarehouseId: row.transferFromWarehouseId,
+          buyQty: row.buyQty,
+          decidedById: actorId,
+          decidedAt,
+        },
+      });
+    }
+
+    await logAudit(
+      "UPDATE",
+      "RfqLineSourcing",
+      rfq.id,
+      `Saved ${normalizedUpserts.length} sourcing decision(s) on RFQ ${rfq.code} (${normalizedUpserts.map((r) => `${r.rfqLineKey}:${r.mode}`).join(", ")})`,
+      actor || role,
+      tx
+    );
+
+    return getRfqSourcingAvailabilityTx(tx, rfqId);
+  });
+}
+
 export async function buildQuoteFromSelectedBids(rfqId: string, body: any, actor: any, role: string) {
   const markupPct = Math.max(0, Number(body?.markupPct ?? 20));
-  const vatRatePercentage = body?.vatRatePercentage !== undefined ? Math.max(0, Number(body.vatRatePercentage)) : 15;
-  const currency = String(body?.currency || "SAR").trim().toUpperCase();
   const sysSettings = await getSystemSettings();
+  const defaultVatPct = roundHalala(Number(sysSettings.vatRate ?? 0.15) * 100);
+  const vatRatePercentage =
+    body?.vatRatePercentage !== undefined ? Math.max(0, Number(body.vatRatePercentage)) : defaultVatPct;
+  const currency = String(body?.currency || "SAR").trim().toUpperCase();
 
   return withSerializableTransaction(async (tx) => {
     const rfq = await tx.rfq.findUnique({
@@ -216,16 +853,119 @@ export async function buildQuoteFromSelectedBids(rfqId: string, body: any, actor
     });
     if (!rfq) throw httpError("RFQ not found", 404);
 
-    const selectedBids = await tx.vendorQuoteBid.findMany({
-      where: { rfqId, isSelected: true },
-      include: { material: true, vendor: true },
-      orderBy: { createdAt: "asc" },
-    });
-    if (selectedBids.length === 0) {
-      throw httpError("Select at least one winning vendor bid before building a BoQ quotation.", 400, "NO_SELECTED_BIDS");
+    const availability = await getRfqSourcingAvailabilityTx(tx, rfqId);
+    if (!availability.sourcingComplete) {
+      throw httpError(
+        `Sourcing is incomplete for RFQ ${rfq.code}: ${availability.incompleteReasons.join(" ")}`,
+        409,
+        "SOURCING_INCOMPLETE",
+        { incompleteReasons: availability.incompleteReasons }
+      );
     }
 
     const createdByStr = actor?.email || actor?.name || role || "SYSTEM";
+    const snapshotAt = new Date();
+
+    type BuiltLineSpec = {
+      materialId: string | null;
+      preferredVendorId: string | null;
+      leadTimeDays: number | null;
+      description: string;
+      quantity: number;
+      unit: string;
+      unitCost: number;
+      costBasis: "STOCK" | "TRANSFER" | "BID";
+      sourcingWarehouseId: string | null;
+      sourceTxLineItemId: string | null;
+    };
+
+    const builtLines: BuiltLineSpec[] = [];
+    for (const line of availability.lines) {
+      const dec = line.sourcingDecision;
+      if (!dec) {
+        throw httpError(
+          `Sourcing decision missing for line "${line.description}".`,
+          409,
+          "SOURCING_INCOMPLETE"
+        );
+      }
+
+      const resolveWarehouseWac = async (warehouseId: string) => {
+        if (!line.materialId) return 0;
+        const ws = await tx.warehouseStock.findUnique({
+          where: { warehouseId_materialId: { warehouseId, materialId: line.materialId } },
+        });
+        if (ws && Number(ws.avgUnitCost) > 0) return roundHalala(Number(ws.avgUnitCost));
+        return roundHalala(Number(line.material?.unitCost ?? 0));
+      };
+
+      const isMixed = dec.mode === "MIXED";
+
+      if (Number(dec.stockQty) > 0) {
+        if (!dec.stockWarehouseId) {
+          throw httpError(`Missing stockWarehouseId for "${line.description}".`, 409, "SOURCING_INCOMPLETE");
+        }
+        const unitCost = await resolveWarehouseWac(dec.stockWarehouseId);
+        builtLines.push({
+          materialId: line.materialId,
+          preferredVendorId: null,
+          leadTimeDays: 1,
+          description: isMixed ? `${line.description} [STOCK]` : line.description,
+          quantity: roundHalala(Number(dec.stockQty)),
+          unit: line.unit || "PCS",
+          unitCost,
+          costBasis: "STOCK",
+          sourcingWarehouseId: dec.stockWarehouseId,
+          sourceTxLineItemId: line.transactionLineItemId,
+        });
+      }
+
+      if (Number(dec.transferQty) > 0) {
+        if (!dec.transferFromWarehouseId) {
+          throw httpError(`Missing transferFromWarehouseId for "${line.description}".`, 409, "SOURCING_INCOMPLETE");
+        }
+        const unitCost = await resolveWarehouseWac(dec.transferFromWarehouseId);
+        builtLines.push({
+          materialId: line.materialId,
+          preferredVendorId: null,
+          leadTimeDays: 3,
+          description: isMixed ? `${line.description} [TRANSFER]` : line.description,
+          quantity: roundHalala(Number(dec.transferQty)),
+          unit: line.unit || "PCS",
+          unitCost,
+          costBasis: "TRANSFER",
+          sourcingWarehouseId: dec.transferFromWarehouseId,
+          sourceTxLineItemId: line.transactionLineItemId,
+        });
+      }
+
+      if (Number(dec.buyQty) > 0) {
+        if (!line.selectedBid) {
+          throw httpError(
+            `No selected vendor bid for BUY quantity on line "${line.description}".`,
+            409,
+            "SOURCING_INCOMPLETE"
+          );
+        }
+        const unitCost = roundHalala(Number(line.selectedBid.unitCost));
+        builtLines.push({
+          materialId: line.materialId,
+          preferredVendorId: line.selectedBid.vendorId,
+          leadTimeDays: line.selectedBid.leadTimeDays ?? 7,
+          description: isMixed ? `${line.description} [BUY]` : line.description,
+          quantity: roundHalala(Number(dec.buyQty)),
+          unit: line.unit || "PCS",
+          unitCost,
+          costBasis: "BID",
+          sourcingWarehouseId: null,
+          sourceTxLineItemId: line.transactionLineItemId,
+        });
+      }
+    }
+
+    if (builtLines.length === 0) {
+      throw httpError("No sourced quote lines could be built.", 409, "SOURCING_INCOMPLETE");
+    }
 
     let header: any = null;
     if (body?.transactionId) {
@@ -239,6 +979,16 @@ export async function buildQuoteFromSelectedBids(rfqId: string, body: any, actor
       if (["Approved", "Converted"].includes(header.status)) {
         throw httpError(`Target quotation ${header.code} is locked in ${header.status} status.`, 400);
       }
+      // Replace any pre-sourcing draft lines that are being materialized into sourced lines
+      const replacedIds = Array.from(
+        new Set(builtLines.map((b) => b.sourceTxLineItemId).filter((id): id is string => Boolean(id)))
+      );
+      if (replacedIds.length > 0) {
+        await tx.transactionLineItem.deleteMany({
+          where: { transactionId: header.id, id: { in: replacedIds } },
+        });
+        header.lineItems = (header.lineItems || []).filter((li: any) => !replacedIds.includes(li.id));
+      }
     }
 
     if (!header) {
@@ -249,7 +999,7 @@ export async function buildQuoteFromSelectedBids(rfqId: string, body: any, actor
       const dup = await tx.transactionHeader.findUnique({ where: { code } });
       if (dup) code = `${code}-${suffix}`;
 
-      const maxLead = selectedBids.reduce((m, b) => Math.max(m, Number(b.leadTimeDays || 7)), 7);
+      const maxLead = builtLines.reduce((m, b) => Math.max(m, Number(b.leadTimeDays || 7)), 1);
       header = await tx.transactionHeader.create({
         data: {
           code,
@@ -327,9 +1077,9 @@ export async function buildQuoteFromSelectedBids(rfqId: string, body: any, actor
     }
 
     let nextNum = (header.lineItems?.length || 0) + 1;
-    for (const bid of selectedBids) {
-      const qty = Math.max(0.01, Number(bid.quantity));
-      const costPrice = roundHalala(Number(bid.unitCost));
+    for (const line of builtLines) {
+      const qty = Math.max(0.01, Number(line.quantity));
+      const costPrice = roundHalala(Number(line.unitCost));
       const sellingPrice = roundHalala(costPrice * (1 + markupPct / 100));
       const totalCostExVat = roundHalala(qty * costPrice);
       const totalSellingExVat = roundHalala(qty * sellingPrice);
@@ -343,12 +1093,12 @@ export async function buildQuoteFromSelectedBids(rfqId: string, body: any, actor
         data: {
           transactionId: header.id,
           itemNumber: nextNum++,
-          materialId: bid.materialId,
-          preferredVendorId: bid.vendorId,
-          leadTimeDays: bid.leadTimeDays,
-          description: bid.description,
+          materialId: line.materialId,
+          preferredVendorId: line.preferredVendorId,
+          leadTimeDays: line.leadTimeDays,
+          description: line.description,
           quantity: qty,
-          unit: bid.unit || "PCS",
+          unit: line.unit || "PCS",
           costPricePerUnitExVat: costPrice,
           sellingPricePerUnitExVat: sellingPrice,
           totalCostExVat,
@@ -359,6 +1109,10 @@ export async function buildQuoteFromSelectedBids(rfqId: string, body: any, actor
           vatRatePercentage,
           vatAmount,
           totalIncVat,
+          costBasis: line.costBasis,
+          unitCostSnapshot: costPrice,
+          costSnapshotAt: snapshotAt,
+          sourcingWarehouseId: line.sourcingWarehouseId,
         },
       });
     }
@@ -392,7 +1146,7 @@ export async function buildQuoteFromSelectedBids(rfqId: string, body: any, actor
       "CREATE",
       "TransactionHeader",
       header.id,
-      `Built BoQ Quotation ${header.code} from ${selectedBids.length} winning vendor bids on RFQ ${rfq.code} (+${markupPct}% markup)`,
+      `Built BoQ Quotation ${header.code} from ${builtLines.length} sourced line(s) on RFQ ${rfq.code} (+${markupPct}% markup)`,
       actor || role,
       tx
     );
@@ -485,6 +1239,10 @@ export async function createSalesOrderFromQuote(transactionId: string, body: any
         lineTotal,
         vatAmount,
         grossAmount,
+        costBasis: li.costBasis || null,
+        unitCostSnapshot: li.unitCostSnapshot !== null && li.unitCostSnapshot !== undefined ? roundHalala(Number(li.unitCostSnapshot)) : null,
+        costSnapshotAt: li.costSnapshotAt || (li.unitCostSnapshot !== null && li.unitCostSnapshot !== undefined ? new Date() : null),
+        sourcingWarehouseId: li.sourcingWarehouseId || null,
       };
     });
 

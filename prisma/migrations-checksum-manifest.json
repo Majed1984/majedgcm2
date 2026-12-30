@@ -301,6 +301,16 @@
       "id": "M60",
       "name": "20270112000000_idempotency_records",
       "sha256": "d5d0467ab8e1d2ace5b3c81a6a757edefa00529bc90b21e442f9eab1fd687451"
+    },
+    {
+      "id": "M61",
+      "name": "20270113000000_remove_pos_tables",
+      "sha256": "2965bc20c9b5aaf782d27544183497566e65b40867fd623dbf6d6bf35d6348c3"
+    },
+    {
+      "id": "M62",
+      "name": "20270114000000_rfq_line_sourcing_and_cost_snapshots",
+      "sha256": "1e7cefe292c607e42c02eeaaaebf31dcb25e9cb4634d592d2fdc6db05d05ad95"
     }
   ],
   "historicalMigrationCompatibility": {

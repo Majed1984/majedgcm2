@@ -129,7 +129,6 @@ export async function reconcileFiscalDocument(documentId: string, decision: 'ACC
         zatcaClearanceStatus: response.status, zatcaGatewayResponse: JSON.stringify(response), zatcaUuid: document.id,
         zatcaInvoiceHash: document.invoiceHash, zatcaPreviousInvoiceHash: document.previousHash, zatcaQrCode: document.qrCode, zatcaSignedXml: document.signedXml } });
     }
-    if (decision !== 'ABANDON_PREPARATION') await tx.posSale.updateMany({where:{invoiceId:document.invoiceId},data:{zatcaReportingState:decision === 'ACCEPTED' ? 'REPORTED' : 'REJECTED',zatcaReportedAt:decision === 'ACCEPTED' ? new Date() : null,zatcaLastError:decision === 'ACCEPTED' ? null : evidenceReference.trim()}});
     await logAudit('FISCAL_MANUAL_RECONCILIATION', 'FiscalDocument', document.id, JSON.stringify({ decision, evidenceReference: evidenceReference.trim(), verification: 'Finance operator attestation; no automatic gateway lookup' }), actor, tx);
     return { documentId, invoiceId: document.invoiceId, decision, verification: 'FINANCE_OPERATOR_ATTESTATION' };
   });

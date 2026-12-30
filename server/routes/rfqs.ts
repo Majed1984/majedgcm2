@@ -11,6 +11,8 @@ import {
   createRfqVendorBid,
   selectRfqVendorBid,
   buildQuoteFromSelectedBids,
+  getRfqSourcingAvailability,
+  saveRfqLineSourcing,
 } from "../modules/commercial/material-trading.service";
 
 const router = express.Router();
@@ -606,6 +608,39 @@ const router = express.Router();
     }
   });
 
+  router.get("/:id/sourcing-availability", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "rfqs", "view")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const availability = await getRfqSourcingAvailability(req.params.id);
+      res.json(maskEntity(availability, role));
+    } catch (e: any) {
+      sendRouteError(res, req, e, e?.httpStatus, "Failed to load RFQ sourcing availability", () => ({
+        error: e.message || "Failed to load RFQ sourcing availability",
+        code: e.code,
+      }));
+    }
+  });
+
+  router.put("/:id/sourcing", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "rfqs", "edit")) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    try {
+      const result = await saveRfqLineSourcing(req.params.id, req.body, user, role);
+      res.json(maskEntity(result, role));
+    } catch (e: any) {
+      sendRouteError(res, req, e, e?.httpStatus, "Failed to save RFQ sourcing decisions", () => ({
+        error: e.message || "Failed to save RFQ sourcing decisions",
+        code: e.code,
+      }));
+    }
+  });
+
   router.post("/:id/build-quote-from-bids", async (req, res) => {
     const user = (req as any).user;
     const role = user?.role as string;
@@ -616,7 +651,11 @@ const router = express.Router();
       const header = await buildQuoteFromSelectedBids(req.params.id, req.body, user, role);
       res.status(201).json(maskEntity(header, role));
     } catch (e: any) {
-      sendRouteError(res, req, e, e?.httpStatus, "Failed to build BoQ quote from selected bids", () => ({ error: e.message || "Failed to build BoQ quote from selected bids", code: e.code }));
+      sendRouteError(res, req, e, e?.httpStatus, "Failed to build BoQ quote from selected bids", () => ({
+        error: e.message || "Failed to build BoQ quote from selected bids",
+        code: e.code,
+        ...(e.incompleteReasons ? { incompleteReasons: e.incompleteReasons } : {}),
+      }));
     }
   });
   

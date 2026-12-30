@@ -3,7 +3,7 @@
 - **Status:** Proposed (Planning Only — Not Yet Executed)
 - **Date:** 2026-12-19
 - **Owners:** Finance Engineering, Database Architecture, Financial Controller
-- **Scope:** All monetary columns across 154 Prisma models (General Ledger, AR/AP, ZATCA Invoicing, Payroll/WPS, Treasury, Sales/POS, Procurement, Projects/BOQ/IPC, Fleet & Manpower Billing)
+- **Scope:** All monetary columns across the ERP Prisma models (General Ledger, AR/AP, ZATCA Invoicing, Payroll/WPS, Treasury, Sales, Procurement, Projects/BOQ/IPC, Fleet & Manpower Billing). Note: Point of Sale (POS) was removed on purpose on 2026-12-30.
 
 ---
 
@@ -51,7 +51,7 @@ Because live production databases cannot tolerate an in-place `ALTER COLUMN TYPE
 ### Phase 3 — Per-Module Read Cutover
 Cut over one bounded domain at a time behind a per-module feature flag (`MONEY_HALALAS_READ_<MODULE>=true`), in order of accounting criticality:
 1. **Wave A (General Ledger & Treasury):** `Account`, `JournalEntry`, `JournalEntryLine`, `BankAccount`, `BankReconciliation`, `PostDatedCheque`.
-2. **Wave B (AR/AP & ZATCA):** `FinanceInvoice`, `FinanceInvoiceLine`, `Payment`, `VendorBill`, `VendorBillItem`, `PosSale`, `PosPayment`.
+2. **Wave B (AR/AP & ZATCA):** `FinanceInvoice`, `FinanceInvoiceLine`, `Payment`, `VendorBill`, `VendorBillItem`.
 3. **Wave C (Payroll & Statutory):** `PayrollBatch`, `Payslip`, `WorkerLoan`, `PayrollLoanRecovery`, `FinalSettlement`, `GosiRemittance`.
 4. **Wave D (Commercial, Inventory & Projects):** `Proposal`, `Contract`, `SalesOrder`, `PurchaseOrder`, `Material`, `MaterialMovement`, `Project`, `ProjectCost`, `BoqItem`, `InvoiceRequest`, `Subcontract`, `SubcontractIpc`, `SubcontractBackcharge`.
 5. **Wave E (Fleet & Manpower Billing):** `Equipment`, `EquipmentUsage`, `EquipmentFuelLog`, `ManpowerVendorAccrual`, `InvoiceReadyRecord`, `PayrollReadyRecord`.

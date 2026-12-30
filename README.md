@@ -16,6 +16,8 @@ Production document uploads now use private GCS storage with authenticated downl
 
 Company HR is independent from hourly Manpower. Project requests originate in Projects and are fulfilled by Manpower, Fleet and Procurement. See [workflow review](docs/WORKFLOW-REVIEW-AND-IMPROVEMENTS.md) and [project requisitions](docs/PROJECT-RESOURCE-REQUISITIONS.md).
 
+Point of Sale (POS) was removed on purpose on 2026-12-30.
+
 ---
 
 ## 1. Executive Summary & Core Concept

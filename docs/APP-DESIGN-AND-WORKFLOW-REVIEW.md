@@ -39,7 +39,7 @@ The following is the intended operating model and review checklist; rows do not 
 | Employee self-service | Own profile/documents → requests → HR approval → status notification | Enforce ownership on API and exports, including direct URLs |
 | Finance / ledger | Approved business event → balanced journal → reconciliation → controlled correction | Controller must approve accounting-policy decision; preserve conflicting historical posted journals until decision |
 | Treasury | Receivables/payables → authorized collection/payment → allocation → bank reconciliation | Segregation of duties, duplicate allocation and reversals need financial owner UAT |
-| Sales / POS | Sale → price/tax calculation → invoice/payment → stock and ledger effects | Refunds, payment failure and stock concurrency remain acceptance scenarios |
+| Sales | Sale → price/tax calculation → invoice/payment → stock and ledger effects (Point of Sale was removed on purpose on 2026-12-30) | Refunds, payment failure and stock concurrency remain acceptance scenarios |
 | ZATCA / statutory outputs | Approved invoice → validated payload → submission → response/retry | Real external-service validation and statutory review remain release gates |
 | Documents | Authorized upload → durable storage → scoped download → retention/deletion | Live object-storage restore drill and deployment identity evidence remain required |
 | Reports / dashboards | Permission-filtered operational data → named period/status → drill-down/export | Mask sensitive fields; distinguish commitments, actual costs, AP and GL reporting |

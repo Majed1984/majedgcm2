@@ -19,7 +19,8 @@ describe("Group 6 — Data Model, Ops & Docs Regression Suite (6a–6e)", () => 
   it("6a. Zero unindexed relation foreign keys in prisma/schema.prisma and checker catches missing indexes", () => {
     const schema = fs.readFileSync(schemaPath, "utf8");
     const result = findUnindexedForeignKeys(schema);
-    expect(result.totalRelationFks).toBeGreaterThanOrEqual(290);
+    // M61 dropped 4 legacy POS tables (9 relation FKs), bringing total indexed relation FKs from 295 to 286.
+    expect(result.totalRelationFks).toBeGreaterThanOrEqual(280);
     expect(result.unindexed).toEqual([]);
 
     // Prove the checker fails on an unindexed FK

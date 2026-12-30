@@ -40,7 +40,6 @@ try {
     'Procurement': ['PurchaseOrder', 'PoItem', 'Grn', 'SiteMaterialRequisition', 'SiteMaterialRequisitionItem', 'VendorBill', 'VendorBillItem'],
     'Materials & warehouses': ['Material', 'MaterialMovement', 'Warehouse', 'WarehouseStock', 'StockTransfer', 'StockAdjustment', 'CycleCount', 'CycleCountItem'],
     'Sales & delivery': ['PriceList', 'PriceListItem', 'ClientPriceOverride', 'SalesOrder', 'SalesOrderItem', 'DeliveryNote', 'DeliveryNoteItem'],
-    'Point of sale': ['PosSession', 'PosSale', 'PosSaleItem', 'PosPayment'],
     'Finance & invoicing': ['InvoiceRequest', 'FinanceInvoice', 'FinanceInvoiceLine', 'Payment', 'Account', 'JournalEntry', 'JournalEntryLine', 'ContractBillingLedger'],
     'Treasury & fiscal controls': ['BankAccount', 'BankReconciliation', 'BankReconciliationLine', 'PostDatedCheque', 'CodShipment', 'FinancialAdjustment', 'CurrencyRate', 'FxSettlement', 'FiscalYear', 'AccountingPeriod', 'GlBudget', 'TaxCode'],
     'Documents': ['Document'],

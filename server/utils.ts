@@ -725,7 +725,7 @@ export const ai = new GoogleGenAI({
         "totalReceivables", "totalPaid", "totalOutstanding",
         "client_regular_rate", "client_overtime_rate", "billing_amount", "total_billable_amount", "total_billing",
         "calculated_billing_amount", "estimated_billing", "billing_rate", "regular_billing_amount", "overtime_billing_amount",
-        // Wave 1-5 financial statement, sales, POS & treasury fields
+        // Wave 1-5 financial statement, sales & treasury fields
         "netIncome", "totalRevenue", "totalExpenses", "totalAssets", "totalLiabilities", "totalEquity",
         "outputVat", "inputVat", "netVatPayable", "grossTotal", "vatTotal", "discountTotal",
         "invoicedAmount", "commissionAmount", "changeDue", "refundedAmount",
@@ -874,6 +874,7 @@ export interface PersistedSystemSettings {
   insuranceExpiryWarningDays: number;
   maxCommissionRatePct: number;
   stockAdjustmentApprovalThreshold: number;
+  tradingCostDriftPct: number;
   payrollRamadanStart?: string;
   payrollRamadanEnd?: string;
   payrollSickPeriodStart?: string;
@@ -916,6 +917,7 @@ export const DEFAULT_SYSTEM_SETTINGS: PersistedSystemSettings = {
   insuranceExpiryWarningDays: 30,
   maxCommissionRatePct: 15,
   stockAdjustmentApprovalThreshold: 5000,
+  tradingCostDriftPct: 5,
   // requires HR/legal sign-off before production use
   payrollPenaltyAccountCode: "4095",
   payrollDeductionCapPct: 50,
@@ -958,6 +960,7 @@ export const SystemSettingsUpdateSchema = z
     contractExpiryWarningDays: z.coerce.number().int().min(1).max(365).optional(),
     insuranceExpiryWarningDays: z.coerce.number().int().min(1).max(365).optional(),
     maxCommissionRatePct: z.coerce.number().min(0).max(100).optional(),
+    tradingCostDriftPct: z.coerce.number().min(0).max(100).optional(),
     stockAdjustmentApprovalThreshold: z.coerce.number().min(0).optional(),
     payrollRamadanStart: z.string().date().optional(),
     payrollRamadanEnd: z.string().date().optional(),

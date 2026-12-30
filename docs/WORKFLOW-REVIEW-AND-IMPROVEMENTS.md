@@ -40,7 +40,6 @@ Each lifecycle needs an owner, input record, approval gate, output record and re
 | Procurement | Approved material request → supplier/PO → receipt/warehouse → vendor bill → three-way match → approval → payment | Procurement / storekeeper; Finance approves financial posting | Quantity/price/receipt evidence; source-linked cost posting and reversal rather than deletion. |
 | Stock / warehouses | Receipt → available/reserved stock → issue/transfer → count → reconcile | Storekeeper / inventory owner | Non-negative availability, movement provenance, authorized count reconciliation. |
 | Sales orders / deliveries | Quotation or order → confirmation/reservation → delivery note → dispatch → invoice | Sales / warehouse / Finance | Delivery and source quantities reconcile; cancellation releases reservations and duplicate issuance is blocked. |
-| POS | Open cashier session → sale/payment → stock movement and invoice → refund where authorized → session close/reconciliation | Authorized cashier / Finance | Session ownership, refund authority, inventory and ledger consistency; external reporting success is separate from local issuance. |
 | Finance / invoices | Approved operational source → invoice request/ready → issuance → collection → statements / aging / GL | Finance / collector | Correct client/source/amount, one-time consumption, transactional posting, authorized reversal and masking. |
 | Treasury / fiscal | Bank ledger → statement matching → reconciliation; receivables/payables/cheques → settlement; period review → close | Finance / authorized approver | Reconciled and closed states require controlled reversal; cash movements and GL must agree. |
 | Documents / reports | Attach to owner/source → controlled viewing/download → expiry/retention; generate reports from authorized data | Record owner / document control; module permissions still apply | Personnel domain, salary/finance clearance and identity ownership are checked at the server, including direct IDs. |
@@ -67,7 +66,7 @@ Each lifecycle needs an owner, input record, approval gate, output record and re
 
 ## Verification evidence
 
-Executable evidence is captured in the companion verification report and logs. Key suites: company-monthly-payroll, company-monthly-postgres, hr-module-isolation, personnel domain/file/manpower isolation, payroll compilation/payment atomicity, manpower output security, procurement/ZATCA, inventory, POS, projects/fleet, RBAC and PostgreSQL reconciliation. M19 is a forward addition; M1–M18 are unchanged. No production database was modified, and this development pass has not been pushed.
+Executable evidence is captured in the companion verification report and logs. Key suites: company-monthly-payroll, company-monthly-postgres, hr-module-isolation, personnel domain/file/manpower isolation, payroll compilation/payment atomicity, manpower output security, procurement/ZATCA, inventory, projects/fleet, RBAC and PostgreSQL reconciliation. M19 is a forward addition; M1–M18 are unchanged. Point of Sale (POS) was removed on purpose on 2026-12-30. No production database was modified, and this development pass has not been pushed.
 
 
 ## Project-originated department requests

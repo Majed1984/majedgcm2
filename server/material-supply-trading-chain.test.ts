@@ -355,7 +355,28 @@ describe("Material Supply & Back-to-Back Trading End-to-End Chain (M39)", () => 
     expect(bidsAfterSelect.data.filter((b: any) => b.isSelected)).toHaveLength(1);
     expect(bidsAfterSelect.data.find((b: any) => b.isSelected).vendorId).toBe(vendorWinner.id);
 
-    // Stage 3: Build BoQ Quote from selected winner with +25% markup (SAR 100 -> SAR 125 selling price)
+    // Stage 3: Building a quote before saving sourcing decisions must return 409 SOURCING_INCOMPLETE
+    const blockedQuoteRes = await api("POST", `/api/rfqs/${rfq.id}/build-quote-from-bids`, {
+      markupPct: 25,
+    }, salesAuth);
+    expect(blockedQuoteRes.status).toBe(409);
+    expect(blockedQuoteRes.data.code).toBe("SOURCING_INCOMPLETE");
+
+    // Save BUY sourcing decision for the RFQ line
+    const saveSourcingRes = await api("PUT", `/api/rfqs/${rfq.id}/sourcing`, [
+      {
+        materialId: matCable.id,
+        description: matCable.name,
+        unit: matCable.unit,
+        requestedQty: 10,
+        mode: "BUY",
+        buyQty: 10,
+      },
+    ], salesAuth);
+    expect(saveSourcingRes.status).toBe(200);
+    expect(saveSourcingRes.data.sourcingComplete).toBe(true);
+
+    // Build BoQ Quote from sourcing decision + selected winner with +25% markup (SAR 100 -> SAR 125 selling price)
     const quoteRes = await api("POST", `/api/rfqs/${rfq.id}/build-quote-from-bids`, {
       markupPct: 25,
     }, salesAuth);
@@ -365,6 +386,8 @@ describe("Material Supply & Back-to-Back Trading End-to-End Chain (M39)", () => 
     expect(quote.lineItems).toHaveLength(1);
     expect(quote.lineItems[0].materialId).toBe(matCable.id);
     expect(quote.lineItems[0].preferredVendorId).toBe(vendorWinner.id);
+    expect(quote.lineItems[0].costBasis).toBe("BID");
+    expect(quote.lineItems[0].unitCostSnapshot).toBe(100);
     expect(quote.lineItems[0].costPricePerUnitExVat).toBe(100);
     expect(quote.lineItems[0].sellingPricePerUnitExVat).toBe(125);
     expect(quote.financialSummary.totalRevenueExVat).toBe(1250);
