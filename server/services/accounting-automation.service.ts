@@ -129,6 +129,13 @@ export class AccountingAutomationService {
         category: "CURRENT_ASSETS",
       },
       {
+        code: "1310",
+        name: "Inventory in Transit",
+        nameAr: "المخزون في الطريق (تحويلات بين المستودعات)",
+        type: "ASSET",
+        category: "CURRENT_ASSETS",
+      },
+      {
         code: "1500",
         name: "Heavy Fleet, Machinery & Plant Equipment",
         nameAr: "أسطول المعدات والآليات الثقيلة",

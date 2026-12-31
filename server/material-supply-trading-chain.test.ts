@@ -623,7 +623,7 @@ describe("Material Supply & Back-to-Back Trading End-to-End Chain (M39)", () => 
     expect(confirmRes.data.transferSuggestions[0].fromWarehouseId).toBe(whSurplus.id);
     expect(confirmRes.data.transferSuggestions[0].suggestedTransferQty).toBe(15);
 
-    // Execute suggested inter-warehouse transfer linked to the Sales Order
+    // Step 1: Dispatch suggested inter-warehouse transfer linked to the Sales Order
     const trRes = await api("POST", "/api/inventory/transfers", {
       salesOrderId: so.id,
       materialId: matSteel.id,
@@ -632,7 +632,26 @@ describe("Material Supply & Back-to-Back Trading End-to-End Chain (M39)", () => 
       quantity: 15,
     });
     expect(trRes.status).toBe(201);
+    expect(trRes.data.status).toBe("DISPATCHED");
     createdTransferIds.push(trRes.data.id);
+
+    // While in transit, destination warehouse does NOT have the stock yet
+    const primaryBeforeRcv = await prisma.warehouseStock.findUnique({
+      where: { warehouseId_materialId: { warehouseId: whPrimary.id, materialId: matSteel.id } },
+    });
+    expect(primaryBeforeRcv?.quantity ?? 0).toBe(0);
+
+    // Step 2: Receive at primary warehouse -> auto-reserves 15 for the linked SO
+    const rcvRes = await fetch(`${baseUrl}/api/inventory/transfers/${trRes.data.id}/receive`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: adminAuth,
+        "Idempotency-Key": `mstc-rcv-${trRes.data.id}`,
+      },
+      body: JSON.stringify({ receivedQuantity: 15 }),
+    });
+    expect(rcvRes.status).toBe(200);
 
     // Verify destination warehouse has 15 on-hand AND 15 auto-reserved for this SO, and shortage is now 0!
     const primaryStock = await prisma.warehouseStock.findUnique({

@@ -259,7 +259,8 @@ export default function SalesOrdersModule() {
   const handleSuggestedTransfer = async (
     orderId: string,
     materialId: string,
-    suggestion: { fromWarehouseId: string; toWarehouseId: string; suggestedTransferQty: number; fromWarehouseCode: string }
+    suggestion: { fromWarehouseId: string; toWarehouseId: string; suggestedTransferQty: number; fromWarehouseCode: string },
+    salesOrderItemId?: string
   ) => {
     const key = `${materialId}:${suggestion.fromWarehouseId}`;
     setError(null);
@@ -268,17 +269,18 @@ export default function SalesOrdersModule() {
     try {
       const res = await axios.post("/api/inventory/transfers", {
         salesOrderId: orderId,
+        ...(salesOrderItemId ? { salesOrderItemId } : {}),
         materialId,
         fromWarehouseId: suggestion.fromWarehouseId,
         toWarehouseId: suggestion.toWarehouseId,
         quantity: suggestion.suggestedTransferQty,
       });
       setSuccess(
-        `Stock Transfer ${res.data.code} completed (${suggestion.suggestedTransferQty} units moved from ${suggestion.fromWarehouseCode} and auto-reserved).`
+        `Stock Transfer ${res.data.code} DISPATCHED (${suggestion.suggestedTransferQty} units in transit from ${suggestion.fromWarehouseCode}). Stock will auto-reserve for this order once received at the destination warehouse.`
       );
       await Promise.all([loadAll(), loadFulfillmentChain(orderId)]);
     } catch (err: any) {
-      setError(err.response?.data?.error || "Failed to execute Inter-Warehouse Transfer.");
+      setError(err.response?.data?.error || "Failed to dispatch Inter-Warehouse Transfer.");
     } finally {
       setTransferringKey(null);
     }
@@ -903,7 +905,7 @@ export default function SalesOrdersModule() {
                                       key={key}
                                       type="button"
                                       disabled={transferringKey === key}
-                                      onClick={() => handleSuggestedTransfer(activeChain.salesOrder.id, ln.materialId, sug)}
+                                      onClick={() => handleSuggestedTransfer(activeChain.salesOrder.id, ln.materialId, sug, ln.salesOrderItemId)}
                                       className="px-2 py-1 rounded-md bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer"
                                     >
                                       <ArrowRightLeft size={11} />

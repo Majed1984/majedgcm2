@@ -44,6 +44,7 @@ describe('reseeded role fixtures', () => {
       'PurchaseOrderCharge',
       'QuoteMarginApproval',
       'RfqLineSourcing',
+      'StockInTransit',
     ]);
     expect(await db.$queryRawUnsafe('PRAGMA foreign_key_check')).toEqual([]);
     const refresh = () => execFileSync(process.execPath, ['--import','tsx','prisma/seed-projects.ts'], {

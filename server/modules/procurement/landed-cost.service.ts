@@ -952,6 +952,105 @@ export async function linkVendorBillToChargeTx(
 
   const hasInvoiceRef = Boolean(charge.invoiceRef && String(charge.invoiceRef).trim().length > 0);
   let settlementJournalEntry: any = null;
+  let settlementMode:
+    | "ACCRUAL_CLEARED_TO_AP"
+    | "ACCRUAL_OFFSET_POSTED_BILL"
+    | "LINK_ONLY_ALREADY_IN_AP"
+    | "INVOICED_OFFSET_POSTED_BILL" = hasInvoiceRef
+    ? "LINK_ONLY_ALREADY_IN_AP"
+    : "ACCRUAL_CLEARED_TO_AP";
+
+  // Check if the vendor bill ALREADY has a POSTED VENDOR_BILL JE crediting AP 2010
+  const existingBillJe = await tx.journalEntry.findFirst({
+    where: {
+      referenceType: "VENDOR_BILL",
+      referenceId: vendorBill.id,
+      status: "POSTED",
+    },
+    include: {
+      lines: { include: { account: true } },
+    },
+  });
+
+  // Helper to resolve the bill's non-VAT cost/clearing debit account and VAT debit amount
+  const resolvePostedBillOffsetLines = async (
+    billJe: any,
+    totalToOffset: number,
+    chargeVatToOffset: number,
+    reasonSuffix: string
+  ): Promise<Array<{ accountId: string; debit: number; credit: number; description: string }>> => {
+    const billLines: any[] = Array.isArray(billJe?.lines) ? billJe.lines : [];
+    const billVatDebit = roundHalala(
+      billLines
+        .filter((l: any) => l.account?.code === "1050" && Number(l.debit || 0) > 0)
+        .reduce((s: number, l: any) => s + Number(l.debit || 0), 0)
+    );
+    const priorLinkedVat = roundHalala(Math.max(0, existingLinkedTotal - existingLinkedExVat));
+    const remainingBillVat = roundHalala(Math.max(0, billVatDebit - priorLinkedVat));
+    const vatOffset =
+      chargeVatToOffset > 0 && remainingBillVat > 0
+        ? roundHalala(Math.min(chargeVatToOffset, remainingBillVat, totalToOffset))
+        : 0;
+    const costOffset = roundHalala(totalToOffset - vatOffset);
+
+    // Prefer 5010 if the bill debited 5010 for at least costOffset; otherwise pick the largest non-1050 debit line
+    const nonVatDebitLines = billLines
+      .filter((l: any) => Number(l.debit || 0) > 0 && l.account?.code !== "1050")
+      .sort((a: any, b: any) => Number(b.debit || 0) - Number(a.debit || 0));
+    const expenseDebitLine = nonVatDebitLines.find(
+      (l: any) => l.account?.code === "5010" && Number(l.debit || 0) >= costOffset - 0.001
+    );
+    const chosenCostLine = expenseDebitLine || nonVatDebitLines[0] || null;
+
+    let costAccountId: string;
+    let costAccountCode: string;
+    if (chosenCostLine) {
+      costAccountId = chosenCostLine.accountId;
+      costAccountCode = chosenCostLine.account?.code || "5010";
+    } else {
+      const expAcc = await AccountingAutomationService.getOrCreateAccount(
+        {
+          code: "5010",
+          name: "Direct Operating & Mobilization Costs (COGS)",
+          nameAr: "تكاليف التشغيل المباشرة والتحشيد (COGS)",
+          type: "EXPENSE",
+          category: "COGS",
+        },
+        tx
+      );
+      costAccountId = expAcc.id;
+      costAccountCode = expAcc.code;
+    }
+
+    const creditLines: Array<{ accountId: string; debit: number; credit: number; description: string }> = [];
+    if (costOffset > 0) {
+      creditLines.push({
+        accountId: costAccountId,
+        debit: 0,
+        credit: costOffset,
+        description: `Offset already-posted Vendor Bill ${vendorBill.code} cost debit (${costAccountCode}) ${reasonSuffix}`,
+      });
+    }
+    if (vatOffset > 0) {
+      const vatAcc = await AccountingAutomationService.getOrCreateAccount(
+        {
+          code: "1050",
+          name: "VAT Input Tax Receivable (ZATCA)",
+          nameAr: "ضريبة القيمة المضافة المدخلات المستردة",
+          type: "ASSET",
+          category: "CURRENT_ASSETS",
+        },
+        tx
+      );
+      creditLines.push({
+        accountId: vatAcc.id,
+        debit: 0,
+        credit: vatOffset,
+        description: `Offset duplicate Input VAT (1050) on already-posted Vendor Bill ${vendorBill.code} ${reasonSuffix}`,
+      });
+    }
+    return creditLines;
+  };
 
   if (!hasInvoiceRef) {
     // Accrued charge sitting in account 2025 -> clear 2025!
@@ -968,46 +1067,28 @@ export async function linkVendorBillToChargeTx(
       tx
     );
 
-    // Check if the vendor bill ALREADY has a POSTED VENDOR_BILL JE crediting AP 2010
-    const existingBillJe = await tx.journalEntry.findFirst({
-      where: {
-        referenceType: "VENDOR_BILL",
-        referenceId: vendorBill.id,
-        status: "POSTED",
+    const jeLines: Array<{ accountId: string; debit: number; credit: number; description: string }> = [
+      {
+        accountId: accruedAcc.id,
+        debit: postedTotal,
+        credit: 0,
+        description: `Clear Accrued Landed Cost Charges (2025) for ${chargeKind.toUpperCase()} charge ${charge.id} via ${vendorBill.code}`,
       },
-      include: {
-        lines: { include: { account: true } },
-      },
-    });
-
-    let creditAccountId: string;
-    let creditDescription: string;
+    ];
 
     if (existingBillJe) {
-      // Bill already credited AP 2010 for its full totalAmount. To clear 2025 without doubling AP 2010,
-      // credit the bill's non-VAT debit account (5010 Direct Cost / 2020 GRNI).
-      const billDebitLine = existingBillJe.lines.find(
-        (l: any) => Number(l.debit || 0) > 0 && l.account?.code !== "1050"
+      // Bill already credited AP 2010 and debited cost (+ VAT). Clear 2025 against the bill's cost (+ VAT) account so AP 2010 is not doubled.
+      settlementMode = "ACCRUAL_OFFSET_POSTED_BILL";
+      const offsetCreditLines = await resolvePostedBillOffsetLines(
+        existingBillJe,
+        postedTotal,
+        postedVat,
+        "on landed-cost accrual settlement"
       );
-      if (billDebitLine) {
-        creditAccountId = billDebitLine.accountId;
-        creditDescription = `Offset already-posted Vendor Bill ${vendorBill.code} debit (${billDebitLine.account?.code}) on landed-cost accrual settlement`;
-      } else {
-        const expAcc = await AccountingAutomationService.getOrCreateAccount(
-          {
-            code: "5010",
-            name: "Direct Operating & Mobilization Costs (COGS)",
-            nameAr: "تكاليف التشغيل المباشرة والتحشيد (COGS)",
-            type: "EXPENSE",
-            category: "COGS",
-          },
-          tx
-        );
-        creditAccountId = expAcc.id;
-        creditDescription = `Offset already-posted Vendor Bill ${vendorBill.code} cost on landed-cost accrual settlement`;
-      }
+      jeLines.push(...offsetCreditLines);
     } else {
       // Standard flow: VendorBill not yet posted to GL -> Dr 2025 / Cr AP 2010 (no VAT; bill handles VAT).
+      settlementMode = "ACCRUAL_CLEARED_TO_AP";
       const apAcc = await AccountingAutomationService.getOrCreateAccount(
         {
           code: "2010",
@@ -1018,8 +1099,12 @@ export async function linkVendorBillToChargeTx(
         },
         tx
       );
-      creditAccountId = apAcc.id;
-      creditDescription = `Reclassify accrued ${charge.chargeType} landed-cost charge to AP (2010) via Vendor Bill ${vendorBill.code}`;
+      jeLines.push({
+        accountId: apAcc.id,
+        debit: 0,
+        credit: postedTotal,
+        description: `Reclassify accrued ${charge.chargeType} landed-cost charge to AP (2010) via Vendor Bill ${vendorBill.code}`,
+      });
     }
 
     const jvCode = await AccountingAutomationService.generateJvCode("JV-LCS", tx);
@@ -1029,22 +1114,53 @@ export async function linkVendorBillToChargeTx(
       description: `Settle accrued ${charge.chargeType} landed-cost charge against Vendor Bill ${vendorBill.code} (${vendorBill.vendorBillNo})`,
       referenceType: "LANDED_COST_SETTLEMENT",
       referenceId: charge.id,
-      lines: [
-        {
-          accountId: accruedAcc.id,
-          debit: postedTotal,
-          credit: 0,
-          description: `Clear Accrued Landed Cost Charges (2025) for ${chargeKind.toUpperCase()} charge ${charge.id} via ${vendorBill.code}`,
-        },
-        {
-          accountId: creditAccountId,
-          debit: 0,
-          credit: postedTotal,
-          description: creditDescription,
-        },
-      ],
+      lines: jeLines,
       actor,
       auditDetails: `Settled accrued ${charge.chargeType} charge ${charge.id} (SAR ${postedTotal}) against Vendor Bill ${vendorBill.code} (${jvCode}).`,
+    });
+  } else if (existingBillJe) {
+    // Invoiced charge ALREADY credited AP 2010 (and debited Inventory/COGS + VAT as applicable) on GRN/GRN-charge posting,
+    // AND the VendorBill was ALREADY posted (crediting AP 2010 and debiting cost + VAT a second time).
+    // Post the offsetting entry: Dr AP 2010 (charge + VAT as applicable) / Cr bill's cost account (+ Cr 1050 VAT if doubled).
+    await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
+    settlementMode = "INVOICED_OFFSET_POSTED_BILL";
+
+    const apAcc = await AccountingAutomationService.getOrCreateAccount(
+      {
+        code: "2010",
+        name: "Accounts Payable (Trade Vendors)",
+        nameAr: "الموردون والذمم الدائنة التجارية",
+        type: "LIABILITY",
+        category: "CURRENT_LIABILITIES",
+      },
+      tx
+    );
+
+    const offsetCreditLines = await resolvePostedBillOffsetLines(
+      existingBillJe,
+      postedTotal,
+      postedVat,
+      "on invoiced landed-cost charge link"
+    );
+
+    const jvCode = await AccountingAutomationService.generateJvCode("JV-LCS", tx);
+    settlementJournalEntry = await postJournalEntry(tx, {
+      code: jvCode,
+      entryDate: new Date(),
+      description: `Offset already-posted Vendor Bill ${vendorBill.code} (${vendorBill.vendorBillNo}) for invoiced ${charge.chargeType} landed-cost charge`,
+      referenceType: "LANDED_COST_SETTLEMENT",
+      referenceId: charge.id,
+      lines: [
+        {
+          accountId: apAcc.id,
+          debit: postedTotal,
+          credit: 0,
+          description: `Reverse duplicate AP (2010) credit for invoiced ${chargeKind.toUpperCase()} charge ${charge.id} linked to posted Vendor Bill ${vendorBill.code}`,
+        },
+        ...offsetCreditLines,
+      ],
+      actor,
+      auditDetails: `Posted AP/cost offset ${jvCode} (SAR ${postedTotal}) linking invoiced ${charge.chargeType} charge ${charge.id} to already-posted Vendor Bill ${vendorBill.code}.`,
     });
   }
 
@@ -1099,7 +1215,7 @@ export async function linkVendorBillToChargeTx(
       vatAmount: vendorBill.vatAmount,
       totalAmount: vendorBill.totalAmount,
     },
-    settlementMode: hasInvoiceRef ? "LINK_ONLY_ALREADY_IN_AP" : "ACCRUAL_CLEARED_TO_AP",
+    settlementMode,
     settlementJournalEntry,
   };
 }

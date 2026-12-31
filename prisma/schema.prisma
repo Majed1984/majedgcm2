@@ -1334,10 +1334,11 @@ model Material {
   warehouseStocks      WarehouseStock[]
   salesOrderItems      SalesOrderItem[]
   deliveryNoteItems    DeliveryNoteItem[]
-  stockTransfers       StockTransfer[]
-  stockAdjustments     StockAdjustment[]
-  cycleCountItems      CycleCountItem[]
-  priceListItems       PriceListItem[]
+  stockTransfers        StockTransfer[]
+  inTransitStocks       StockInTransit[]
+  stockAdjustments      StockAdjustment[]
+  cycleCountItems       CycleCountItem[]
+  priceListItems        PriceListItem[]
   clientOverrides       ClientPriceOverride[]
   maintenancePartIssues MaintenancePartIssue[]
   vendorQuoteBids       VendorQuoteBid[]
@@ -1474,7 +1475,7 @@ model QuoteMarginApproval {
   voidedAt             DateTime?
   voidReason           String?
   createdAt            DateTime          @default(now())
-  updatedAt            DateTime          @updatedAt
+  updatedAt            DateTime          @default(now()) @updatedAt
 
   transaction TransactionHeader @relation(fields: [transactionId], references: [id], onDelete: Cascade)
 
@@ -2689,11 +2690,13 @@ model Warehouse {
 
   stocks           WarehouseStock[]
   movements        MaterialMovement[]
-  transfersOut     StockTransfer[]   @relation("TransferFromWarehouse")
-  transfersIn      StockTransfer[]   @relation("TransferToWarehouse")
-  adjustments      StockAdjustment[]
-  cycleCounts      CycleCount[]
-  salesOrders      SalesOrder[]
+  transfersOut             StockTransfer[]   @relation("TransferFromWarehouse")
+  transfersIn              StockTransfer[]   @relation("TransferToWarehouse")
+  inTransitOut             StockInTransit[]  @relation("InTransitFromWarehouse")
+  inTransitIn              StockInTransit[]  @relation("InTransitToWarehouse")
+  adjustments              StockAdjustment[]
+  cycleCounts              CycleCount[]
+  salesOrders              SalesOrder[]
   deliveryNotes            DeliveryNote[]
   maintenancePartIssues    MaintenancePartIssue[]
   sourcingStockLines       RfqLineSourcing[] @relation("SourcingStockWarehouse")
@@ -2721,29 +2724,82 @@ model WarehouseStock {
 }
 
 model StockTransfer {
-  id              String   @id @default(uuid())
-  code            String   @unique
-  materialId      String
-  fromWarehouseId String
-  toWarehouseId   String
-  salesOrderId    String?
-  quantity        Float
-  batchNumber     String?
-  serialNumber    String?
-  status          String   @default("COMPLETED") // DRAFT, IN_TRANSIT, COMPLETED, CANCELLED
-  notes           String?
-  createdBy       String   @default("SYSTEM")
-  createdAt       DateTime @default(now())
+  id                        String    @id @default(uuid())
+  code                      String    @unique
+  materialId                String
+  fromWarehouseId           String
+  toWarehouseId             String
+  salesOrderId              String?
+  salesOrderItemId          String?
+  quantity                  Float
+  unitCost                  Float     @default(0)
+  receivedQuantity          Float     @default(0)
+  discrepancyQuantity       Float     @default(0)
+  batchNumber               String?
+  serialNumber              String?
+  status                    String    @default("COMPLETED") // DRAFT, DISPATCHED, RECEIVED, IN_TRANSIT_DISCREPANCY, COMPLETED, CANCELLED
+  notes                     String?
+  createdBy                 String    @default("SYSTEM")
+  dispatchedById            String?
+  dispatchedAt              DateTime?
+  receivedById              String?
+  receivedBy                String?
+  receivedAt                DateTime?
+  cancelledById             String?
+  cancelledBy               String?
+  cancelledAt               DateTime?
+  cancelReason              String?
+  dispatchJournalEntryId    String?
+  receiveJournalEntryId     String?
+  cancelJournalEntryId      String?
+  discrepancyJournalEntryId String?
+  discrepancyResolution     String? // WRITTEN_OFF, REDISPATCHED
+  discrepancyResolvedById   String?
+  discrepancyResolvedAt     DateTime?
+  discrepancyNotes          String?
+  createdAt                 DateTime  @default(now())
+  updatedAt                 DateTime  @default(now()) @updatedAt
 
-  material      Material    @relation(fields: [materialId], references: [id])
-  fromWarehouse Warehouse   @relation("TransferFromWarehouse", fields: [fromWarehouseId], references: [id])
-  toWarehouse   Warehouse   @relation("TransferToWarehouse", fields: [toWarehouseId], references: [id])
-  salesOrder    SalesOrder? @relation(fields: [salesOrderId], references: [id], onDelete: SetNull)
+  material       Material         @relation(fields: [materialId], references: [id])
+  fromWarehouse  Warehouse        @relation("TransferFromWarehouse", fields: [fromWarehouseId], references: [id])
+  toWarehouse    Warehouse        @relation("TransferToWarehouse", fields: [toWarehouseId], references: [id])
+  salesOrder     SalesOrder?      @relation(fields: [salesOrderId], references: [id], onDelete: SetNull)
+  salesOrderItem SalesOrderItem?  @relation(fields: [salesOrderItemId], references: [id], onDelete: SetNull)
+  inTransitItems StockInTransit[]
 
   @@index([salesOrderId])
+  @@index([salesOrderItemId])
   @@index([materialId])
   @@index([fromWarehouseId])
   @@index([toWarehouseId])
+  @@index([status])
+}
+
+model StockInTransit {
+  id                 String   @id @default(uuid())
+  transferId         String
+  materialId         String
+  fromWarehouseId    String
+  toWarehouseId      String
+  dispatchedQuantity Float
+  inTransitQuantity  Float
+  receivedQuantity   Float    @default(0)
+  unitCost           Float
+  status             String   @default("IN_TRANSIT") // IN_TRANSIT, RECEIVED, IN_TRANSIT_DISCREPANCY, CANCELLED, WRITTEN_OFF
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @default(now()) @updatedAt
+
+  transfer      StockTransfer @relation(fields: [transferId], references: [id], onDelete: Cascade)
+  material      Material      @relation(fields: [materialId], references: [id])
+  fromWarehouse Warehouse     @relation("InTransitFromWarehouse", fields: [fromWarehouseId], references: [id])
+  toWarehouse   Warehouse     @relation("InTransitToWarehouse", fields: [toWarehouseId], references: [id])
+
+  @@unique([transferId, materialId])
+  @@index([transferId])
+  @@index([materialId])
+  @@index([fromWarehouseId])
+  @@index([toWarehouseId])
+  @@index([status])
 }
 
 model StockAdjustment {
@@ -2927,6 +2983,7 @@ model SalesOrderItem {
   preferredVendor   Client?            @relation("SalesOrderItemPreferredVendor", fields: [preferredVendorId], references: [id], onDelete: SetNull)
   deliveryNoteItems DeliveryNoteItem[]
   poItems           PoItem[]
+  stockTransfers    StockTransfer[]
 
   @@index([preferredVendorId])
   @@index([salesOrderId])

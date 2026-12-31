@@ -18,12 +18,21 @@ import {
 } from "../utils";
 import { AccountingAutomationService } from "../services/accounting-automation.service";
 import { postJournalEntry } from "../services/journal-posting";
-import { recomputeSalesOrderProcurementStatus } from "../modules/commercial/material-trading.service";
+import { withIdempotency, idempotentResult } from "../services/idempotency";
+import {
+  dispatchStockTransferTx,
+  receiveStockTransferTx,
+  cancelStockTransferTx,
+  resolveTransferDiscrepancyTx,
+} from "../modules/inventory/stock-transfer.service";
 import {
   validateStrictBody,
   WarehouseCreateSchema,
   InventoryReplenishSchema,
   StockTransferCreateSchema,
+  StockTransferReceiveSchema,
+  StockTransferCancelSchema,
+  StockTransferDiscrepancyResolveSchema,
   StockAdjustmentCreateSchema,
   StockAdjustmentApproveSchema,
   CycleCountCreateSchema,
@@ -211,24 +220,43 @@ router.get("/stock", async (req, res) => {
     ]);
     const { items: materials, nextCursor } = applyPaginationHeaders(res, rawMaterials, pagination.limit, totalMaterials);
     const materialIds = materials.map((m) => m.id);
-    const stocks = materialIds.length > 0
-      ? await prisma.warehouseStock.findMany({
-          where: {
-            materialId: { in: materialIds },
-            ...(warehouseId ? { warehouseId } : {}),
-          },
-          include: { warehouse: true },
-        })
-      : [];
+    const [stocks, inTransitRows] = materialIds.length > 0
+      ? await Promise.all([
+          prisma.warehouseStock.findMany({
+            where: {
+              materialId: { in: materialIds },
+              ...(warehouseId ? { warehouseId } : {}),
+            },
+            include: { warehouse: true },
+          }),
+          prisma.stockInTransit.findMany({
+            where: {
+              materialId: { in: materialIds },
+              inTransitQuantity: { gt: 0 },
+              ...(warehouseId
+                ? { OR: [{ fromWarehouseId: warehouseId }, { toWarehouseId: warehouseId }] }
+                : {}),
+            },
+          }),
+        ])
+      : [[], []];
 
-    const byMaterial = new Map<string,typeof stocks>();
+    const byMaterial = new Map<string, typeof stocks>();
     for (const stock of stocks) {
       const bucket = byMaterial.get(stock.materialId) || [];
       bucket.push(stock);
-      byMaterial.set(stock.materialId,bucket);
+      byMaterial.set(stock.materialId, bucket);
     }
+    const inTransitByMaterial = new Map<string, typeof inTransitRows>();
+    for (const row of inTransitRows) {
+      const bucket = inTransitByMaterial.get(row.materialId) || [];
+      bucket.push(row);
+      inTransitByMaterial.set(row.materialId, bucket);
+    }
+
     const rows = materials.map((m) => {
       const matStocks = byMaterial.get(m.id) || [];
+      const matInTransit = inTransitByMaterial.get(m.id) || [];
       const warehouseTotal = matStocks.reduce((s, st) => s + Number(st.quantity || 0), 0);
       const reservedQty = matStocks.reduce((s, st) => s + Number(st.reservedQuantity || 0), 0);
       const onHandQty = warehouseId ? warehouseTotal : (matStocks.length > 0 ? warehouseTotal : Number(m.quantity || 0));
@@ -236,16 +264,27 @@ router.get("/stock", async (req, res) => {
       const valuedUnits = matStocks.reduce((s, st) => s + (Number(st.quantity || 0) > 0 && Number(st.avgUnitCost || 0) > 0 ? Number(st.quantity) : 0), 0);
       const weightedCostSum = matStocks.reduce((s, st) => s + (Number(st.quantity || 0) > 0 && Number(st.avgUnitCost || 0) > 0 ? Number(st.quantity) * Number(st.avgUnitCost) : 0), 0);
       const wacCost = valuedUnits > 0 ? roundHalala(weightedCostSum / valuedUnits) : m.unitCost;
-      const valuation = roundHalala(onHandQty * wacCost);
+      const onHandValuation =
+        valuedUnits > 0 && Math.abs(valuedUnits - onHandQty) < 0.0001
+          ? roundHalala(weightedCostSum)
+          : roundHalala(onHandQty * wacCost);
+      const inTransitQty = roundHalala(matInTransit.reduce((s, t) => s + Number(t.inTransitQuantity || 0), 0));
+      const inTransitValuation = roundHalala(
+        matInTransit.reduce((s, t) => s + Number(t.inTransitQuantity || 0) * Number(t.unitCost || 0), 0)
+      );
+      const valuation = roundHalala(onHandValuation + inTransitValuation);
       return {
         ...m,
-        reservationShortfall: roundHalala(matStocks.reduce((sum,st)=>sum+Math.max(0,st.reservedQuantity-st.quantity),0)),
-        ledgerDifference: !warehouseId && matStocks.length ? roundHalala(warehouseTotal-m.quantity) : null,
-        inactiveStock: matStocks.some(st=>st.quantity>0 && Date.now()-st.updatedAt.getTime()>=90*86400000),
+        reservationShortfall: roundHalala(matStocks.reduce((sum, st) => sum + Math.max(0, st.reservedQuantity - st.quantity), 0)),
+        ledgerDifference: !warehouseId && matStocks.length ? roundHalala(warehouseTotal + inTransitQty - m.quantity) : null,
+        inactiveStock: matStocks.some((st) => st.quantity > 0 && Date.now() - st.updatedAt.getTime() >= 90 * 86400000),
         onHandQty: roundHalala(onHandQty),
+        inTransitQty,
         reservedQty: roundHalala(reservedQty),
         availableQty,
         wacUnitCost: roundHalala(wacCost),
+        onHandValuation,
+        inTransitValuation,
         valuation,
         isLowStock: m.itemType === "PRODUCT" && availableQty <= m.minStock,
         warehouseBreakdown: matStocks.map((st) => ({
@@ -262,7 +301,10 @@ router.get("/stock", async (req, res) => {
       };
     });
 
-    const totalValuation = roundHalala(rows.reduce((s, r) => s + r.valuation, 0));
+    const totalOnHandValuation = roundHalala(rows.reduce((s, r) => s + r.onHandValuation, 0));
+    const totalInTransitValuation = roundHalala(rows.reduce((s, r) => s + r.inTransitValuation, 0));
+    const totalInTransitQty = roundHalala(rows.reduce((s, r) => s + r.inTransitQty, 0));
+    const totalValuation = roundHalala(totalOnHandValuation + totalInTransitValuation);
     const lowStockCount = rows.filter((r) => r.isLowStock).length;
 
     res.json(
@@ -275,6 +317,9 @@ router.get("/stock", async (req, res) => {
             productSkus: rows.filter((r) => r.itemType === "PRODUCT").length,
             serviceSkus: rows.filter((r) => r.itemType === "SERVICE").length,
             lowStockCount,
+            totalOnHandValuation,
+            totalInTransitQty,
+            totalInTransitValuation,
             totalValuation,
           },
         },
@@ -287,7 +332,7 @@ router.get("/stock", async (req, res) => {
 });
 
 // ============================================================================
-// 3. WAREHOUSE-TO-WAREHOUSE STOCK TRANSFERS
+// 3. WAREHOUSE-TO-WAREHOUSE TWO-STEP STOCK TRANSFERS (DISPATCH -> RECEIVE / CANCEL)
 // ============================================================================
 router.get("/transfers", async (req, res) => {
   try {
@@ -296,13 +341,28 @@ router.get("/transfers", async (req, res) => {
       return res.status(403).json({ error: "Access denied" });
     }
     const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const statusFilter =
+      typeof req.query.status === "string" &&
+      req.query.status.trim() &&
+      req.query.status.trim().toUpperCase() !== "ALL"
+        ? req.query.status.trim().toUpperCase()
+        : undefined;
+    const whereClause = statusFilter ? { status: statusFilter } : undefined;
     const [rawTransfers, total] = await Promise.all([
       prisma.stockTransfer.findMany({
-        include: { material: true, fromWarehouse: true, toWarehouse: true },
+        ...(whereClause ? { where: whereClause } : {}),
+        include: {
+          material: true,
+          fromWarehouse: true,
+          toWarehouse: true,
+          inTransitItems: true,
+          salesOrder: { select: { id: true, code: true, status: true } },
+          salesOrderItem: { select: { id: true, description: true, quantity: true, reservedQuantity: true } },
+        },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         ...paginationPrismaArgs(pagination),
       }),
-      prisma.stockTransfer.count(),
+      prisma.stockTransfer.count(whereClause ? { where: whereClause } : undefined),
     ]);
     const { items: transfers } = applyPaginationHeaders(res, rawTransfers, pagination.limit, total);
     res.json(maskEntity(transfers, role));
@@ -321,177 +381,195 @@ router.post("/transfers", async (req, res) => {
 
     const parsedBody = validateStrictBody(StockTransferCreateSchema, req, res);
     if (!parsedBody) return;
-    const { materialId, fromWarehouseId, toWarehouseId, quantity, batchNumber, serialNumber, notes, salesOrderId } = parsedBody;
-    const qty = quantity;
+    const {
+      materialId,
+      fromWarehouseId,
+      toWarehouseId,
+      quantity,
+      batchNumber,
+      serialNumber,
+      notes,
+      salesOrderId,
+      salesOrderItemId,
+    } = parsedBody;
     if (fromWarehouseId === toWarehouseId) {
-      return res.status(400).json({ error: "Source and destination warehouses must be different." });
+      return res.status(400).json({ error: "Source and destination warehouses must be different.", code: "SAME_WAREHOUSE" });
     }
 
-    const transferCode = await generateCode("StockTransfer", "materials");
-
-    const transfer = await withSerializableTransaction(async (tx) => {
-      const [fromWh, toWh] = await Promise.all([
-        tx.warehouse.findUnique({ where: { id: String(fromWarehouseId) } }),
-        tx.warehouse.findUnique({ where: { id: String(toWarehouseId) } }),
-      ]);
-      if (!fromWh || !fromWh.isActive) {
-        const err: any = new Error("Source warehouse does not exist or is inactive.");
-        err.httpStatus = !fromWh ? 404 : 400;
-        err.code = !fromWh ? "WAREHOUSE_NOT_FOUND" : "INACTIVE_WAREHOUSE";
-        throw err;
-      }
-      if (!toWh || !toWh.isActive) {
-        const err: any = new Error("Destination warehouse does not exist or is inactive.");
-        err.httpStatus = !toWh ? 404 : 400;
-        err.code = !toWh ? "WAREHOUSE_NOT_FOUND" : "INACTIVE_WAREHOUSE";
-        throw err;
-      }
-
-      const material = await tx.material.findUnique({ where: { id: materialId } });
-      if (!material) {
-        const err: any = new Error("Material item not found.");
-        err.httpStatus = 404;
-        throw err;
-      }
-
-      const sourceStock = await tx.warehouseStock.findUnique({
-        where: { warehouseId_materialId: { warehouseId: fromWarehouseId, materialId } },
-      });
-      const sourceAvailable = sourceStock ? sourceStock.quantity - sourceStock.reservedQuantity : 0;
-      if (sourceAvailable < qty) {
-        const err: any = new Error(`Insufficient available stock in source warehouse. Available: ${sourceAvailable}, Requested: ${qty}.`);
-        err.httpStatus = 409;
-        throw err;
-      }
-
-      const unitCost = roundHalala(sourceStock?.avgUnitCost || material.unitCost);
-
-      await tx.warehouseStock.update({
-        where: { id: sourceStock!.id },
-        data: { quantity: { decrement: qty } },
-      });
-
-      let linkedSo: any = null;
-      let allocForSo = 0;
-      if (salesOrderId) {
-        linkedSo = await tx.salesOrder.findUnique({
-          where: { id: String(salesOrderId) },
-          include: { items: true },
-        });
-        if (!linkedSo) {
-          const err: any = new Error("Linked Sales Order not found.");
-          err.httpStatus = 404;
-          throw err;
-        }
-        if (!linkedSo.warehouseId || linkedSo.warehouseId === toWarehouseId) {
-          let remainingToAllocate = qty;
-          for (const soItem of linkedSo.items) {
-            if (soItem.materialId !== materialId || remainingToAllocate <= 0.0001) continue;
-            const need = Math.max(0, roundHalala(soItem.quantity - soItem.deliveredQuantity - soItem.reservedQuantity));
-            const take = roundHalala(Math.min(remainingToAllocate, need));
-            if (take > 0) {
-              allocForSo = roundHalala(allocForSo + take);
-              remainingToAllocate = roundHalala(remainingToAllocate - take);
-              await tx.salesOrderItem.update({
-                where: { id: soItem.id },
-                data: { reservedQuantity: { increment: take } },
-              });
-            }
-          }
-        }
-      }
-
-      const destStock = await tx.warehouseStock.findUnique({
-        where: { warehouseId_materialId: { warehouseId: toWarehouseId, materialId } },
-      });
-      if (destStock) {
-        const newQty = destStock.quantity + qty;
-        const newWac = newQty > 0
-          ? roundHalala(((destStock.quantity * destStock.avgUnitCost) + (qty * unitCost)) / newQty)
-          : unitCost;
-        await tx.warehouseStock.update({
-          where: { id: destStock.id },
-          data: {
-            quantity: newQty,
-            avgUnitCost: newWac,
-            ...(allocForSo > 0 ? { reservedQuantity: { increment: allocForSo } } : {}),
-            ...(batchNumber ? { batchNumber } : {}),
-            ...(serialNumber ? { serialNumber } : {}),
-          },
-        });
-      } else {
-        await tx.warehouseStock.create({
-          data: {
-            warehouseId: toWarehouseId,
-            materialId,
-            quantity: qty,
-            reservedQuantity: allocForSo,
-            avgUnitCost: unitCost,
-            batchNumber: batchNumber || null,
-            serialNumber: serialNumber || null,
-          },
-        });
-      }
-
-      const created = await tx.stockTransfer.create({
-        data: {
-          code: transferCode,
-          salesOrderId: linkedSo?.id || null,
+    const outcome = await withIdempotency(
+      "inventory:transfer-dispatch",
+      req,
+      async (tx) => {
+        const transferCode = await generateCode("StockTransfer", "materials", undefined, tx);
+        const created = await dispatchStockTransferTx(tx, {
+          transferCode,
           materialId,
           fromWarehouseId,
           toWarehouseId,
-          quantity: qty,
-          batchNumber: batchNumber || null,
-          serialNumber: serialNumber || null,
-          status: "COMPLETED",
-          notes: notes || (linkedSo ? `Transfer for Sales Order ${linkedSo.code}` : null),
-          createdBy: user?.email || role,
-        },
-        include: { material: true, fromWarehouse: true, toWarehouse: true },
-      });
+          quantity,
+          batchNumber,
+          serialNumber,
+          notes,
+          salesOrderId,
+          salesOrderItemId,
+          actor: user,
+          role,
+        });
+        return idempotentResult(201, created);
+      },
+      { defaultStatus: 201, required: false, res }
+    );
 
-      if (linkedSo) {
-        await recomputeSalesOrderProcurementStatus(linkedSo.id, tx);
-      }
-
-      await tx.materialMovement.createMany({
-        data: [
-          {
-            code: `MOV-TOUT-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 900 + 100)}`,
-            materialId,
-            warehouseId: fromWarehouseId,
-            type: "TRANSFER_OUT",
-            quantity: qty,
-            unitCost,
-            batchNumber: batchNumber || null,
-            serialNumber: serialNumber || null,
-            reference: transferCode,
-            notes: `Transfer out to ${created.toWarehouse.code}`,
-            createdBy: user?.email || role,
-          },
-          {
-            code: `MOV-TIN-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 900 + 100)}`,
-            materialId,
-            warehouseId: toWarehouseId,
-            type: "TRANSFER_IN",
-            quantity: qty,
-            unitCost,
-            batchNumber: batchNumber || null,
-            serialNumber: serialNumber || null,
-            reference: transferCode,
-            notes: `Transfer in from ${created.fromWarehouse.code}`,
-            createdBy: user?.email || role,
-          },
-        ],
-      });
-
-      await logAudit("CREATE", "StockTransfer", created.id, `Transferred ${qty} ${material.unit} of ${material.code} from ${created.fromWarehouse.code} to ${created.toWarehouse.code}`, user || role, tx);
-      return created;
-    });
-
-    res.status(201).json(maskEntity(transfer, role));
+    res.status(outcome.statusCode).json(maskEntity(outcome.body, role));
   } catch (e: any) {
-    sendRouteError(res, req, e, e?.httpStatus, "Failed to execute stock transfer", () => ({ error: e.message || "Failed to execute stock transfer" }));
+    sendRouteError(
+      res,
+      req,
+      e,
+      e?.statusCode || e?.httpStatus,
+      "Failed to dispatch stock transfer",
+      () => ({ error: e.message || "Failed to dispatch stock transfer", ...(e.code ? { code: e.code } : {}) })
+    );
+  }
+});
+
+router.post("/transfers/:id/receive", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "materials", "edit")) {
+      return res.status(403).json({ error: "Access denied: inventory edit permission required to receive stock transfers." });
+    }
+
+    const parsedBody = validateStrictBody(StockTransferReceiveSchema, req, res);
+    if (!parsedBody) return;
+
+    const outcome = await withIdempotency(
+      "inventory:transfer-receive",
+      req,
+      async (tx) => {
+        const received = await receiveStockTransferTx(tx, {
+          transferId: req.params.id,
+          receivedQuantity: parsedBody.receivedQuantity,
+          lines: parsedBody.lines?.map((l) => ({
+            materialId: l.materialId,
+            receivedQuantity: Number(l.receivedQuantity),
+          })),
+          notes: parsedBody.notes,
+          actor: user,
+          role,
+        });
+        return idempotentResult(200, received);
+      },
+      { defaultStatus: 200, required: true, res }
+    );
+
+    res.status(outcome.statusCode).json(maskEntity(outcome.body, role));
+  } catch (e: any) {
+    sendRouteError(
+      res,
+      req,
+      e,
+      e?.statusCode || e?.httpStatus,
+      "Failed to receive stock transfer",
+      () => ({
+        error: e.message || "Failed to receive stock transfer",
+        ...(e.code ? { code: e.code } : {}),
+        ...(e.expectedQuantity !== undefined ? { expectedQuantity: e.expectedQuantity } : {}),
+        ...(e.receivedQuantity !== undefined ? { receivedQuantity: e.receivedQuantity } : {}),
+      })
+    );
+  }
+});
+
+router.post("/transfers/:id/cancel", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "materials", "edit")) {
+      return res.status(403).json({ error: "Access denied: inventory edit permission required to cancel stock transfers." });
+    }
+
+    const parsedBody = validateStrictBody(StockTransferCancelSchema, req, res);
+    if (!parsedBody) return;
+
+    const outcome = await withIdempotency(
+      "inventory:transfer-cancel",
+      req,
+      async (tx) => {
+        const cancelled = await cancelStockTransferTx(tx, {
+          transferId: req.params.id,
+          reason: parsedBody.reason,
+          actor: user,
+          role,
+        });
+        return idempotentResult(200, cancelled);
+      },
+      { defaultStatus: 200, required: true, res }
+    );
+
+    res.status(outcome.statusCode).json(maskEntity(outcome.body, role));
+  } catch (e: any) {
+    sendRouteError(
+      res,
+      req,
+      e,
+      e?.statusCode || e?.httpStatus,
+      "Failed to cancel stock transfer",
+      () => ({ error: e.message || "Failed to cancel stock transfer", ...(e.code ? { code: e.code } : {}) })
+    );
+  }
+});
+
+router.post("/transfers/:id/resolve-discrepancy", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+
+    const parsedBody = validateStrictBody(StockTransferDiscrepancyResolveSchema, req, res);
+    if (!parsedBody) return;
+
+    if (parsedBody.resolution === "WRITE_OFF") {
+      if (!hasPermission(role, "finance", "approve")) {
+        return res.status(403).json({
+          error: "Access denied: Finance approval permission is required to write off an in-transit transfer discrepancy.",
+          code: "FINANCE_APPROVAL_REQUIRED",
+        });
+      }
+    } else {
+      if (!hasPermission(role, "materials", "edit") && !hasPermission(role, "finance", "approve")) {
+        return res.status(403).json({
+          error: "Access denied: inventory edit or finance approval permission required to re-dispatch transfer discrepancy.",
+        });
+      }
+    }
+
+    const outcome = await withIdempotency(
+      "inventory:transfer-discrepancy",
+      req,
+      async (tx) => {
+        const resolved = await resolveTransferDiscrepancyTx(tx, {
+          transferId: req.params.id,
+          resolution: parsedBody.resolution,
+          reason: parsedBody.reason,
+          actor: user,
+          role,
+        });
+        return idempotentResult(200, resolved);
+      },
+      { defaultStatus: 200, required: true, res }
+    );
+
+    res.status(outcome.statusCode).json(maskEntity(outcome.body, role));
+  } catch (e: any) {
+    sendRouteError(
+      res,
+      req,
+      e,
+      e?.statusCode || e?.httpStatus,
+      "Failed to resolve transfer discrepancy",
+      () => ({ error: e.message || "Failed to resolve transfer discrepancy", ...(e.code ? { code: e.code } : {}) })
+    );
   }
 });
 

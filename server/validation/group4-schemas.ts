@@ -303,6 +303,46 @@ export const StockTransferCreateSchema = z
     serialNumber: optionalStr(120),
     notes: optionalStr(1000),
     salesOrderId: optionalStr(100),
+    salesOrderItemId: optionalStr(100),
+  })
+  .strict();
+
+export const StockTransferReceiveSchema = z
+  .object({
+    receivedQuantity: finiteNumber({ positive: true, max: MAX_QUANTITY }).optional(),
+    lines: z
+      .array(
+        z
+          .object({
+            materialId: optionalStr(100),
+            receivedQuantity: finiteNumber({ positive: true, max: MAX_QUANTITY }),
+          })
+          .strict()
+      )
+      .min(1, "At least one received line is required")
+      .max(50)
+      .optional(),
+    notes: optionalStr(1000),
+  })
+  .strict()
+  .refine(
+    (data) => data.receivedQuantity !== undefined || (Array.isArray(data.lines) && data.lines.length > 0),
+    { message: "Either receivedQuantity or lines[{ receivedQuantity }] must be provided." }
+  );
+
+export const StockTransferCancelSchema = z
+  .object({
+    reason: optionalStr(500),
+  })
+  .strict();
+
+export const StockTransferDiscrepancyResolveSchema = z
+  .object({
+    resolution: upperEnum(["WRITE_OFF", "REDISPATCH"] as const),
+    reason: requiredStr(500, "reason").refine(
+      (v) => v.trim().length >= 5,
+      "Reason must be at least 5 characters."
+    ),
   })
   .strict();
 

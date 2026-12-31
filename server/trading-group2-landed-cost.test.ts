@@ -1568,4 +1568,292 @@ describe("Trading Workflow Group 2: Landed Cost in WAC, Charge Allocation & Late
     );
     expect(grandTotalAllocated).toBe(100);
   });
+
+  it("8. Review fix: link-bill full 2x2x2 matrix (PO & GRN x accrued & invoiced x bill-first vs link-first) never doubles AP 2010, VAT 1050, or cost and clears 2025 to 0", async () => {
+    const getCreditMinusDebit = async (accountCode: string, jeIds: string[]) => {
+      if (!jeIds.length) return 0;
+      const agg = await prisma.journalEntryLine.aggregate({
+        where: {
+          account: { code: accountCode },
+          journalEntryId: { in: jeIds },
+          journalEntry: { status: "POSTED" },
+        },
+        _sum: { credit: true, debit: true },
+      });
+      return roundHalala(Number(agg._sum.credit || 0) - Number(agg._sum.debit || 0));
+    };
+
+    const getDebitMinusCredit = async (accountCode: string, jeIds: string[]) => {
+      if (!jeIds.length) return 0;
+      const agg = await prisma.journalEntryLine.aggregate({
+        where: {
+          account: { code: accountCode },
+          journalEntryId: { in: jeIds },
+          journalEntry: { status: "POSTED" },
+        },
+        _sum: { credit: true, debit: true },
+      });
+      return roundHalala(Number(agg._sum.debit || 0) - Number(agg._sum.credit || 0));
+    };
+
+    const matM8 = await prisma.material.create({
+      data: {
+        code: `MAT-M8-${suffix}`,
+        name: `Matrix Settlement Valve ${suffix}`,
+        unit: "PCS",
+        weightKg: 2,
+        quantity: 0,
+        unitCost: 0,
+        sellingPrice: 300,
+        status: "ACTIVE",
+      },
+    });
+    createdMaterialIds.push(matM8.id);
+
+    const combinations: Array<{
+      chargeKind: "po" | "grn";
+      invoiced: boolean;
+      order: "link-then-bill" | "bill-then-link";
+    }> = [
+      { chargeKind: "po", invoiced: false, order: "link-then-bill" },
+      { chargeKind: "po", invoiced: false, order: "bill-then-link" },
+      { chargeKind: "po", invoiced: true, order: "link-then-bill" },
+      { chargeKind: "po", invoiced: true, order: "bill-then-link" },
+      { chargeKind: "grn", invoiced: false, order: "link-then-bill" },
+      { chargeKind: "grn", invoiced: false, order: "bill-then-link" },
+      { chargeKind: "grn", invoiced: true, order: "link-then-bill" },
+      { chargeKind: "grn", invoiced: true, order: "bill-then-link" },
+    ];
+
+    for (let idx = 0; idx < combinations.length; idx++) {
+      const { chargeKind, invoiced, order } = combinations[idx];
+      const tag = `M8-${idx}-${chargeKind}-${invoiced ? "inv" : "acc"}-${order}-${suffix}`;
+      const jeIds: string[] = [];
+
+      // Create & approve a fresh PO for 10 units @ SAR 100 = SAR 1,000
+      const poRes = await api(
+        "POST",
+        "/api/procurement/pos",
+        {
+          supplierName: vendor.name,
+          vendorId: vendor.id,
+          deliveryMode: "WAREHOUSE_STOCK",
+          items: [{ description: `${matM8.name} ${tag}`, materialId: matM8.id, quantity: 10, unitPrice: 100, weightKg: 2 }],
+        },
+        procOfficerAuth
+      );
+      expect(poRes.status).toBe(201);
+      const po = poRes.data;
+      createdPoIds.push(po.id);
+      await api("PUT", `/api/procurement/pos/${po.id}`, { status: "APPROVED" }, procManagerAuth);
+
+      const chargeExVat = 200;
+      const chargeVat = invoiced ? 30 : 0; // invoiced charges carry 15% VAT on charge; accrued have 0 VAT until bill
+      const billSubtotal = 200;
+      const billVat = 30;
+      const billTotal = 230;
+
+      let chargeId: string;
+      let grnId: string;
+
+      if (chargeKind === "po") {
+        // Add PO charge BEFORE GRN, approve it, then receive GRN
+        const chRes = await api(
+          "POST",
+          `/api/procurement/pos/${po.id}/charges`,
+          {
+            chargeType: "FREIGHT",
+            description: `Freight ${tag}`,
+            amount: chargeExVat,
+            vatAmount: chargeVat,
+            allocationBasis: "VALUE",
+            supplierId: freightVendor.id,
+            ...(invoiced ? { invoiceRef: `INV-${tag}` } : {}),
+          },
+          procOfficerAuth
+        );
+        expect(chRes.status).toBe(201);
+        chargeId = chRes.data.id;
+
+        const appChRes = await api(
+          "POST",
+          `/api/procurement/pos/${po.id}/charges/${chargeId}/approve`,
+          { decision: "APPROVE" },
+          procManagerAuth
+        );
+        expect(appChRes.status).toBe(200);
+
+        const grnRes = await api(
+          "POST",
+          `/api/procurement/pos/${po.id}/grn`,
+          {
+            warehouseId: warehouse.id,
+            items: [{ itemId: po.items[0].id, receivedQuantity: 10 }],
+          },
+          procOfficerAuth
+        );
+        expect(grnRes.status).toBe(201);
+        grnId = grnRes.data.id;
+        createdGrnIds.push(grnId);
+        jeIds.push(grnRes.data.journalEntry.id);
+        createdJvIds.push(grnRes.data.journalEntry.id);
+      } else {
+        // Receive GRN first, then add & approve late GRN charge
+        const grnRes = await api(
+          "POST",
+          `/api/procurement/pos/${po.id}/grn`,
+          {
+            warehouseId: warehouse.id,
+            items: [{ itemId: po.items[0].id, receivedQuantity: 10 }],
+          },
+          procOfficerAuth
+        );
+        expect(grnRes.status).toBe(201);
+        grnId = grnRes.data.id;
+        createdGrnIds.push(grnId);
+        jeIds.push(grnRes.data.journalEntry.id);
+        createdJvIds.push(grnRes.data.journalEntry.id);
+
+        const chRes = await api(
+          "POST",
+          `/api/procurement/grns/${grnId}/charges`,
+          {
+            chargeType: "CUSTOMS",
+            description: `Customs ${tag}`,
+            amount: chargeExVat,
+            vatAmount: chargeVat,
+            allocationBasis: "VALUE",
+            supplierId: freightVendor.id,
+            ...(invoiced ? { invoiceRef: `INV-${tag}` } : {}),
+          },
+          procOfficerAuth
+        );
+        expect(chRes.status).toBe(201);
+        chargeId = chRes.data.id;
+
+        const appChRes = await api(
+          "POST",
+          `/api/procurement/grns/${grnId}/charges/${chargeId}/approve`,
+          { decision: "APPROVE" },
+          procManagerAuth,
+          { "Idempotency-Key": `app-${tag}` }
+        );
+        expect(appChRes.status).toBe(200);
+        jeIds.push(appChRes.data.journalEntry.id);
+        createdJvIds.push(appChRes.data.journalEntry.id);
+      }
+
+      // First approve a goods VendorBill for the 1,000 goods so GRNI 2020 is cleanly cleared (making the freight bill hit 5010 clearly)
+      const goodsBill = await prisma.vendorBill.create({
+        data: {
+          code: `VBG-${tag}`,
+          vendorBillNo: `GOODS-${tag}`,
+          supplierName: vendor.name,
+          poId: po.id,
+          submittedById: procOfficerUser.id,
+          subtotal: 1000,
+          vatAmount: 150,
+          totalAmount: 1150,
+          status: "DISCREPANCY",
+          matchingStatus: "TOLERANCE_EXCEEDED",
+          billItems: {
+            create: [{ poItemId: po.items[0].id, quantityBilled: 10, unitPrice: 100, totalExVat: 1000 }],
+          },
+        },
+      });
+      createdVendorBillIds.push(goodsBill.id);
+      const goodsBillRes = await api(
+        "POST",
+        `/api/procurement/vendor-bills/${goodsBill.id}/approve-override`,
+        { reason: `Goods bill cleared for ${tag}` },
+        adminAuth
+      );
+      expect(goodsBillRes.status).toBe(200);
+      if (goodsBillRes.data.journalEntry?.id) {
+        createdJvIds.push(goodsBillRes.data.journalEntry.id);
+      }
+
+      // Create the freight/customs carrier VendorBill (subtotal 200 + VAT 30 = total 230) in DISCREPANCY pending finance override
+      const carrierBill = await prisma.vendorBill.create({
+        data: {
+          code: `VB-${tag}`,
+          vendorBillNo: `CARR-${tag}`,
+          supplierName: freightVendor.name,
+          poId: po.id,
+          submittedById: procOfficerUser.id,
+          subtotal: billSubtotal,
+          vatAmount: billVat,
+          totalAmount: billTotal,
+          status: "DISCREPANCY",
+          matchingStatus: "TOLERANCE_EXCEEDED",
+          billItems: {
+            create: [{ poItemId: po.items[0].id, quantityBilled: 2, unitPrice: 100, totalExVat: 200 }],
+          },
+        },
+      });
+      createdVendorBillIds.push(carrierBill.id);
+
+      const postBill = async () => {
+        const res = await api(
+          "POST",
+          `/api/procurement/vendor-bills/${carrierBill.id}/approve-override`,
+          { reason: `Carrier charge bill verified for ${tag}` },
+          adminAuth
+        );
+        expect(res.status, tag).toBe(200);
+        if (res.data.journalEntry?.id) {
+          jeIds.push(res.data.journalEntry.id);
+          createdJvIds.push(res.data.journalEntry.id);
+        }
+        return res;
+      };
+
+      const linkCharge = async () => {
+        const res = await api(
+          "POST",
+          `/api/procurement/charges/${chargeKind}/${chargeId}/link-bill`,
+          { vendorBillId: carrierBill.id },
+          adminAuth,
+          { "Idempotency-Key": `link-${tag}` }
+        );
+        expect(res.status, tag).toBe(200);
+        if (res.data.settlementJournalEntry?.id) {
+          jeIds.push(res.data.settlementJournalEntry.id);
+          createdJvIds.push(res.data.settlementJournalEntry.id);
+          expect(
+            roundHalala(res.data.settlementJournalEntry.totalDebit),
+            `${tag} settlement JE balanced`
+          ).toBe(roundHalala(res.data.settlementJournalEntry.totalCredit));
+        }
+        return res;
+      };
+
+      if (order === "link-then-bill") {
+        const linkRes = await linkCharge();
+        expect(linkRes.data.settlementMode, tag).toBe(
+          invoiced ? "LINK_ONLY_ALREADY_IN_AP" : "ACCRUAL_CLEARED_TO_AP"
+        );
+        await postBill();
+      } else {
+        await postBill();
+        const linkRes = await linkCharge();
+        expect(linkRes.data.settlementMode, tag).toBe(
+          invoiced ? "INVOICED_OFFSET_POSTED_BILL" : "ACCRUAL_OFFSET_POSTED_BILL"
+        );
+        expect(linkRes.data.settlementJournalEntry, `${tag} must post offset JE`).toBeTruthy();
+      }
+
+      // Assert across ALL JEs for this charge+carrierBill lifecycle:
+      // 1. Account 2025 (Accrued Landed Cost) is EXACTLY 0
+      expect(await getCreditMinusDebit("2025", jeIds), `${tag}: 2025 must return to 0`).toBe(0);
+      // 2. Account 2010 (AP) net credit for this carrier charge is EXACTLY 230 (NEVER doubled to 460!)
+      expect(await getCreditMinusDebit("2010", jeIds), `${tag}: AP 2010 must equal 230`).toBe(230);
+      // 3. Account 1050 (Input VAT) net debit is EXACTLY 30 (NEVER doubled to 60!)
+      expect(await getDebitMinusCredit("1050", jeIds), `${tag}: VAT 1050 must equal 30`).toBe(30);
+      // 4. Account 5010 (Direct Cost/Expense) net debit is EXACTLY 0 (charge was capitalized in 1300; bill's 5010 debit was offset/skipped!)
+      expect(await getDebitMinusCredit("5010", jeIds), `${tag}: 5010 must equal 0 (no double-counted cost)`).toBe(0);
+      // 5. Account 1300 (Inventory) received exact goods (1000) + charge (200) = 1200
+      expect(await getDebitMinusCredit("1300", jeIds), `${tag}: Inventory 1300 must equal 1200`).toBe(1200);
+    }
+  }, 60000);
 });

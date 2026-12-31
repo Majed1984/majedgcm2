@@ -326,6 +326,16 @@
       "id": "M65",
       "name": "20270117000000_quote_margin_guard",
       "sha256": "f87aa9ba1110b338d4d201d8f2e119d37cfe6b3b732f98f8b398d080784d2f95"
+    },
+    {
+      "id": "M66",
+      "name": "20270118000000_quote_margin_approval_updated_at_default",
+      "sha256": "e74bf427c0a715d919c6bbe2df4b90f4676a28f4d249f8dcd75ba010edb4b3b5"
+    },
+    {
+      "id": "M67",
+      "name": "20270119000000_two_step_stock_transfers",
+      "sha256": "566978d459b319cda1f80d971dc66ae7030ea818ae6eaa4d4d3af6262b06f5ce"
     }
   ],
   "historicalMigrationCompatibility": {

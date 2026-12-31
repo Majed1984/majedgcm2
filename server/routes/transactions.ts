@@ -218,8 +218,14 @@ router.get("/", async (req, res) => {
 
   try {
     const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const statusFilter =
+      typeof req.query.status === "string" && req.query.status.trim() && req.query.status.trim().toUpperCase() !== "ALL"
+        ? req.query.status.trim()
+        : undefined;
+    const whereClause = statusFilter ? { status: statusFilter } : undefined;
     const [rows, total] = await Promise.all([
       prisma.transactionHeader.findMany({
+        ...(whereClause ? { where: whereClause } : {}),
         include: {
           client: true,
           lineItems: { orderBy: { itemNumber: "asc" } },
@@ -230,7 +236,7 @@ router.get("/", async (req, res) => {
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         ...paginationPrismaArgs(pagination),
       }),
-      prisma.transactionHeader.count(),
+      prisma.transactionHeader.count(whereClause ? { where: whereClause } : undefined),
     ]);
     const { items: transactions } = applyPaginationHeaders(res, rows, pagination.limit, total);
     const enriched = await enrichTransactionsList(transactions);

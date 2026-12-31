@@ -104,6 +104,8 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     "20270115000000_landed_cost_charges_and_grn_items": "b24103ce7a639958720f6b1d7fb6641d905bfc4b9bf61caa8a798bb0fc199cb7",
     "20270116000000_landed_cost_charge_bill_settlement": "447f241640f2601dd783f85f0b7e3131448b86992a288f57836ce33ee20969c7",
     "20270117000000_quote_margin_guard": "f87aa9ba1110b338d4d201d8f2e119d37cfe6b3b732f98f8b398d080784d2f95",
+    "20270118000000_quote_margin_approval_updated_at_default": "e74bf427c0a715d919c6bbe2df4b90f4676a28f4d249f8dcd75ba010edb4b3b5",
+    "20270119000000_two_step_stock_transfers": "566978d459b319cda1f80d971dc66ae7030ea818ae6eaa4d4d3af6262b06f5ce",
   };
 
   it(`1. Tests a fresh PostgreSQL installation applying all ${migrationDirs.length} migrations sequentially`, async () => {
@@ -147,6 +149,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       "warehouse",
       "warehousestock",
       "stocktransfer",
+      "stockintransit",
       "stockadjustment",
       "cyclecount",
       "cyclecountitem",

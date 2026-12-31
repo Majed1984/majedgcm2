@@ -90,6 +90,7 @@ const ENTITY_MODULE_MAP: Record<string, string> = {
   MaterialMovement: "materials",
   Warehouse: "materials",
   StockTransfer: "materials",
+  StockInTransit: "materials",
   StockAdjustment: "materials",
   CycleCount: "materials",
   SalesOrder: "rfqs",

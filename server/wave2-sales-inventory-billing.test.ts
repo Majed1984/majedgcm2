@@ -140,7 +140,7 @@ describe("Phase 1 Wave 2: Sales Orders, Delivery Notes, Multi-Warehouse Inventor
   });
 
   it("1. Executes multi-warehouse transfer, stock adjustment with GL posting, and cycle count reconciliation", async () => {
-    // Transfer 20 units from Main -> Branch
+    // Step 1: Dispatch 20 units from Main -> Branch (In-Transit)
     const trRes = await fetch(`${baseUrl}/inventory/transfers`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: adminAuth },
@@ -153,6 +153,29 @@ describe("Phase 1 Wave 2: Sales Orders, Delivery Notes, Multi-Warehouse Inventor
       }),
     });
     expect(trRes.status).toBe(201);
+    const dispatchedTr = await trRes.json();
+    expect(dispatchedTr.status).toBe("DISPATCHED");
+
+    const srcAfterDispatch = await prisma.warehouseStock.findUnique({
+      where: { warehouseId_materialId: { warehouseId: whMainId, materialId: stdMatId } },
+    });
+    const dstAfterDispatch = await prisma.warehouseStock.findUnique({
+      where: { warehouseId_materialId: { warehouseId: whBranchId, materialId: stdMatId } },
+    });
+    expect(srcAfterDispatch?.quantity).toBe(80);
+    expect(dstAfterDispatch?.quantity ?? 0).toBe(0);
+
+    // Step 2: Receive 20 units at Branch (Admin allowed to receive)
+    const rcvRes = await fetch(`${baseUrl}/inventory/transfers/${dispatchedTr.id}/receive`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: adminAuth,
+        "Idempotency-Key": `wave2-rcv-${dispatchedTr.id}`,
+      },
+      body: JSON.stringify({ receivedQuantity: 20 }),
+    });
+    expect(rcvRes.status).toBe(200);
 
     const srcStock = await prisma.warehouseStock.findUnique({
       where: { warehouseId_materialId: { warehouseId: whMainId, materialId: stdMatId } },

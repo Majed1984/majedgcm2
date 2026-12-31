@@ -1718,6 +1718,7 @@ export async function getSalesOrderFulfillmentChain(salesOrderId: string) {
           material: { select: { id: true, code: true, name: true, unit: true } },
           fromWarehouse: { select: { id: true, code: true, name: true } },
           toWarehouse: { select: { id: true, code: true, name: true } },
+          inTransitItems: true,
         },
         orderBy: { createdAt: "desc" },
       },
@@ -1760,6 +1761,22 @@ export async function getSalesOrderFulfillmentChain(salesOrderId: string) {
       .filter((pi) => pi.po && !["CANCELLED", "REJECTED"].includes(pi.po.status))
       .reduce((sum, pi) => sum + Math.max(0, Number(pi.quantity || 0) - Number(pi.receivedQuantity || 0)), 0);
 
+    const inTransitQty = roundHalala(
+      (order.stockTransfers || [])
+        .filter((tr) => {
+          if (!["DISPATCHED", "IN_TRANSIT_DISCREPANCY"].includes(tr.status)) return false;
+          if (tr.salesOrderItemId) return tr.salesOrderItemId === item.id;
+          return tr.materialId === item.materialId;
+        })
+        .reduce((sum, tr) => {
+          const itemTransit = (tr.inTransitItems || []).reduce(
+            (s, row) => s + Number(row.inTransitQuantity || 0),
+            0
+          );
+          return sum + itemTransit;
+        }, 0)
+    );
+
     const uncoveredShortageQty = roundHalala(
       Math.max(0, item.quantity - item.deliveredQuantity - item.reservedQuantity - openPoQty)
     );
@@ -1801,6 +1818,7 @@ export async function getSalesOrderFulfillmentChain(salesOrderId: string) {
       description: item.description,
       orderedQty: item.quantity,
       reservedQty: item.reservedQuantity,
+      inTransitQty,
       procuredQty: item.procuredQuantity,
       openPoQty: roundHalala(openPoQty),
       deliveredQty: item.deliveredQuantity,

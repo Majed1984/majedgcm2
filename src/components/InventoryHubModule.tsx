@@ -3,7 +3,8 @@ import { Link } from "react-router-dom";
 import axios from "axios";
 import {
   Warehouse as WarehouseIcon, ArrowLeftRight, AlertTriangle,
-  ClipboardCheck, Plus, RefreshCw, Package, DollarSign, ShoppingCart, ExternalLink, Download
+  ClipboardCheck, Plus, RefreshCw, Package, DollarSign, ShoppingCart, ExternalLink, Download,
+  Truck, CheckCircle2, XCircle, RotateCcw
 } from "lucide-react";
 import { exportCsvSafe } from "../lib/csvExport";
 import {
@@ -43,6 +44,10 @@ export default function InventoryHubModule() {
   const [trToWh, setTrToWh] = useState("");
   const [trQty, setTrQty] = useState(1);
   const [trBatch, setTrBatch] = useState("");
+  const [trStatusFilter, setTrStatusFilter] = useState("ALL");
+  const [receiveDrafts, setReceiveDrafts] = useState<Record<string, string>>({});
+  const [discrepancyReasons, setDiscrepancyReasons] = useState<Record<string, string>>({});
+  const [transferActionBusyId, setTransferActionBusyId] = useState<string | null>(null);
 
   // Adjustment Form
   const [adjMaterialId, setAdjMaterialId] = useState("");
@@ -118,24 +123,117 @@ export default function InventoryHubModule() {
     }
   };
 
+  const makeIdemKey = (prefix: string, id: string) =>
+    `${prefix}-${id}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
   const handleCreateTransfer = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     setSuccess(null);
     try {
-      const res = await axios.post("/api/inventory/transfers", {
-        materialId: trMaterialId,
-        fromWarehouseId: trFromWh,
-        toWarehouseId: trToWh,
-        quantity: Number(trQty),
-        batchNumber: trBatch || undefined,
-      });
-      setSuccess(`Transfer ${res.data.code} completed (${res.data.quantity} units moved).`);
+      const res = await axios.post(
+        "/api/inventory/transfers",
+        {
+          materialId: trMaterialId,
+          fromWarehouseId: trFromWh,
+          toWarehouseId: trToWh,
+          quantity: Number(trQty),
+          batchNumber: trBatch || undefined,
+        },
+        { headers: { "Idempotency-Key": makeIdemKey("tr-disp", trMaterialId || "new") } }
+      );
+      const jvCode = res.data?.journalEntry?.code;
+      setSuccess(
+        `Transfer ${res.data.code} DISPATCHED (${res.data.quantity} units moved to In-Transit 1310${jvCode ? ` — ${jvCode}` : ""}). Receive at destination warehouse to add on-hand stock.`
+      );
       setTrQty(1);
       setTrBatch("");
       await loadAll();
     } catch (err: any) {
-      setError(err.response?.data?.error || "Stock transfer failed.");
+      setError(err.response?.data?.error || "Stock transfer dispatch failed.");
+    }
+  };
+
+  const handleReceiveTransfer = async (tr: any) => {
+    setError(null);
+    setSuccess(null);
+    const inTransitQty =
+      Number(tr.inTransitItems?.[0]?.inTransitQuantity ?? tr.quantity ?? 0);
+    const rawQty = receiveDrafts[tr.id] ?? String(inTransitQty);
+    const receivedQty = Number(rawQty);
+    if (!Number.isFinite(receivedQty) || receivedQty <= 0) {
+      setError("Enter a positive received quantity.");
+      return;
+    }
+    setTransferActionBusyId(tr.id);
+    try {
+      const res = await axios.post(
+        `/api/inventory/transfers/${tr.id}/receive`,
+        { lines: [{ materialId: tr.materialId, receivedQuantity: receivedQty }] },
+        { headers: { "Idempotency-Key": makeIdemKey("tr-rcv", tr.id) } }
+      );
+      const jvCode = res.data?.journalEntry?.code;
+      setSuccess(
+        res.data.status === "IN_TRANSIT_DISCREPANCY"
+          ? `Transfer ${res.data.code} partially received (${receivedQty} received, ${res.data.discrepancyQuantity} left in IN_TRANSIT_DISCREPANCY${jvCode ? ` — ${jvCode}` : ""}).`
+          : `Transfer ${res.data.code} received in full at ${tr.toWarehouse?.code} (${receivedQty} units, WAC ${formatSAR(res.data.newDestinationWac)}${jvCode ? ` — ${jvCode}` : ""}).`
+      );
+      await loadAll();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to receive stock transfer.");
+    } finally {
+      setTransferActionBusyId(null);
+    }
+  };
+
+  const handleCancelTransfer = async (tr: any) => {
+    setError(null);
+    setSuccess(null);
+    setTransferActionBusyId(tr.id);
+    try {
+      const res = await axios.post(
+        `/api/inventory/transfers/${tr.id}/cancel`,
+        { reason: "Cancelled prior to destination receipt" },
+        { headers: { "Idempotency-Key": makeIdemKey("tr-can", tr.id) } }
+      );
+      const jvCode = res.data?.journalEntry?.code;
+      setSuccess(
+        `Transfer ${res.data.code} cancelled — ${tr.quantity} units restored to ${tr.fromWarehouse?.code}${jvCode ? ` (${jvCode})` : ""}.`
+      );
+      await loadAll();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to cancel stock transfer.");
+    } finally {
+      setTransferActionBusyId(null);
+    }
+  };
+
+  const handleResolveDiscrepancy = async (tr: any, resolution: "WRITE_OFF" | "REDISPATCH") => {
+    setError(null);
+    setSuccess(null);
+    const reason = (discrepancyReasons[tr.id] || "").trim();
+    if (reason.length < 5) {
+      setError("Please enter a resolution reason (at least 5 characters) before resolving the discrepancy.");
+      return;
+    }
+    setTransferActionBusyId(tr.id);
+    try {
+      const res = await axios.post(
+        `/api/inventory/transfers/${tr.id}/resolve-discrepancy`,
+        { resolution, reason },
+        { headers: { "Idempotency-Key": makeIdemKey("tr-disc", tr.id) } }
+      );
+      const jvCode = res.data?.journalEntry?.code;
+      setSuccess(
+        resolution === "WRITE_OFF"
+          ? `Discrepancy on ${res.data.code} written off to COGS 5010${jvCode ? ` (${jvCode})` : ""}.`
+          : `Remaining units on ${res.data.code} re-dispatched back to DISPATCHED for destination receipt.`
+      );
+      await loadAll();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to resolve transfer discrepancy.");
+    } finally {
+      setTransferActionBusyId(null);
     }
   };
 
@@ -261,7 +359,17 @@ export default function InventoryHubModule() {
       {!readError && !loading && <SummaryCardGrid>
         <SummaryCard title="Active Warehouses" value={warehouses.length} icon={WarehouseIcon} color="blue" />
         <SummaryCard title="Unified Item SKUs" value={summary.totalSkus ?? items.length} icon={Package} color="purple" />
-        <SummaryCard title="WAC Stock Valuation" value={formatSAR(summary.totalValuation || 0)} icon={DollarSign} color="green" />
+        <SummaryCard
+          title="WAC Stock Valuation"
+          value={formatSAR(summary.totalValuation || 0)}
+          subtitle={
+            Number(summary.totalInTransitValuation || 0) > 0
+              ? `Includes ${formatSAR(summary.totalInTransitValuation)} in transit (1310)`
+              : undefined
+          }
+          icon={DollarSign}
+          color="green"
+        />
         <SummaryCard title="Low Stock Alerts" value={summary.lowStockCount ?? 0} icon={AlertTriangle} color="amber" />
       </SummaryCardGrid>}
       {!loading && !readError && exceptions.length>0 && <details className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
@@ -387,6 +495,7 @@ export default function InventoryHubModule() {
                     <th className="p-3.5">SKU</th>
                     <th className="p-3.5">Item</th>
                     <th className="p-3.5 text-right">On Hand</th>
+                    <th className="p-3.5 text-right">In Transit</th>
                     <th className="p-3.5 text-right">Reserved</th>
                     <th className="p-3.5 text-right">Available</th>
                     <th className="p-3.5 text-right">WAC Unit Cost</th>
@@ -405,6 +514,9 @@ export default function InventoryHubModule() {
                         {it.isLowStock && <span className="ml-2 text-[11px] font-bold bg-rose-50 text-rose-700 px-1.5 py-0.5 rounded border border-rose-200">Low Stock</span>}
                       </td>
                       <td className="p-3.5 text-right">{it.onHandQty} {it.unit}</td>
+                      <td className="p-3.5 text-right text-indigo-700">
+                        {Number(it.inTransitQty || 0) > 0 ? `${it.inTransitQty} ${it.unit}` : "—"}
+                      </td>
                       <td className="p-3.5 text-right text-amber-700">{it.reservedQty}</td>
                       <td className="p-3.5 text-right font-bold text-emerald-700">{it.availableQty}</td>
                       <td className="p-3.5 text-right">{formatSAR(it.wacUnitCost)}</td>
@@ -467,12 +579,26 @@ export default function InventoryHubModule() {
               <label className="block text-[11px] font-bold text-slate-600 mb-1">Qty *</label>
               <input type="number" min="0.01" step="any" required value={trQty} onChange={(e) => setTrQty(Number(e.target.value))} className="w-full px-3 py-2 border border-brand-border rounded-lg text-xs font-mono" />
             </div>
-            <ActionButton variant="primary" type="submit">Transfer Stock</ActionButton>
+            <ActionButton variant="primary" icon={Truck} type="submit">Dispatch Transfer</ActionButton>
           </form>
 
           <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
-            <div className="px-4 py-3 border-b border-brand-border flex items-center justify-between bg-slate-50/50">
-              <span className="text-xs font-bold text-slate-700">Warehouse Transfers Ledger ({transfers.length})</span>
+            <div className="px-4 py-3 border-b border-brand-border flex flex-wrap items-center justify-between gap-2 bg-slate-50/50">
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-bold text-slate-700">Warehouse Transfers Ledger ({transfers.length})</span>
+                <select
+                  value={trStatusFilter}
+                  onChange={(e) => setTrStatusFilter(e.target.value)}
+                  className="px-2.5 py-1 border border-brand-border rounded-lg text-xs bg-white font-medium"
+                >
+                  <option value="ALL">All Statuses</option>
+                  <option value="DISPATCHED">Dispatched (In Transit)</option>
+                  <option value="IN_TRANSIT_DISCREPANCY">In-Transit Discrepancy</option>
+                  <option value="RECEIVED">Received</option>
+                  <option value="COMPLETED">Completed (Legacy)</option>
+                  <option value="CANCELLED">Cancelled</option>
+                </select>
+              </div>
               <ActionButton
                 variant="outline"
                 size="sm"
@@ -480,14 +606,18 @@ export default function InventoryHubModule() {
                 onClick={() => {
                   exportCsvSafe(
                     `GCM_Warehouse_Transfers_${new Date().toISOString().slice(0, 10)}.csv`,
-                    ["Transfer #", "Item Code", "Item Name", "From Warehouse", "To Warehouse", "Quantity", "Date"],
+                    ["Transfer #", "Status", "Item Code", "Item Name", "From Warehouse", "To Warehouse", "Dispatched", "Received", "In Transit", "Unit Cost", "Date"],
                     transfers.map((tr) => [
                       tr.code || "",
+                      tr.status || "",
                       tr.material?.code || "",
                       tr.material?.name || "",
                       tr.fromWarehouse?.code || "",
                       tr.toWarehouse?.code || "",
                       tr.quantity ?? 0,
+                      tr.receivedQuantity ?? 0,
+                      tr.inTransitItems?.[0]?.inTransitQuantity ?? 0,
+                      typeof tr.unitCost === "string" ? tr.unitCost : Number(tr.unitCost || 0).toFixed(2),
                       formatSafe(tr.createdAt, "yyyy-MM-dd HH:mm"),
                     ])
                   );
@@ -501,23 +631,108 @@ export default function InventoryHubModule() {
               <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
                 <tr>
                   <th className="p-3.5">Transfer #</th>
+                  <th className="p-3.5">Status</th>
                   <th className="p-3.5">Item</th>
                   <th className="p-3.5">From → To</th>
-                  <th className="p-3.5 text-right">Quantity</th>
+                  <th className="p-3.5 text-right">Dispatched / Recv</th>
+                  <th className="p-3.5 text-right">In Transit</th>
                   <th className="p-3.5">Date</th>
+                  <th className="p-3.5 text-right">Two-Step Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {transfers.map((tr) => (
-                  <tr key={tr.id}>
-                    <td className="p-3.5 font-mono font-bold text-brand-purple">{tr.code}</td>
-                    <td className="p-3.5 font-bold">{tr.material?.code} — {tr.material?.name}</td>
-                    <td className="p-3.5 font-mono">{tr.fromWarehouse?.code} → {tr.toWarehouse?.code}</td>
-                    <td className="p-3.5 text-right font-mono font-bold">{tr.quantity}</td>
-                    <td className="p-3.5 font-mono text-slate-500">{formatSafe(tr.createdAt, "yyyy-MM-dd HH:mm")}</td>
-                  </tr>
-                ))}
-                {transfers.length === 0 && <tr><td colSpan={5} className="p-6 text-center text-slate-400">No inter-warehouse transfers recorded yet.</td></tr>}
+                {transfers
+                  .filter((tr) => trStatusFilter === "ALL" || tr.status === trStatusFilter)
+                  .map((tr) => {
+                    const remainingInTransit = Number(tr.inTransitItems?.[0]?.inTransitQuantity ?? 0);
+                    const draftVal = receiveDrafts[tr.id] ?? String(remainingInTransit || tr.quantity);
+                    const busy = transferActionBusyId === tr.id;
+                    return (
+                      <tr key={tr.id}>
+                        <td className="p-3.5 font-mono font-bold text-brand-purple">
+                          <div>{tr.code}</div>
+                          {tr.salesOrder?.code && (
+                            <div className="text-[10px] text-slate-500 font-normal">SO: {tr.salesOrder.code}</div>
+                          )}
+                        </td>
+                        <td className="p-3.5"><StatusBadge status={tr.status} /></td>
+                        <td className="p-3.5 font-bold">{tr.material?.code} — {tr.material?.name}</td>
+                        <td className="p-3.5 font-mono">{tr.fromWarehouse?.code} → {tr.toWarehouse?.code}</td>
+                        <td className="p-3.5 text-right font-mono font-bold">
+                          {tr.quantity} / {tr.status === "COMPLETED" ? tr.quantity : (tr.receivedQuantity ?? 0)}
+                        </td>
+                        <td className="p-3.5 text-right font-mono text-indigo-700 font-semibold">
+                          {remainingInTransit > 0 ? remainingInTransit : "0"}
+                        </td>
+                        <td className="p-3.5 font-mono text-slate-500">{formatSafe(tr.createdAt, "yyyy-MM-dd HH:mm")}</td>
+                        <td className="p-3.5 text-right">
+                          {tr.status === "DISPATCHED" && (
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <input
+                                type="number"
+                                min="0.01"
+                                max={remainingInTransit || tr.quantity}
+                                step="any"
+                                value={draftVal}
+                                onChange={(e) => setReceiveDrafts((prev) => ({ ...prev, [tr.id]: e.target.value }))}
+                                className="w-20 px-2 py-1 border border-brand-border rounded text-xs font-mono text-right"
+                                aria-label={`Received quantity for ${tr.code}`}
+                              />
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleReceiveTransfer(tr)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                              >
+                                <CheckCircle2 size={12} /> Receive
+                              </button>
+                              {Number(tr.receivedQuantity || 0) === 0 && (
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleCancelTransfer(tr)}
+                                  className="inline-flex items-center gap-1 px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                                >
+                                  <XCircle size={12} /> Cancel
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          {tr.status === "IN_TRANSIT_DISCREPANCY" && (
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <input
+                                type="text"
+                                placeholder="Resolution reason..."
+                                value={discrepancyReasons[tr.id] || ""}
+                                onChange={(e) => setDiscrepancyReasons((prev) => ({ ...prev, [tr.id]: e.target.value }))}
+                                className="w-36 px-2 py-1 border border-amber-300 rounded text-xs"
+                              />
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleResolveDiscrepancy(tr, "REDISPATCH")}
+                                className="inline-flex items-center gap-1 px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                              >
+                                <RotateCcw size={12} /> Re-dispatch
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleResolveDiscrepancy(tr, "WRITE_OFF")}
+                                className="inline-flex items-center gap-1 px-2 py-1 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                              >
+                                Write Off
+                              </button>
+                            </div>
+                          )}
+                          {!["DISPATCHED", "IN_TRANSIT_DISCREPANCY"].includes(tr.status) && (
+                            <span className="text-[11px] text-slate-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                {transfers.length === 0 && <tr><td colSpan={8} className="p-6 text-center text-slate-400">No inter-warehouse transfers recorded yet.</td></tr>}
               </tbody>
             </table>
             </div>

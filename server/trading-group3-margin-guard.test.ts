@@ -660,4 +660,114 @@ describe("Trading Workflow Group 3 — Quote Margin Guard", () => {
     expect(lowRes.data.marginEvaluation.lines[0].requiredMinMarginPct).toBe(2);
     expect(lowRes.data.marginEvaluation.lines[0].minMarginSource).toBe("MATERIAL");
   });
+
+  it("6. Review fix: editing a line after approval voids it, non-rfqs:approve user is blocked, Idempotency-Key replay returns stored result with 1 row, and NEEDS_MARGIN_APPROVAL shows in list and status filter", async () => {
+    const ts = Date.now();
+    // Create a below-margin quote and submit -> NEEDS_MARGIN_APPROVAL
+    const qt = await createQuote(`REV6-${ts}`, [
+      {
+        materialId: stdMaterial.id,
+        description: "Review Test Valve",
+        quantity: 10,
+        unitCostSnapshot: 100,
+        costPricePerUnitExVat: 100,
+        sellingPricePerUnitExVat: 102, // 1.96% < 5%
+      },
+    ]);
+
+    const subRes = await api("POST", `/api/transactions/${qt.id}/workflow`, creatorAdminToken, {
+      action: "SUBMIT",
+    });
+    expect(subRes.status).toBe(409);
+    expect(subRes.data.status).toBe("NEEDS_MARGIN_APPROVAL");
+
+    // 1. Verify NEEDS_MARGIN_APPROVAL shows in unfiltered list AND matches ?status=NEEDS_MARGIN_APPROVAL filter
+    const listAll = await api("GET", "/api/transactions?limit=500", creatorAdminToken);
+    expect(listAll.status).toBe(200);
+    const inAll = (listAll.data as any[]).find((row: any) => row.id === qt.id);
+    expect(inAll).toBeTruthy();
+    expect(inAll.status).toBe("NEEDS_MARGIN_APPROVAL");
+
+    const listFiltered = await api(
+      "GET",
+      "/api/transactions?status=NEEDS_MARGIN_APPROVAL&limit=500",
+      creatorAdminToken
+    );
+    expect(listFiltered.status).toBe(200);
+    expect((listFiltered.data as any[]).some((row: any) => row.id === qt.id)).toBe(true);
+    expect((listFiltered.data as any[]).every((row: any) => row.status === "NEEDS_MARGIN_APPROVAL")).toBe(true);
+
+    // 2. User without rfqs:approve (Salesperson) cannot approve margin -> 403 and 0 approval rows
+    const kNoPerm = `g3-rev6-noperm-${ts}`;
+    createdIdemKeys.push(kNoPerm);
+    const noPermRes = await api(
+      "POST",
+      `/api/transactions/${qt.id}/approve-margin`,
+      salespersonToken,
+      { reason: "Salesperson attempting unauthorized margin override approval." },
+      { "Idempotency-Key": kNoPerm }
+    );
+    expect(noPermRes.status).toBe(403);
+    expect(await prisma.quoteMarginApproval.count({ where: { transactionId: qt.id } })).toBe(0);
+
+    // 3. Independent approver approves margin; replaying exact same Idempotency-Key returns exact stored result & creates no second row
+    const kReplay = `g3-rev6-replay-${ts}`;
+    createdIdemKeys.push(kReplay);
+    const approvalReason = "Approved 1.96% introductory margin for strategic industrial client.";
+    const firstAppr = await api(
+      "POST",
+      `/api/transactions/${qt.id}/approve-margin`,
+      approverManagerToken,
+      { reason: approvalReason },
+      { "Idempotency-Key": kReplay }
+    );
+    expect(firstAppr.status).toBe(200);
+    expect(firstAppr.data.status).toBe("Pending Approval");
+    const firstApprovalId = firstAppr.data.approval.id;
+
+    const replayAppr = await api(
+      "POST",
+      `/api/transactions/${qt.id}/approve-margin`,
+      approverManagerToken,
+      { reason: approvalReason },
+      { "Idempotency-Key": kReplay }
+    );
+    expect(replayAppr.status).toBe(200);
+    expect(replayAppr.data.approval.id).toBe(firstApprovalId);
+    expect(replayAppr.data.status).toBe(firstAppr.data.status);
+    expect(replayAppr.data.approval.reason).toBe(approvalReason);
+    expect(await prisma.quoteMarginApproval.count({ where: { transactionId: qt.id } })).toBe(1);
+
+    // 4. Editing a line item after approval voids the active QuoteMarginApproval and returns quote to NEEDS_MARGIN_APPROVAL
+    const linesBefore = await prisma.transactionLineItem.findMany({ where: { transactionId: qt.id } });
+    expect(linesBefore).toHaveLength(1);
+    const lineId = linesBefore[0].id;
+
+    const editRes = await api(
+      "PUT",
+      `/api/transactions/${qt.id}/line-items/${lineId}`,
+      creatorAdminToken,
+      { sellingPricePerUnitExVat: 101 } // still below 5% minimum (0.99% margin)
+    );
+    expect(editRes.status).toBe(200);
+
+    const approvalAfterEdit = await prisma.quoteMarginApproval.findUniqueOrThrow({
+      where: { id: firstApprovalId },
+    });
+    expect(approvalAfterEdit.status).toBe("VOIDED");
+    expect(approvalAfterEdit.voidedAt).not.toBeNull();
+    expect(approvalAfterEdit.voidReason).toContain("BoQ line item updated");
+
+    const quoteAfterEdit = await prisma.transactionHeader.findUniqueOrThrow({ where: { id: qt.id } });
+    expect(quoteAfterEdit.status).toBe("NEEDS_MARGIN_APPROVAL");
+
+    // Re-appears in ?status=NEEDS_MARGIN_APPROVAL filter after line edit
+    const listFilteredAgain = await api(
+      "GET",
+      "/api/transactions?status=NEEDS_MARGIN_APPROVAL&limit=500",
+      creatorAdminToken
+    );
+    expect(listFilteredAgain.status).toBe(200);
+    expect((listFilteredAgain.data as any[]).some((row: any) => row.id === qt.id)).toBe(true);
+  });
 });
