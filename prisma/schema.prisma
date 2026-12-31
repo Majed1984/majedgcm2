@@ -1019,63 +1019,75 @@ model GrnItem {
 }
 
 model PurchaseOrderCharge {
-  id                 String    @id @default(uuid())
-  purchaseOrderId    String
-  chargeType         String    // FREIGHT, CUSTOMS, INSURANCE, HANDLING, OTHER
-  description        String?
-  amount             Float
-  vatAmount          Float     @default(0)
-  allocationBasis    String    @default("VALUE") // VALUE, QUANTITY, WEIGHT
-  supplierId         String?
-  invoiceRef         String?
-  status             String    @default("PENDING_APPROVAL") // PENDING_APPROVAL, APPROVED, REJECTED, APPLIED
-  allocatedAmount    Float     @default(0)
-  allocatedVatAmount Float     @default(0)
-  createdById        String
-  approvedById       String?
-  approvedAt         DateTime?
-  journalEntryId     String?
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @default(now()) @updatedAt
+  id                       String    @id @default(uuid())
+  purchaseOrderId          String
+  chargeType               String    // FREIGHT, CUSTOMS, INSURANCE, HANDLING, OTHER
+  description              String?
+  amount                   Float
+  vatAmount                Float     @default(0)
+  allocationBasis          String    @default("VALUE") // VALUE, QUANTITY, WEIGHT
+  supplierId               String?
+  invoiceRef               String?
+  status                   String    @default("PENDING_APPROVAL") // PENDING_APPROVAL, APPROVED, REJECTED, APPLIED
+  allocatedAmount          Float     @default(0)
+  allocatedVatAmount       Float     @default(0)
+  createdById              String
+  approvedById             String?
+  approvedAt               DateTime?
+  journalEntryId           String?
+  vendorBillId             String?
+  settledAt                DateTime?
+  settledById              String?
+  settlementJournalEntryId String?
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @default(now()) @updatedAt
 
   purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
   supplier      Client?       @relation("PoChargeSupplier", fields: [supplierId], references: [id], onDelete: SetNull)
+  vendorBill    VendorBill?   @relation(fields: [vendorBillId], references: [id], onDelete: SetNull)
 
   @@index([purchaseOrderId])
   @@index([supplierId])
   @@index([status])
+  @@index([vendorBillId])
 }
 
 model GrnCharge {
-  id                 String    @id @default(uuid())
-  grnId              String
-  purchaseOrderId    String
-  chargeType         String    // FREIGHT, CUSTOMS, INSURANCE, HANDLING, OTHER
-  description        String?
-  amount             Float
-  vatAmount          Float     @default(0)
-  allocationBasis    String    @default("VALUE") // VALUE, QUANTITY, WEIGHT
-  supplierId         String?
-  invoiceRef         String?
-  status             String    @default("PENDING_APPROVAL") // PENDING_APPROVAL, APPROVED, REJECTED, APPLIED
-  isLateAdjustment   Boolean   @default(false)
-  capitalizedAmount  Float     @default(0)
-  expensedCogsAmount Float     @default(0)
-  createdById        String
-  approvedById       String?
-  approvedAt         DateTime?
-  journalEntryId     String?
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @default(now()) @updatedAt
+  id                       String    @id @default(uuid())
+  grnId                    String
+  purchaseOrderId          String
+  chargeType               String    // FREIGHT, CUSTOMS, INSURANCE, HANDLING, OTHER
+  description              String?
+  amount                   Float
+  vatAmount                Float     @default(0)
+  allocationBasis          String    @default("VALUE") // VALUE, QUANTITY, WEIGHT
+  supplierId               String?
+  invoiceRef               String?
+  status                   String    @default("PENDING_APPROVAL") // PENDING_APPROVAL, APPROVED, REJECTED, APPLIED
+  isLateAdjustment         Boolean   @default(false)
+  capitalizedAmount        Float     @default(0)
+  expensedCogsAmount       Float     @default(0)
+  createdById              String
+  approvedById             String?
+  approvedAt               DateTime?
+  journalEntryId           String?
+  vendorBillId             String?
+  settledAt                DateTime?
+  settledById              String?
+  settlementJournalEntryId String?
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @default(now()) @updatedAt
 
   grn           Grn           @relation(fields: [grnId], references: [id], onDelete: Restrict)
   purchaseOrder PurchaseOrder @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
   supplier      Client?       @relation("GrnChargeSupplier", fields: [supplierId], references: [id], onDelete: SetNull)
+  vendorBill    VendorBill?   @relation(fields: [vendorBillId], references: [id], onDelete: SetNull)
 
   @@index([grnId])
   @@index([purchaseOrderId])
   @@index([supplierId])
   @@index([status])
+  @@index([vendorBillId])
 }
 
 model SiteMaterialRequisition {
@@ -1134,9 +1146,11 @@ model VendorBill {
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @default(now()) @updatedAt
 
-  po          PurchaseOrder    @relation(fields: [poId], references: [id])
-  bankAccount BankAccount?     @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
+  po          PurchaseOrder         @relation(fields: [poId], references: [id])
+  bankAccount BankAccount?          @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
   billItems   VendorBillItem[]
+  poCharges   PurchaseOrderCharge[]
+  grnCharges  GrnCharge[]
 
   @@index([bankAccountId])
   @@index([poId])
@@ -1302,6 +1316,7 @@ model Material {
   unitCost             Float
   sellingPrice         Float                         @default(0)
   floorPrice           Float?
+  minMarginPct         Float?
   unit                 String                        @default("PCS")
   weightKg             Float?
   taxCategoryCode      String                        @default("S") // S, Z, E, O
@@ -1437,9 +1452,34 @@ model TransactionHeader {
   responsibilities TransactionClientResponsibility[]
   versions         TransactionVersion[]
   salesOrders      SalesOrder[]
+  marginApprovals  QuoteMarginApproval[]
 
   client Client @relation(fields: [clientId], references: [id])
   @@index([clientId])
+}
+
+model QuoteMarginApproval {
+  id                   String            @id @default(uuid())
+  transactionId        String
+  approverId           String?
+  approverEmail        String
+  approverName         String?
+  reason               String
+  overallMarginPct     Float
+  requiredMinMarginPct Float
+  lineMarginsJson      String
+  snapshotFingerprint  String
+  status               String            @default("ACTIVE") // ACTIVE, VOIDED
+  approvedAt           DateTime          @default(now())
+  voidedAt             DateTime?
+  voidReason           String?
+  createdAt            DateTime          @default(now())
+  updatedAt            DateTime          @updatedAt
+
+  transaction TransactionHeader @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@index([transactionId])
+  @@index([transactionId, status])
 }
 
 model TransactionParty {

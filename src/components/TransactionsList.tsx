@@ -63,6 +63,9 @@ export default function TransactionsList() {
         tx.status === "Rejected"
       );
     }
+    if (statusFilter === "NEEDS_MARGIN_APPROVAL") {
+      return tx.status === "NEEDS_MARGIN_APPROVAL";
+    }
     if (statusFilter === "PENDING") {
       return tx.status === "Pending Approval" || tx.status === "PENDING_APPROVAL" || tx.status === "Submitted";
     }
@@ -234,6 +237,7 @@ export default function TransactionsList() {
             {[
               { id: "ALL", label: "All Quotes (جميع عروض الأسعار)" },
               { id: "DRAFT", label: "Draft & Costing (مسودات)" },
+              { id: "NEEDS_MARGIN_APPROVAL", label: "Needs Margin Approval (اعتماد الهامش)" },
               { id: "PENDING", label: "Pending Approval (بانتظار الاعتماد)" },
               { id: "APPROVED", label: "Approved / Converted (معتمدة)" },
               { id: "EXPIRED", label: "Expired (منتهية)" }
@@ -408,11 +412,15 @@ export default function TransactionsList() {
                       </td>
                       <td className="px-4 py-3.5 whitespace-nowrap">
                         <StatusBadge
-                          status={tx.status || "Draft"}
+                          status={
+                            tx.status === "NEEDS_MARGIN_APPROVAL"
+                              ? "Needs Margin Approval"
+                              : tx.status || "Draft"
+                          }
                           variant={
                             tx.status === "Approved" || tx.status === "Converted"
                               ? "success"
-                              : tx.status === "Pending Approval"
+                              : tx.status === "Pending Approval" || tx.status === "NEEDS_MARGIN_APPROVAL"
                               ? "warning"
                               : tx.status === "Rejected" || tx.status === "Expired"
                               ? "error"

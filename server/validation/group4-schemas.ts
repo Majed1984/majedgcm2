@@ -206,6 +206,7 @@ export const MaterialCreateSchema = z
     minStock: optionalFiniteNumber({ min: 0, max: MAX_QUANTITY }),
     unitCost: optionalFiniteNumber({ min: 0, max: MAX_MONETARY }),
     sellingPrice: optionalFiniteNumber({ min: 0, max: MAX_MONETARY }),
+    minMarginPct: z.union([z.null(), finiteNumber({ min: 0, max: 100 })]).optional(),
     taxCategoryCode: upperEnum(TAX_CATEGORIES).optional(),
     unit: optionalStr(40),
     warehouseId: optionalStr(100),
@@ -228,6 +229,7 @@ export const MaterialUpdateSchema = z
       z.enum(TAX_CATEGORIES).optional()
     ),
     floorPrice: z.union([z.null(), finiteNumber({ min: 0, max: MAX_MONETARY })]).optional(),
+    minMarginPct: z.union([z.null(), finiteNumber({ min: 0, max: 100 })]).optional(),
   })
   .strict();
 
@@ -537,6 +539,12 @@ export const ChargeApprovalSchema = z
   })
   .strict();
 
+export const ChargeLinkBillSchema = z
+  .object({
+    vendorBillId: requiredStr(100, "vendorBillId"),
+  })
+  .strict();
+
 const ThreeWayBillItemSchema = z
   .object({
     poItemId: optionalStr(100),
@@ -581,5 +589,15 @@ export const VendorBillReasonSchema = z
     reason: optionalStr(1000),
     // Accepted and ignored by server so spoof-resistance checks reach SoD/audit logic
     submittedById: optionalStr(100),
+  })
+  .strict();
+
+export const QuoteMarginApproveSchema = z
+  .object({
+    reason: z
+      .string()
+      .trim()
+      .min(10, "Approval reason must be at least 10 characters")
+      .max(500, "Approval reason must not exceed 500 characters"),
   })
   .strict();

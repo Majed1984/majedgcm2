@@ -14,6 +14,7 @@ import { updateTransactionFinancialSummary } from "../../routes/transactions";
 import { projectOperation } from "../../services/project-operation";
 import { accountingYear } from "../../lib/accounting-date";
 import { enrichPurchaseOrderWithLandedCosts } from "../procurement/landed-cost.service";
+import { voidActiveMarginApprovalsTx } from "./quote-margin.service";
 
 function httpError(message: string, httpStatus = 400, code?: string, extra?: Record<string, unknown>) {
   return Object.assign(new Error(message), { httpStatus, code, ...(extra || {}) });
@@ -988,6 +989,8 @@ export async function buildQuoteFromSelectedBids(rfqId: string, body: any, actor
     }
 
     let header: any = null;
+    const previousSellingByKey = new Map<string, number>();
+    let isRefreshingExistingQuote = false;
     if (body?.transactionId) {
       header = await tx.transactionHeader.findUnique({
         where: { id: String(body.transactionId) },
@@ -999,15 +1002,34 @@ export async function buildQuoteFromSelectedBids(rfqId: string, body: any, actor
       if (["Approved", "Converted"].includes(header.status)) {
         throw httpError(`Target quotation ${header.code} is locked in ${header.status} status.`, 400);
       }
-      // Replace any pre-sourcing draft lines that are being materialized into sourced lines
-      const replacedIds = Array.from(
-        new Set(builtLines.map((b) => b.sourceTxLineItemId).filter((id): id is string => Boolean(id)))
+      isRefreshingExistingQuote = true;
+      for (const li of header.lineItems || []) {
+        const key = `${li.materialId || ""}::${li.costBasis || ""}`;
+        if (li.materialId && !previousSellingByKey.has(key)) {
+          previousSellingByKey.set(key, Number(li.sellingPricePerUnitExVat) || 0);
+        }
+        if (li.materialId && !previousSellingByKey.has(`${li.materialId}::`)) {
+          previousSellingByKey.set(`${li.materialId}::`, Number(li.sellingPricePerUnitExVat) || 0);
+        }
+      }
+      // Replace any pre-sourcing draft lines or previously sourced snapshot lines for the same materials
+      const replacedIds = new Set<string>(
+        builtLines.map((b) => b.sourceTxLineItemId).filter((id): id is string => Boolean(id))
       );
-      if (replacedIds.length > 0) {
+      const builtMaterialIds = new Set(
+        builtLines.map((b) => b.materialId).filter((id): id is string => Boolean(id))
+      );
+      for (const li of header.lineItems || []) {
+        if (li.costSnapshotAt && li.materialId && builtMaterialIds.has(li.materialId)) {
+          replacedIds.add(li.id);
+        }
+      }
+      if (replacedIds.size > 0) {
+        const idsToDelete = Array.from(replacedIds);
         await tx.transactionLineItem.deleteMany({
-          where: { transactionId: header.id, id: { in: replacedIds } },
+          where: { transactionId: header.id, id: { in: idsToDelete } },
         });
-        header.lineItems = (header.lineItems || []).filter((li: any) => !replacedIds.includes(li.id));
+        header.lineItems = (header.lineItems || []).filter((li: any) => !replacedIds.has(li.id));
       }
     }
 
@@ -1096,11 +1118,20 @@ export async function buildQuoteFromSelectedBids(rfqId: string, body: any, actor
       });
     }
 
+    const hasExplicitMarkup = body?.markupPct !== undefined && body?.markupPct !== null && body?.markupPct !== "";
     let nextNum = (header.lineItems?.length || 0) + 1;
     for (const line of builtLines) {
       const qty = Math.max(0.01, Number(line.quantity));
       const costPrice = roundHalala(Number(line.unitCost));
-      const sellingPrice = roundHalala(costPrice * (1 + markupPct / 100));
+      const preservedSell =
+        isRefreshingExistingQuote && !hasExplicitMarkup && line.materialId
+          ? previousSellingByKey.get(`${line.materialId}::${line.costBasis || ""}`) ??
+            previousSellingByKey.get(`${line.materialId}::`)
+          : undefined;
+      const sellingPrice =
+        preservedSell !== undefined && preservedSell > 0
+          ? roundHalala(preservedSell)
+          : roundHalala(costPrice * (1 + markupPct / 100));
       const totalCostExVat = roundHalala(qty * costPrice);
       const totalSellingExVat = roundHalala(qty * sellingPrice);
       const netProfitExVat = roundHalala(totalSellingExVat - totalCostExVat);
@@ -1138,6 +1169,17 @@ export async function buildQuoteFromSelectedBids(rfqId: string, body: any, actor
     }
 
     await updateTransactionFinancialSummary(header.id, tx);
+
+    // Group 3: refreshing cost snapshots from sourcing voids any active margin approval
+    // and returns the quote to NEEDS_MARGIN_APPROVAL if margins are below minimum.
+    if (isRefreshingExistingQuote) {
+      await voidActiveMarginApprovalsTx(
+        tx,
+        header.id,
+        `Cost snapshot refreshed from sourcing on RFQ ${rfq.code}`,
+        actor || role
+      );
+    }
 
     if (["Pending Review", "Accepted", "Assigned", "On Sourcing"].includes(rfq.status)) {
       await tx.rfq.update({

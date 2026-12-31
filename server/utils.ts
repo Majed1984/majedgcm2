@@ -875,6 +875,7 @@ export interface PersistedSystemSettings {
   maxCommissionRatePct: number;
   stockAdjustmentApprovalThreshold: number;
   tradingCostDriftPct: number;
+  tradingMinMarginPct: number;
   payrollRamadanStart?: string;
   payrollRamadanEnd?: string;
   payrollSickPeriodStart?: string;
@@ -918,6 +919,7 @@ export const DEFAULT_SYSTEM_SETTINGS: PersistedSystemSettings = {
   maxCommissionRatePct: 15,
   stockAdjustmentApprovalThreshold: 5000,
   tradingCostDriftPct: 5,
+  tradingMinMarginPct: 5,
   // requires HR/legal sign-off before production use
   payrollPenaltyAccountCode: "4095",
   payrollDeductionCapPct: 50,
@@ -961,6 +963,7 @@ export const SystemSettingsUpdateSchema = z
     insuranceExpiryWarningDays: z.coerce.number().int().min(1).max(365).optional(),
     maxCommissionRatePct: z.coerce.number().min(0).max(100).optional(),
     tradingCostDriftPct: z.coerce.number().min(0).max(100).optional(),
+    tradingMinMarginPct: z.coerce.number().min(0).max(100).optional(),
     stockAdjustmentApprovalThreshold: z.coerce.number().min(0).optional(),
     payrollRamadanStart: z.string().date().optional(),
     payrollRamadanEnd: z.string().date().optional(),

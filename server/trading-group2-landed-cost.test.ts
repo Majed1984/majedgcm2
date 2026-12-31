@@ -34,6 +34,8 @@ describe("Trading Workflow Group 2: Landed Cost in WAC, Charge Allocation & Late
   const createdSoIds: string[] = [];
   const createdDnIds: string[] = [];
   const createdJvIds: string[] = [];
+  const createdVendorBillIds: string[] = [];
+  const createdMaterialIds: string[] = [];
 
   function signAuth(user: { id: string; email: string; name: string; role: string }) {
     const token = jwt.sign(
@@ -175,9 +177,13 @@ describe("Trading Workflow Group 2: Landed Cost in WAC, Charge Allocation & Late
       await prisma.deliveryNote.deleteMany({ where: { id: { in: createdDnIds } } }).catch(() => {});
     }
     if (createdGrnIds.length) {
-      const grnCharges = await prisma.grnCharge.findMany({ where: { grnId: { in: createdGrnIds } }, select: { id: true, journalEntryId: true } });
+      const grnCharges = await prisma.grnCharge.findMany({
+        where: { grnId: { in: createdGrnIds } },
+        select: { id: true, journalEntryId: true, settlementJournalEntryId: true },
+      });
       for (const gc of grnCharges) {
         if (gc.journalEntryId) createdJvIds.push(gc.journalEntryId);
+        if (gc.settlementJournalEntryId) createdJvIds.push(gc.settlementJournalEntryId);
       }
       await prisma.grnCharge.deleteMany({ where: { grnId: { in: createdGrnIds } } }).catch(() => {});
       await prisma.grnItem.deleteMany({ where: { grnId: { in: createdGrnIds } } }).catch(() => {});
@@ -186,7 +192,26 @@ describe("Trading Workflow Group 2: Landed Cost in WAC, Charge Allocation & Late
       await prisma.grn.deleteMany({ where: { id: { in: createdGrnIds } } }).catch(() => {});
     }
     if (createdPoIds.length) {
+      const poCharges = await prisma.purchaseOrderCharge.findMany({
+        where: { purchaseOrderId: { in: createdPoIds } },
+        select: { id: true, journalEntryId: true, settlementJournalEntryId: true },
+      });
+      for (const pc of poCharges) {
+        if (pc.journalEntryId) createdJvIds.push(pc.journalEntryId);
+        if (pc.settlementJournalEntryId) createdJvIds.push(pc.settlementJournalEntryId);
+      }
       await prisma.purchaseOrderCharge.deleteMany({ where: { purchaseOrderId: { in: createdPoIds } } }).catch(() => {});
+    }
+    if (createdVendorBillIds.length) {
+      const vbJvs = await prisma.journalEntry.findMany({
+        where: { referenceType: "VENDOR_BILL", referenceId: { in: createdVendorBillIds } },
+        select: { id: true },
+      });
+      for (const jv of vbJvs) createdJvIds.push(jv.id);
+      await prisma.vendorBillItem.deleteMany({ where: { billId: { in: createdVendorBillIds } } }).catch(() => {});
+      await prisma.vendorBill.deleteMany({ where: { id: { in: createdVendorBillIds } } }).catch(() => {});
+    }
+    if (createdPoIds.length) {
       await prisma.poItem.deleteMany({ where: { poId: { in: createdPoIds } } }).catch(() => {});
       await prisma.purchaseOrder.deleteMany({ where: { id: { in: createdPoIds } } }).catch(() => {});
     }
@@ -194,11 +219,11 @@ describe("Trading Workflow Group 2: Landed Cost in WAC, Charge Allocation & Late
       await prisma.salesOrderItem.deleteMany({ where: { salesOrderId: { in: createdSoIds } } }).catch(() => {});
       await prisma.salesOrder.deleteMany({ where: { id: { in: createdSoIds } } }).catch(() => {});
     }
-    if (matTwoReceipts || matLateFreight) {
-      const matIds = [matTwoReceipts?.id, matLateFreight?.id].filter(Boolean);
-      await prisma.materialMovement.deleteMany({ where: { materialId: { in: matIds } } }).catch(() => {});
-      await prisma.warehouseStock.deleteMany({ where: { materialId: { in: matIds } } }).catch(() => {});
-      await prisma.material.deleteMany({ where: { id: { in: matIds } } }).catch(() => {});
+    const allMatIds = [...new Set([matTwoReceipts?.id, matLateFreight?.id, ...createdMaterialIds].filter(Boolean) as string[])];
+    if (allMatIds.length) {
+      await prisma.materialMovement.deleteMany({ where: { materialId: { in: allMatIds } } }).catch(() => {});
+      await prisma.warehouseStock.deleteMany({ where: { materialId: { in: allMatIds } } }).catch(() => {});
+      await prisma.material.deleteMany({ where: { id: { in: allMatIds } } }).catch(() => {});
     }
     if (createdJvIds.length) {
       const uniqueJvs = [...new Set(createdJvIds)];
@@ -687,5 +712,860 @@ describe("Trading Workflow Group 2: Landed Cost in WAC, Charge Allocation & Late
     // Live gross profit = 2000 revenue - 780 actual COGS (including 60 late freight COGS) = 1220.00 (61%)
     expect(chainRes.data.economics.realizedGrossProfit).toBe(1220);
     expect(chainRes.data.economics.realizedMarginPct).toBe(61);
+  });
+
+  it("4. Part A1: Links vendor bills to accrued and invoiced charges, clears 2025 to zero without doubling AP, enforces SoD/single-link/coverage, and reconciles accrued report", async () => {
+    const matA1 = await prisma.material.create({
+      data: {
+        code: `MAT-A1-${suffix}`,
+        name: `Settlement Flange ${suffix}`,
+        unit: "PCS",
+        weightKg: 5,
+        quantity: 0,
+        unitCost: 0,
+        sellingPrice: 300,
+        status: "ACTIVE",
+      },
+    });
+    createdMaterialIds.push(matA1.id);
+
+    // Helper to query net credit balance (credit - debit) of a GL account across specific JE IDs
+    const getGlDelta = async (accountCode: string, jeIds: string[]) => {
+      if (!jeIds.length) return 0;
+      const agg = await prisma.journalEntryLine.aggregate({
+        where: {
+          account: { code: accountCode },
+          journalEntryId: { in: jeIds },
+          journalEntry: { status: "POSTED" },
+        },
+        _sum: { credit: true, debit: true },
+      });
+      return roundHalala(Number(agg._sum.credit || 0) - Number(agg._sum.debit || 0));
+    };
+
+    // --- Scenario 4A: Accrued PO charge (no invoiceRef, amount 200, VAT 0) -> GRN -> link-bill -> approve VendorBill ---
+    const poRes = await api(
+      "POST",
+      "/api/procurement/pos",
+      {
+        supplierName: vendor.name,
+        vendorId: vendor.id,
+        deliveryMode: "WAREHOUSE_STOCK",
+        items: [{ description: matA1.name, materialId: matA1.id, quantity: 10, unitPrice: 100, weightKg: 5 }],
+      },
+      procOfficerAuth
+    );
+    expect(poRes.status).toBe(201);
+    const po = poRes.data;
+    createdPoIds.push(po.id);
+    await api("PUT", `/api/procurement/pos/${po.id}`, { status: "APPROVED" }, procManagerAuth);
+
+    // Create accrued charge (created by procManagerUser so we can also test SoD on linking)
+    const accChargeRes = await api(
+      "POST",
+      `/api/procurement/pos/${po.id}/charges`,
+      {
+        chargeType: "FREIGHT",
+        description: "Accrued sea freight pending carrier bill",
+        amount: 200,
+        vatAmount: 0,
+        allocationBasis: "VALUE",
+        supplierId: freightVendor.id,
+      },
+      procManagerAuth
+    );
+    expect(accChargeRes.status).toBe(201);
+    const accChargeId = accChargeRes.data.id;
+
+    // Independent approver approves charge
+    const appAccRes = await api(
+      "POST",
+      `/api/procurement/pos/${po.id}/charges/${accChargeId}/approve`,
+      { decision: "APPROVE" },
+      adminAuth
+    );
+    expect(appAccRes.status).toBe(200);
+
+    // Receive GRN -> posts Dr 1300 = 1200, Cr 2020 = 1000, Cr 2025 = 200
+    const grnRes = await api(
+      "POST",
+      `/api/procurement/pos/${po.id}/grn`,
+      {
+        warehouseId: warehouse.id,
+        items: [{ itemId: po.items[0].id, receivedQuantity: 10 }],
+      },
+      procOfficerAuth
+    );
+    expect(grnRes.status).toBe(201);
+    createdGrnIds.push(grnRes.data.id);
+    const grnJeId = grnRes.data.journalEntry.id;
+    createdJvIds.push(grnJeId);
+
+    // Accrued landed charges report lists our unsettled charge and reconciles with GL 2025
+    const repBefore = await api("GET", "/api/procurement/accrued-landed-charges", undefined, adminAuth);
+    expect(repBefore.status).toBe(200);
+    const listedAcc = repBefore.data.items.find((r: any) => r.chargeId === accChargeId);
+    expect(listedAcc).toBeTruthy();
+    expect(listedAcc.type).toBe("po");
+    expect(listedAcc.amount).toBe(200);
+    expect(listedAcc.ageDays).toBeGreaterThanOrEqual(0);
+
+    // Create a freight VendorBill (DISCREPANCY / pending approval) for SAR 200 + 30 VAT = 230
+    const freightBill = await prisma.vendorBill.create({
+      data: {
+        code: `VB-FRT-A1-${suffix}`,
+        vendorBillNo: `CARRIER-INV-${suffix}`,
+        supplierName: freightVendor.name,
+        poId: po.id,
+        submittedById: procOfficerUser.id,
+        subtotal: 200,
+        vatAmount: 30,
+        totalAmount: 230,
+        status: "DISCREPANCY",
+        matchingStatus: "TOLERANCE_EXCEEDED",
+        billItems: {
+          create: [{ poItemId: po.items[0].id, quantityBilled: 2, unitPrice: 100, totalExVat: 200 }],
+        },
+      },
+    });
+    createdVendorBillIds.push(freightBill.id);
+
+    // Small bill (total 100 < charge 200) must be refused with 409 VENDOR_BILL_INSUFFICIENT_AMOUNT
+    const tinyBill = await prisma.vendorBill.create({
+      data: {
+        code: `VB-TINY-A1-${suffix}`,
+        vendorBillNo: `TINY-INV-${suffix}`,
+        supplierName: freightVendor.name,
+        poId: po.id,
+        submittedById: procOfficerUser.id,
+        subtotal: 80,
+        vatAmount: 12,
+        totalAmount: 92,
+        status: "DISCREPANCY",
+        matchingStatus: "TOLERANCE_EXCEEDED",
+        billItems: {
+          create: [{ poItemId: po.items[0].id, quantityBilled: 1, unitPrice: 80, totalExVat: 80 }],
+        },
+      },
+    });
+    createdVendorBillIds.push(tinyBill.id);
+
+    // 1. Creator (procManagerUser) cannot link their own charge -> 403 SOD_VIOLATION
+    const sodLinkRes = await api(
+      "POST",
+      `/api/procurement/charges/po/${accChargeId}/link-bill`,
+      { vendorBillId: freightBill.id },
+      procManagerAuth,
+      { "Idempotency-Key": `link-sod-${suffix}` }
+    );
+    expect(sodLinkRes.status).toBe(403);
+    expect(sodLinkRes.data.code).toBe("SOD_VIOLATION");
+
+    // 2. Missing Idempotency-Key -> 400
+    const noKeyLinkRes = await api(
+      "POST",
+      `/api/procurement/charges/po/${accChargeId}/link-bill`,
+      { vendorBillId: freightBill.id },
+      adminAuth
+    );
+    expect(noKeyLinkRes.status).toBe(400);
+
+    // 3. Bill amount smaller than charge -> 409 VENDOR_BILL_INSUFFICIENT_AMOUNT
+    const smallLinkRes = await api(
+      "POST",
+      `/api/procurement/charges/po/${accChargeId}/link-bill`,
+      { vendorBillId: tinyBill.id },
+      adminAuth,
+      { "Idempotency-Key": `link-small-${suffix}` }
+    );
+    expect(smallLinkRes.status).toBe(409);
+    expect(smallLinkRes.data.code).toBe("VENDOR_BILL_INSUFFICIENT_AMOUNT");
+
+    // 4. Independent approver links accrued charge to freightBill -> posts Dr 2025 200 / Cr 2010 200 (balanced, no VAT)
+    const linkAccRes = await api(
+      "POST",
+      `/api/procurement/charges/po/${accChargeId}/link-bill`,
+      { vendorBillId: freightBill.id },
+      adminAuth,
+      { "Idempotency-Key": `link-acc-${suffix}` }
+    );
+    expect(linkAccRes.status).toBe(200);
+    expect(linkAccRes.data.settlementMode).toBe("ACCRUAL_CLEARED_TO_AP");
+    const settleJe = linkAccRes.data.settlementJournalEntry;
+    expect(settleJe).toBeTruthy();
+    createdJvIds.push(settleJe.id);
+    expect(roundHalala(settleJe.totalDebit)).toBe(200);
+    expect(roundHalala(settleJe.totalCredit)).toBe(200);
+    // No VAT line in settlement JE
+    expect(settleJe.lines.some((l: any) => l.account.code === "1050")).toBe(false);
+
+    // 5. Second link on the same charge must be refused (409 CHARGE_ALREADY_LINKED)
+    const secondLinkRes = await api(
+      "POST",
+      `/api/procurement/charges/po/${accChargeId}/link-bill`,
+      { vendorBillId: freightBill.id },
+      adminAuth,
+      { "Idempotency-Key": `link-second-${suffix}` }
+    );
+    expect(secondLinkRes.status).toBe(409);
+    expect(secondLinkRes.data.code).toBe("CHARGE_ALREADY_LINKED");
+
+    // 6. Approve freightBill via override-approve -> nets out already-credited AP 200, posts ONLY Dr 1050 30 / Cr 2010 30!
+    const approveFreightBillRes = await api(
+      "POST",
+      `/api/procurement/vendor-bills/${freightBill.id}/approve-override`,
+      { reason: "Carrier invoice verified against landed freight accrual" },
+      adminAuth
+    );
+    expect(approveFreightBillRes.status).toBe(200);
+    const vbJe = approveFreightBillRes.data.journalEntry;
+    expect(vbJe).toBeTruthy();
+    createdJvIds.push(vbJe.id);
+    expect(roundHalala(vbJe.totalDebit)).toBe(30);
+    expect(roundHalala(vbJe.totalCredit)).toBe(30);
+
+    // Verify exact net balances across GRN + Settlement + VendorBill:
+    //  - Account 2025 returned to exact 0
+    //  - AP 2010 total for freight is exact 230 (200 from settlement + 30 VAT from bill; NOT doubled to 430!)
+    const scenario4AJes = [grnJeId, settleJe.id, vbJe.id];
+    expect(await getGlDelta("2025", scenario4AJes)).toBe(0);
+    expect(await getGlDelta("2010", scenario4AJes)).toBe(230);
+
+    // Report no longer lists the settled charge
+    const repAfter = await api("GET", "/api/procurement/accrued-landed-charges", undefined, adminAuth);
+    expect(repAfter.status).toBe(200);
+    expect(repAfter.data.items.some((r: any) => r.chargeId === accChargeId)).toBe(false);
+
+    // --- Scenario 4B: Invoiced late GRN charge (invoiceRef set -> already credited AP 2010 for 115) -> link-bill -> approve VendorBill ---
+    const invGrnChargeRes = await api(
+      "POST",
+      `/api/procurement/grns/${grnRes.data.id}/charges`,
+      {
+        chargeType: "CUSTOMS",
+        description: "Invoiced customs clearance",
+        amount: 100,
+        vatAmount: 15,
+        allocationBasis: "VALUE",
+        supplierId: freightVendor.id,
+        invoiceRef: `CUST-A1-${suffix}`,
+      },
+      procOfficerAuth
+    );
+    expect(invGrnChargeRes.status).toBe(201);
+    const invChargeId = invGrnChargeRes.data.id;
+
+    const appInvChargeRes = await api(
+      "POST",
+      `/api/procurement/grns/${grnRes.data.id}/charges/${invChargeId}/approve`,
+      { decision: "APPROVE" },
+      procManagerAuth,
+      { "Idempotency-Key": `app-inv-a1-${suffix}` }
+    );
+    expect(appInvChargeRes.status).toBe(200);
+    const invChargeJeId = appInvChargeRes.data.journalEntry.id;
+    createdJvIds.push(invChargeJeId);
+
+    const customsBill = await prisma.vendorBill.create({
+      data: {
+        code: `VB-CUST-A1-${suffix}`,
+        vendorBillNo: `CUST-A1-${suffix}`,
+        supplierName: freightVendor.name,
+        poId: po.id,
+        submittedById: procOfficerUser.id,
+        subtotal: 100,
+        vatAmount: 15,
+        totalAmount: 115,
+        status: "DISCREPANCY",
+        matchingStatus: "TOLERANCE_EXCEEDED",
+        billItems: {
+          create: [{ poItemId: po.items[0].id, quantityBilled: 1, unitPrice: 100, totalExVat: 100 }],
+        },
+      },
+    });
+    createdVendorBillIds.push(customsBill.id);
+
+    // Link invoiced charge to customsBill -> posts NOTHING new (settlementJournalEntry is null)
+    const linkInvRes = await api(
+      "POST",
+      `/api/procurement/charges/grn/${invChargeId}/link-bill`,
+      { vendorBillId: customsBill.id },
+      adminAuth,
+      { "Idempotency-Key": `link-inv-a1-${suffix}` }
+    );
+    expect(linkInvRes.status).toBe(200);
+    expect(linkInvRes.data.settlementMode).toBe("LINK_ONLY_ALREADY_IN_AP");
+    expect(linkInvRes.data.settlementJournalEntry).toBeNull();
+
+    // Approve customsBill -> alreadyApTotal (115) covers totalAmount (115) -> skips duplicate VENDOR_BILL JE
+    const approveCustomsBillRes = await api(
+      "POST",
+      `/api/procurement/vendor-bills/${customsBill.id}/approve-override`,
+      { reason: "Customs invoice already booked to AP via late GRN charge" },
+      adminAuth
+    );
+    expect(approveCustomsBillRes.status).toBe(200);
+    expect(approveCustomsBillRes.data.journalEntry).toBeNull();
+
+    // AP 2010 total for customs is exact 115 (never doubled to 230)
+    expect(await getGlDelta("2010", [invChargeJeId])).toBe(115);
+  });
+
+  it("5. Part A2: Late-charge split tracks outbound movements since GRN date even when 100 units of older stock sit in warehouse", async () => {
+    // --- Case 5A: 100 older stock + receipt 10 + all 10 sold -> 0% capitalised, 100% COGS ---
+    const matOldAllSold = await prisma.material.create({
+      data: {
+        code: `MAT-A2A-${suffix}`,
+        name: `Older Stock All Sold ${suffix}`,
+        unit: "PCS",
+        weightKg: 2,
+        quantity: 100,
+        unitCost: 50,
+        sellingPrice: 120,
+        status: "ACTIVE",
+      },
+    });
+    createdMaterialIds.push(matOldAllSold.id);
+    await prisma.warehouseStock.create({
+      data: { warehouseId: warehouse.id, materialId: matOldAllSold.id, quantity: 100, avgUnitCost: 50 },
+    });
+
+    const poARes = await api(
+      "POST",
+      "/api/procurement/pos",
+      {
+        supplierName: vendor.name,
+        vendorId: vendor.id,
+        deliveryMode: "WAREHOUSE_STOCK",
+        items: [{ description: matOldAllSold.name, materialId: matOldAllSold.id, quantity: 10, unitPrice: 50, weightKg: 2 }],
+      },
+      procOfficerAuth
+    );
+    expect(poARes.status).toBe(201);
+    createdPoIds.push(poARes.data.id);
+    await api("PUT", `/api/procurement/pos/${poARes.data.id}`, { status: "APPROVED" }, procManagerAuth);
+
+    const grnARes = await api(
+      "POST",
+      `/api/procurement/pos/${poARes.data.id}/grn`,
+      {
+        warehouseId: warehouse.id,
+        items: [{ itemId: poARes.data.items[0].id, receivedQuantity: 10 }],
+      },
+      procOfficerAuth
+    );
+    expect(grnARes.status).toBe(201);
+    createdGrnIds.push(grnARes.data.id);
+    createdJvIds.push(grnARes.data.journalEntry.id);
+
+    // Record 10 units sold after GRN receipt -> warehouse still has 100 on-hand from older stock!
+    await prisma.materialMovement.create({
+      data: {
+        code: `MM-A2A-DEL-${suffix}`,
+        materialId: matOldAllSold.id,
+        warehouseId: warehouse.id,
+        type: "DELIVERY",
+        quantity: 10,
+        unitCost: 50,
+        reference: `DN-A2A-${suffix}`,
+        createdBy: "Tester",
+      },
+    });
+    await prisma.warehouseStock.update({
+      where: { warehouseId_materialId: { warehouseId: warehouse.id, materialId: matOldAllSold.id } },
+      data: { quantity: 100 },
+    });
+    await prisma.material.update({ where: { id: matOldAllSold.id }, data: { quantity: 100 } });
+
+    const lateARes = await api(
+      "POST",
+      `/api/procurement/grns/${grnARes.data.id}/charges`,
+      { chargeType: "FREIGHT", amount: 100, vatAmount: 0, allocationBasis: "VALUE" },
+      procOfficerAuth
+    );
+    expect(lateARes.status).toBe(201);
+
+    const appLateARes = await api(
+      "POST",
+      `/api/procurement/grns/${grnARes.data.id}/charges/${lateARes.data.id}/approve`,
+      { decision: "APPROVE" },
+      adminAuth,
+      { "Idempotency-Key": `a2a-app-${suffix}` }
+    );
+    expect(appLateARes.status).toBe(200);
+    createdJvIds.push(appLateARes.data.journalEntry.id);
+    expect(appLateARes.data.charge.capitalizedAmount).toBe(0);
+    expect(appLateARes.data.charge.expensedCogsAmount).toBe(100);
+    expect(appLateARes.data.lineAdjustments[0].onHandShare).toBe(0);
+
+    // --- Case 5B: 100 older stock + receipt 10 + 6 sold -> 40% capitalised (40 SAR spread over 104 units), 60% COGS (60 SAR) ---
+    const matOldSixSold = await prisma.material.create({
+      data: {
+        code: `MAT-A2B-${suffix}`,
+        name: `Older Stock Six Sold ${suffix}`,
+        unit: "PCS",
+        weightKg: 2,
+        quantity: 100,
+        unitCost: 50,
+        sellingPrice: 120,
+        status: "ACTIVE",
+      },
+    });
+    createdMaterialIds.push(matOldSixSold.id);
+    await prisma.warehouseStock.create({
+      data: { warehouseId: warehouse.id, materialId: matOldSixSold.id, quantity: 100, avgUnitCost: 50 },
+    });
+
+    const poBRes = await api(
+      "POST",
+      "/api/procurement/pos",
+      {
+        supplierName: vendor.name,
+        vendorId: vendor.id,
+        deliveryMode: "WAREHOUSE_STOCK",
+        items: [{ description: matOldSixSold.name, materialId: matOldSixSold.id, quantity: 10, unitPrice: 50, weightKg: 2 }],
+      },
+      procOfficerAuth
+    );
+    expect(poBRes.status).toBe(201);
+    createdPoIds.push(poBRes.data.id);
+    await api("PUT", `/api/procurement/pos/${poBRes.data.id}`, { status: "APPROVED" }, procManagerAuth);
+
+    const grnBRes = await api(
+      "POST",
+      `/api/procurement/pos/${poBRes.data.id}/grn`,
+      {
+        warehouseId: warehouse.id,
+        items: [{ itemId: poBRes.data.items[0].id, receivedQuantity: 10 }],
+      },
+      procOfficerAuth
+    );
+    expect(grnBRes.status).toBe(201);
+    createdGrnIds.push(grnBRes.data.id);
+    createdJvIds.push(grnBRes.data.journalEntry.id);
+
+    // 6 units issued after receipt -> 104 units remain on-hand
+    await prisma.materialMovement.create({
+      data: {
+        code: `MM-A2B-ISS-${suffix}`,
+        materialId: matOldSixSold.id,
+        warehouseId: warehouse.id,
+        type: "ISSUE",
+        quantity: 6,
+        unitCost: 50,
+        reference: `ISS-A2B-${suffix}`,
+        createdBy: "Tester",
+      },
+    });
+    await prisma.warehouseStock.update({
+      where: { warehouseId_materialId: { warehouseId: warehouse.id, materialId: matOldSixSold.id } },
+      data: { quantity: 104 },
+    });
+    await prisma.material.update({ where: { id: matOldSixSold.id }, data: { quantity: 104 } });
+
+    const lateBRes = await api(
+      "POST",
+      `/api/procurement/grns/${grnBRes.data.id}/charges`,
+      { chargeType: "FREIGHT", amount: 100, vatAmount: 0, allocationBasis: "VALUE" },
+      procOfficerAuth
+    );
+    expect(lateBRes.status).toBe(201);
+
+    const appLateBRes = await api(
+      "POST",
+      `/api/procurement/grns/${grnBRes.data.id}/charges/${lateBRes.data.id}/approve`,
+      { decision: "APPROVE" },
+      adminAuth,
+      { "Idempotency-Key": `a2b-app-${suffix}` }
+    );
+    expect(appLateBRes.status).toBe(200);
+    createdJvIds.push(appLateBRes.data.journalEntry.id);
+    expect(appLateBRes.data.charge.capitalizedAmount).toBe(40);
+    expect(appLateBRes.data.charge.expensedCogsAmount).toBe(60);
+    expect(appLateBRes.data.lineAdjustments[0].onHandShare).toBe(0.4);
+    // Capitalised SAR 40 spread over 104 on-hand units: (104 * 50 + 40) / 104 = 5240 / 104 = 50.38
+    const wsAfterB = await prisma.warehouseStock.findUnique({
+      where: { warehouseId_materialId: { warehouseId: warehouse.id, materialId: matOldSixSold.id } },
+    });
+    expect(wsAfterB?.avgUnitCost).toBe(roundHalala((104 * 50 + 40) / 104));
+  });
+
+  it("6. Part A3: WEIGHT allocation basis rejects with 400 WEIGHT_REQUIRED naming missing lines (no 1 kg fallback) on both PO receipt and late GRN", async () => {
+    const matNoWeight = await prisma.material.create({
+      data: {
+        code: `MAT-NOWT-${suffix}`,
+        name: `Weightless Gasket ${suffix}`,
+        unit: "PCS",
+        weightKg: null,
+        quantity: 0,
+        unitCost: 0,
+        sellingPrice: 80,
+        status: "ACTIVE",
+      },
+    });
+    createdMaterialIds.push(matNoWeight.id);
+
+    // Direct helper check: must throw WEIGHT_REQUIRED rather than defaulting to 1 kg
+    expect(() =>
+      allocateChargeAcrossLines(100, "WEIGHT", [
+        { id: "L1", description: "Weightless Gasket", quantity: 5, unitPrice: 20, weightKg: null },
+      ])
+    ).toThrow(/WEIGHT_REQUIRED/);
+
+    // PO with WEIGHT charge where line has no weightKg on PoItem or Material -> GRN must fail 400 WEIGHT_REQUIRED
+    const poWtRes = await api(
+      "POST",
+      "/api/procurement/pos",
+      {
+        supplierName: vendor.name,
+        vendorId: vendor.id,
+        deliveryMode: "WAREHOUSE_STOCK",
+        items: [{ description: matNoWeight.name, materialId: matNoWeight.id, quantity: 5, unitPrice: 40 }],
+      },
+      procOfficerAuth
+    );
+    expect(poWtRes.status).toBe(201);
+    createdPoIds.push(poWtRes.data.id);
+    await api("PUT", `/api/procurement/pos/${poWtRes.data.id}`, { status: "APPROVED" }, procManagerAuth);
+
+    const wtChargeRes = await api(
+      "POST",
+      `/api/procurement/pos/${poWtRes.data.id}/charges`,
+      { chargeType: "FREIGHT", amount: 50, vatAmount: 0, allocationBasis: "WEIGHT" },
+      procOfficerAuth
+    );
+    expect(wtChargeRes.status).toBe(201);
+    await api(
+      "POST",
+      `/api/procurement/pos/${poWtRes.data.id}/charges/${wtChargeRes.data.id}/approve`,
+      { decision: "APPROVE" },
+      procManagerAuth
+    );
+
+    const grnFailRes = await api(
+      "POST",
+      `/api/procurement/pos/${poWtRes.data.id}/grn`,
+      {
+        warehouseId: warehouse.id,
+        items: [{ itemId: poWtRes.data.items[0].id, receivedQuantity: 5 }],
+      },
+      procOfficerAuth
+    );
+    expect(grnFailRes.status).toBe(400);
+    expect(grnFailRes.data.code).toBe("WEIGHT_REQUIRED");
+    expect(grnFailRes.data.error).toContain(matNoWeight.name);
+
+    // Late GRN WEIGHT charge on a GRN whose line lacks weightKg must also reject 400 WEIGHT_REQUIRED
+    const poLateWtRes = await api(
+      "POST",
+      "/api/procurement/pos",
+      {
+        supplierName: vendor.name,
+        vendorId: vendor.id,
+        deliveryMode: "WAREHOUSE_STOCK",
+        items: [{ description: matNoWeight.name, materialId: matNoWeight.id, quantity: 4, unitPrice: 40 }],
+      },
+      procOfficerAuth
+    );
+    expect(poLateWtRes.status).toBe(201);
+    createdPoIds.push(poLateWtRes.data.id);
+    await api("PUT", `/api/procurement/pos/${poLateWtRes.data.id}`, { status: "APPROVED" }, procManagerAuth);
+
+    const grnLateWtRes = await api(
+      "POST",
+      `/api/procurement/pos/${poLateWtRes.data.id}/grn`,
+      {
+        warehouseId: warehouse.id,
+        items: [{ itemId: poLateWtRes.data.items[0].id, receivedQuantity: 4 }],
+      },
+      procOfficerAuth
+    );
+    expect(grnLateWtRes.status).toBe(201);
+    createdGrnIds.push(grnLateWtRes.data.id);
+    createdJvIds.push(grnLateWtRes.data.journalEntry.id);
+
+    const lateWtCharge = await api(
+      "POST",
+      `/api/procurement/grns/${grnLateWtRes.data.id}/charges`,
+      { chargeType: "FREIGHT", amount: 60, vatAmount: 0, allocationBasis: "WEIGHT" },
+      procOfficerAuth
+    );
+    expect(lateWtCharge.status).toBe(201);
+
+    const appLateWtFail = await api(
+      "POST",
+      `/api/procurement/grns/${grnLateWtRes.data.id}/charges/${lateWtCharge.data.id}/approve`,
+      { decision: "APPROVE" },
+      adminAuth,
+      { "Idempotency-Key": `wt-late-fail-${suffix}` }
+    );
+    expect(appLateWtFail.status).toBe(400);
+    expect(appLateWtFail.data.code).toBe("WEIGHT_REQUIRED");
+    expect(appLateWtFail.data.error).toContain(matNoWeight.name);
+  });
+
+  it("7. Part A6: Hand-calculated WAC across two charged receipts, partial-receipt proportional share + final remainder, and two-shipment multi-line exact halala rounding", async () => {
+    // --- 7A. Hand-calculated WAC after two receipts that BOTH carry landed charges ---
+    // Hand calculation:
+    //   Receipt 1: 8 units @ SAR 115.00 goods = SAR 920.00 + SAR 124.00 freight = SAR 1,044.00 landed (130.50/unit)
+    //              After Receipt 1: qty = 8, WAC = 1044 / 8 = 130.50 SAR
+    //   Receipt 2: 12 units @ SAR 140.00 goods = SAR 1,680.00 + SAR 216.00 customs = SAR 1,896.00 landed (158.00/unit)
+    //              Combined value = 8 * 130.50 + 1896.00 = 1044.00 + 1896.00 = 2,940.00 SAR
+    //              Combined qty   = 8 + 12 = 20 units
+    //              Expected WAC   = 2940.00 / 20 = 147.00 SAR exact!
+    const matHandWac = await prisma.material.create({
+      data: {
+        code: `MAT-A6W-${suffix}`,
+        name: `Hand Calc Valve ${suffix}`,
+        unit: "PCS",
+        weightKg: 3,
+        quantity: 0,
+        unitCost: 0,
+        sellingPrice: 250,
+        status: "ACTIVE",
+      },
+    });
+    createdMaterialIds.push(matHandWac.id);
+
+    const poW1 = (
+      await api(
+        "POST",
+        "/api/procurement/pos",
+        {
+          supplierName: vendor.name,
+          vendorId: vendor.id,
+          deliveryMode: "WAREHOUSE_STOCK",
+          items: [{ description: matHandWac.name, materialId: matHandWac.id, quantity: 8, unitPrice: 115, weightKg: 3 }],
+        },
+        procOfficerAuth
+      )
+    ).data;
+    createdPoIds.push(poW1.id);
+    await api("PUT", `/api/procurement/pos/${poW1.id}`, { status: "APPROVED" }, procManagerAuth);
+    const chW1 = (
+      await api(
+        "POST",
+        `/api/procurement/pos/${poW1.id}/charges`,
+        { chargeType: "FREIGHT", amount: 124, vatAmount: 0, allocationBasis: "VALUE" },
+        procOfficerAuth
+      )
+    ).data;
+    await api("POST", `/api/procurement/pos/${poW1.id}/charges/${chW1.id}/approve`, { decision: "APPROVE" }, procManagerAuth);
+    const grnW1 = (
+      await api(
+        "POST",
+        `/api/procurement/pos/${poW1.id}/grn`,
+        { warehouseId: warehouse.id, items: [{ itemId: poW1.items[0].id, receivedQuantity: 8 }] },
+        procOfficerAuth
+      )
+    ).data;
+    createdGrnIds.push(grnW1.id);
+    createdJvIds.push(grnW1.journalEntry.id);
+
+    const wsAfter1 = await prisma.warehouseStock.findUnique({
+      where: { warehouseId_materialId: { warehouseId: warehouse.id, materialId: matHandWac.id } },
+    });
+    expect(wsAfter1?.quantity).toBe(8);
+    expect(wsAfter1?.avgUnitCost).toBe(130.5);
+
+    const poW2 = (
+      await api(
+        "POST",
+        "/api/procurement/pos",
+        {
+          supplierName: vendor.name,
+          vendorId: vendor.id,
+          deliveryMode: "WAREHOUSE_STOCK",
+          items: [{ description: matHandWac.name, materialId: matHandWac.id, quantity: 12, unitPrice: 140, weightKg: 3 }],
+        },
+        procOfficerAuth
+      )
+    ).data;
+    createdPoIds.push(poW2.id);
+    await api("PUT", `/api/procurement/pos/${poW2.id}`, { status: "APPROVED" }, procManagerAuth);
+    const chW2 = (
+      await api(
+        "POST",
+        `/api/procurement/pos/${poW2.id}/charges`,
+        { chargeType: "CUSTOMS", amount: 216, vatAmount: 0, allocationBasis: "QUANTITY" },
+        procOfficerAuth
+      )
+    ).data;
+    await api("POST", `/api/procurement/pos/${poW2.id}/charges/${chW2.id}/approve`, { decision: "APPROVE" }, procManagerAuth);
+    const grnW2 = (
+      await api(
+        "POST",
+        `/api/procurement/pos/${poW2.id}/grn`,
+        { warehouseId: warehouse.id, items: [{ itemId: poW2.items[0].id, receivedQuantity: 12 }] },
+        procOfficerAuth
+      )
+    ).data;
+    createdGrnIds.push(grnW2.id);
+    createdJvIds.push(grnW2.journalEntry.id);
+
+    const wsAfter2 = await prisma.warehouseStock.findUnique({
+      where: { warehouseId_materialId: { warehouseId: warehouse.id, materialId: matHandWac.id } },
+    });
+    expect(wsAfter2?.quantity).toBe(20);
+    expect(wsAfter2?.avgUnitCost).toBe(147);
+
+    // --- 7B. Partial receipt allocates proportional share of PO charge; final receipt absorbs remainder ---
+    const matPartial = await prisma.material.create({
+      data: {
+        code: `MAT-A6P-${suffix}`,
+        name: `Partial Shipment Pipe ${suffix}`,
+        unit: "PCS",
+        weightKg: 4,
+        quantity: 0,
+        unitCost: 0,
+        sellingPrice: 200,
+        status: "ACTIVE",
+      },
+    });
+    createdMaterialIds.push(matPartial.id);
+
+    const poPartial = (
+      await api(
+        "POST",
+        "/api/procurement/pos",
+        {
+          supplierName: vendor.name,
+          vendorId: vendor.id,
+          deliveryMode: "WAREHOUSE_STOCK",
+          items: [{ description: matPartial.name, materialId: matPartial.id, quantity: 10, unitPrice: 100, weightKg: 4 }],
+        },
+        procOfficerAuth
+      )
+    ).data;
+    createdPoIds.push(poPartial.id);
+    await api("PUT", `/api/procurement/pos/${poPartial.id}`, { status: "APPROVED" }, procManagerAuth);
+    const chPartial = (
+      await api(
+        "POST",
+        `/api/procurement/pos/${poPartial.id}/charges`,
+        { chargeType: "FREIGHT", amount: 100, vatAmount: 0, allocationBasis: "QUANTITY" },
+        procOfficerAuth
+      )
+    ).data;
+    await api("POST", `/api/procurement/pos/${poPartial.id}/charges/${chPartial.id}/approve`, { decision: "APPROVE" }, procManagerAuth);
+
+    // Shipment 1: 3 of 10 units -> 30% of SAR 100 = SAR 30.00; charge stays APPROVED with allocatedAmount = 30
+    const grnP1 = (
+      await api(
+        "POST",
+        `/api/procurement/pos/${poPartial.id}/grn`,
+        { warehouseId: warehouse.id, items: [{ itemId: poPartial.items[0].id, receivedQuantity: 3 }] },
+        procOfficerAuth
+      )
+    ).data;
+    createdGrnIds.push(grnP1.id);
+    createdJvIds.push(grnP1.journalEntry.id);
+    const grnP1Db = await prisma.grn.findUnique({ where: { id: grnP1.id } });
+    expect(grnP1Db?.totalChargesValue).toBe(30);
+    const chMid = await prisma.purchaseOrderCharge.findUnique({ where: { id: chPartial.id } });
+    expect(chMid?.status).toBe("APPROVED");
+    expect(chMid?.allocatedAmount).toBe(30);
+
+    // Final shipment: remaining 7 units -> absorbs exact remainder SAR 70.00; charge moves to APPLIED with 100.00
+    const grnP2 = (
+      await api(
+        "POST",
+        `/api/procurement/pos/${poPartial.id}/grn`,
+        { warehouseId: warehouse.id, items: [{ itemId: poPartial.items[0].id, receivedQuantity: 7 }] },
+        procOfficerAuth
+      )
+    ).data;
+    createdGrnIds.push(grnP2.id);
+    createdJvIds.push(grnP2.journalEntry.id);
+    const grnP2Db = await prisma.grn.findUnique({ where: { id: grnP2.id } });
+    expect(grnP2Db?.totalChargesValue).toBe(70);
+    expect(roundHalala((grnP1Db?.totalChargesValue ?? 0) + (grnP2Db?.totalChargesValue ?? 0))).toBe(100);
+    const chEnd = await prisma.purchaseOrderCharge.findUnique({ where: { id: chPartial.id } });
+    expect(chEnd?.status).toBe("APPLIED");
+    expect(chEnd?.allocatedAmount).toBe(100);
+
+    // --- 7C. Multi-line PO received in two shipments where last line takes integer-halala rounding remainder ---
+    const matM1 = await prisma.material.create({
+      data: { code: `MAT-A6M1-${suffix}`, name: `Multi Line 1 ${suffix}`, unit: "PCS", weightKg: 1, quantity: 0, unitCost: 0, sellingPrice: 100, status: "ACTIVE" },
+    });
+    const matM2 = await prisma.material.create({
+      data: { code: `MAT-A6M2-${suffix}`, name: `Multi Line 2 ${suffix}`, unit: "PCS", weightKg: 1, quantity: 0, unitCost: 0, sellingPrice: 100, status: "ACTIVE" },
+    });
+    const matM3 = await prisma.material.create({
+      data: { code: `MAT-A6M3-${suffix}`, name: `Multi Line 3 ${suffix}`, unit: "PCS", weightKg: 1, quantity: 0, unitCost: 0, sellingPrice: 100, status: "ACTIVE" },
+    });
+    createdMaterialIds.push(matM1.id, matM2.id, matM3.id);
+
+    const poMulti = (
+      await api(
+        "POST",
+        "/api/procurement/pos",
+        {
+          supplierName: vendor.name,
+          vendorId: vendor.id,
+          deliveryMode: "WAREHOUSE_STOCK",
+          items: [
+            { description: matM1.name, materialId: matM1.id, quantity: 6, unitPrice: 100, weightKg: 1 },
+            { description: matM2.name, materialId: matM2.id, quantity: 6, unitPrice: 100, weightKg: 1 },
+            { description: matM3.name, materialId: matM3.id, quantity: 6, unitPrice: 100, weightKg: 1 },
+          ],
+        },
+        procOfficerAuth
+      )
+    ).data;
+    createdPoIds.push(poMulti.id);
+    await api("PUT", `/api/procurement/pos/${poMulti.id}`, { status: "APPROVED" }, procManagerAuth);
+
+    // Charge SAR 100.00 across 3 equal lines in 2 shipments:
+    //   Shipment 1: 3 units of each line (9 of 18 = 50% -> SAR 50.00 -> 16.67, 16.67, 16.66)
+    //   Shipment 2: remaining 3 units of each line (remainder SAR 50.00 -> 16.67, 16.67, 16.66)
+    //   Grand total across all 6 GrnItems === exact 100.00 SAR (to the halala!)
+    const chMulti = (
+      await api(
+        "POST",
+        `/api/procurement/pos/${poMulti.id}/charges`,
+        { chargeType: "HANDLING", amount: 100, vatAmount: 0, allocationBasis: "VALUE" },
+        procOfficerAuth
+      )
+    ).data;
+    await api("POST", `/api/procurement/pos/${poMulti.id}/charges/${chMulti.id}/approve`, { decision: "APPROVE" }, procManagerAuth);
+
+    const grnM1 = (
+      await api(
+        "POST",
+        `/api/procurement/pos/${poMulti.id}/grn`,
+        {
+          warehouseId: warehouse.id,
+          items: poMulti.items.map((it: any) => ({ itemId: it.id, receivedQuantity: 3 })),
+        },
+        procOfficerAuth
+      )
+    ).data;
+    createdGrnIds.push(grnM1.id);
+    createdJvIds.push(grnM1.journalEntry.id);
+
+    const grnM2 = (
+      await api(
+        "POST",
+        `/api/procurement/pos/${poMulti.id}/grn`,
+        {
+          warehouseId: warehouse.id,
+          items: poMulti.items.map((it: any) => ({ itemId: it.id, receivedQuantity: 3 })),
+        },
+        procOfficerAuth
+      )
+    ).data;
+    createdGrnIds.push(grnM2.id);
+    createdJvIds.push(grnM2.journalEntry.id);
+
+    const m1DbItems = await prisma.grnItem.findMany({ where: { grnId: grnM1.id }, orderBy: { createdAt: "asc" } });
+    const m2DbItems = await prisma.grnItem.findMany({ where: { grnId: grnM2.id }, orderBy: { createdAt: "asc" } });
+    const m1LineCharges = m1DbItems.map((i) => Number(i.allocatedCharges));
+    const m2LineCharges = m2DbItems.map((i) => Number(i.allocatedCharges));
+    expect(m1LineCharges).toEqual([16.67, 16.67, 16.66]);
+    expect(m2LineCharges).toEqual([16.67, 16.67, 16.66]);
+    const grandTotalAllocated = roundHalala(
+      [...m1LineCharges, ...m2LineCharges].reduce((s, v) => s + v, 0)
+    );
+    expect(grandTotalAllocated).toBe(100);
   });
 });

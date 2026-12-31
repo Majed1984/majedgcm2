@@ -2485,8 +2485,8 @@ function PoDetailsView({ id, projects, isCostMasked, onDone }: any) {
             <h3 className="font-bold text-sm text-brand-text-primary">
               Landed Cost Charges (Freight, Customs, Insurance &amp; Late GRN Invoices)
             </h3>
-            <p className="text-xs text-brand-text-secondary">
-              Approved PO charges capitalize into Inventory WAC upon GRN receipt; late GRN charges split automatically between remaining on-hand Inventory (1300) and COGS (5010).
+            <p className="text-xs text-brand-text-secondary leading-relaxed">
+              Approved PO charges capitalize into Inventory WAC upon GRN receipt (WEIGHT basis requires positive weight in kg on every receiving line). Late GRN charges split by measuring outbound ISSUE/DELIVERY movements of that SKU in that warehouse since the GRN date (capped at the received quantity): only the unsold share of that receipt is capitalized into Inventory (1300) and spread over current warehouse on-hand WAC, while the sold share is expensed to COGS (5010). Accrued charges (2025) clear to AP (2010) when linked to a Vendor Bill.
             </p>
           </div>
           {chargeNotice && (

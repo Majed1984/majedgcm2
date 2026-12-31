@@ -42,10 +42,13 @@ import {
   StatusBadge,
   FormError
 } from "./SharedComponents";
+import { useSessionRole } from "../lib/roleContext";
+import { hasPermission } from "../lib/erp-engines";
 
 export default function TransactionDetail() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const currentRole = useSessionRole();
   const [tx, setTx] = useState<any>(null);
   const [proposals, setProposals] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -60,6 +63,9 @@ export default function TransactionDetail() {
   const [showCreateSoBar, setShowCreateSoBar] = useState(false);
   const [clientPoNumber, setClientPoNumber] = useState("");
   const [creatingSalesOrder, setCreatingSalesOrder] = useState(false);
+  const [showMarginApprovePanel, setShowMarginApprovePanel] = useState(false);
+  const [marginApproveReason, setMarginApproveReason] = useState("");
+  const [approvingMargin, setApprovingMargin] = useState(false);
 
   // Inline editing state for BoQ line item
   const [editingLineId, setEditingLineId] = useState<string | null>(null);
@@ -360,9 +366,46 @@ export default function TransactionDetail() {
       };
       showSuccess(labelMap[action] || "Workflow updated.");
     } catch (err: any) {
+      if (err.response?.status === 409 && err.response?.data?.code === "MARGIN_APPROVAL_REQUIRED") {
+        await fetchTx();
+      }
       setFormError(err.response?.data?.error || "Failed to execute workflow action.");
     } finally {
       setWorkflowLoading(false);
+    }
+  };
+
+  const handleApproveMargin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = marginApproveReason.trim();
+    if (trimmed.length < 10 || trimmed.length > 500) {
+      setFormError("Margin approval reason must be between 10 and 500 characters.");
+      return;
+    }
+    setFormError(null);
+    setApprovingMargin(true);
+    try {
+      const idemKey =
+        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+          ? `margin-approve-${id}-${crypto.randomUUID()}`
+          : `margin-approve-${id}-${Date.now()}`;
+      const res = await axios.post(
+        `/api/transactions/${id}/approve-margin`,
+        { reason: trimmed },
+        { headers: { "Idempotency-Key": idemKey } }
+      );
+      if (res.data?.transaction) {
+        setTx(res.data.transaction);
+      } else {
+        await fetchTx();
+      }
+      setMarginApproveReason("");
+      setShowMarginApprovePanel(false);
+      showSuccess("Margin override approved. Quotation moved to Pending Approval.");
+    } catch (err: any) {
+      setFormError(err.response?.data?.error || "Failed to approve quotation margin.");
+    } finally {
+      setApprovingMargin(false);
     }
   };
 
@@ -454,6 +497,8 @@ export default function TransactionDetail() {
       label: "Margin, VAT & Approval",
       subtitle: isApprovedOrConverted
         ? `Approved (Rev ${tx.revisionCount || 0})`
+        : tx.status === "NEEDS_MARGIN_APPROVAL"
+        ? "Needs Margin Approval"
         : tx.status === "Pending Approval"
         ? "Pending Approval"
         : "Terms & Governance",
@@ -504,6 +549,14 @@ export default function TransactionDetail() {
     0;
   const grossMargin = totalSell > 0 ? (((totalSell - totalCost) / totalSell) * 100).toFixed(1) : "0.0";
   const markupPct = totalCost > 0 ? (((totalSell - totalCost) / totalCost) * 100).toFixed(1) : "0.0";
+  const marginEval = tx.marginEvaluation || null;
+  const lineMarginById = new Map<string, any>(
+    Array.isArray(marginEval?.lines)
+      ? marginEval.lines.map((l: any) => [l.lineItemId, l])
+      : []
+  );
+  const canApproveMargin = hasPermission(currentRole, "rfqs", "approve");
+  const failingLineCount = Array.isArray(marginEval?.failingLines) ? marginEval.failingLines.length : 0;
 
   return (
     <div className="w-full space-y-6 animate-fade-in pb-12">
@@ -554,13 +607,17 @@ export default function TransactionDetail() {
                     <GitBranch size={11} /> Rev {tx.revisionCount || 0}
                   </span>
                   <StatusBadge
-                    status={tx.status || "Draft"}
+                    status={
+                      tx.status === "NEEDS_MARGIN_APPROVAL"
+                        ? "Needs Margin Approval"
+                        : tx.status || "Draft"
+                    }
                     variant={
                       tx.status === "Approved" || tx.status === "Converted"
                         ? "success"
                         : tx.status === "Rejected" || tx.status === "Expired"
                         ? "error"
-                        : tx.status === "Pending Approval"
+                        : tx.status === "Pending Approval" || tx.status === "NEEDS_MARGIN_APPROVAL"
                         ? "warning"
                         : "purple"
                     }
@@ -672,6 +729,8 @@ export default function TransactionDetail() {
               <strong className="font-semibold text-slate-800">Quotation Governance:</strong>{" "}
               {tx.status === "Draft" &&
                 "Formulate BoQ line items & commercial terms, then submit for approval."}
+              {tx.status === "NEEDS_MARGIN_APPROVAL" &&
+                `Below minimum margin (${marginEval ? `${marginEval.overallMarginPct}% overall, min ${marginEval.requiredMinMarginPct}%` : "below threshold"}${failingLineCount > 0 ? `, ${failingLineCount} failing line(s)` : ""}). Requires independent margin approval or pricing revision.`}
               {(tx.status === "Pending Approval" || tx.status === "Submitted") &&
                 "Awaiting commercial management review and margin sign-off."}
               {tx.status === "Approved" &&
@@ -686,7 +745,7 @@ export default function TransactionDetail() {
           </div>
 
           <div className="flex items-center gap-2 flex-wrap shrink-0">
-            {(tx.status === "Draft" || tx.status === "Rejected") && (
+            {(tx.status === "Draft" || tx.status === "Rejected" || tx.status === "NEEDS_MARGIN_APPROVAL") && (
               <ActionButton
                 variant="primary"
                 icon={Send}
@@ -694,6 +753,16 @@ export default function TransactionDetail() {
                 onClick={() => handleWorkflowAction("SUBMIT")}
               >
                 Submit for Approval
+              </ActionButton>
+            )}
+
+            {tx.status === "NEEDS_MARGIN_APPROVAL" && canApproveMargin && (
+              <ActionButton
+                variant="primary"
+                icon={ShieldCheck}
+                onClick={() => setShowMarginApprovePanel((v) => !v)}
+              >
+                Margin Approval
               </ActionButton>
             )}
 
@@ -708,7 +777,7 @@ export default function TransactionDetail() {
               </ActionButton>
             )}
 
-            {(tx.status === "Pending Approval" || tx.status === "Submitted") && (
+            {(tx.status === "Pending Approval" || tx.status === "Submitted" || tx.status === "NEEDS_MARGIN_APPROVAL") && (
               <ActionButton
                 variant="danger"
                 icon={ThumbsDown}
@@ -757,6 +826,109 @@ export default function TransactionDetail() {
             )}
           </div>
         </div>
+
+        {/* Margin Approval Reason Panel */}
+        {showMarginApprovePanel && tx.status === "NEEDS_MARGIN_APPROVAL" && canApproveMargin && (
+          <form
+            onSubmit={handleApproveMargin}
+            className="px-5 py-4 sm:px-6 border-t border-amber-200 bg-amber-50/70 space-y-3"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h4 className="text-xs sm:text-sm font-semibold text-amber-950">
+                  Independent Margin Approval Override
+                </h4>
+                <p className="text-xs text-amber-800 mt-0.5">
+                  Overall margin is{" "}
+                  <strong>{marginEval ? `${marginEval.overallMarginPct}%` : `${grossMargin}%`}</strong>{" "}
+                  (policy minimum {marginEval ? `${marginEval.requiredMinMarginPct}%` : "5%"}).{" "}
+                  {failingLineCount > 0 && `${failingLineCount} line(s) are below their minimum threshold. `}
+                  Quote creator cannot self-approve. Provide a business justification (10–500 characters).
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMarginApprovePanel(false)}
+                className="text-amber-700 hover:text-amber-950 cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div>
+              <textarea
+                rows={2}
+                required
+                minLength={10}
+                maxLength={500}
+                value={marginApproveReason}
+                onChange={(e) => setMarginApproveReason(e.target.value)}
+                placeholder="Explain commercial justification for approving below-minimum margin (min 10 characters)..."
+                className="w-full px-3 py-2 bg-white border border-amber-300 rounded-lg text-xs sm:text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500"
+              />
+              <div className="flex items-center justify-between mt-2">
+                <span className="text-[11px] text-amber-800 font-mono">
+                  {marginApproveReason.trim().length} / 500 characters (minimum 10)
+                </span>
+                <div className="flex items-center gap-2">
+                  <ActionButton
+                    type="button"
+                    variant="outline"
+                    onClick={() => setShowMarginApprovePanel(false)}
+                  >
+                    Cancel
+                  </ActionButton>
+                  <ActionButton
+                    type="submit"
+                    variant="primary"
+                    icon={ShieldCheck}
+                    loading={approvingMargin}
+                  >
+                    Confirm Margin Approval
+                  </ActionButton>
+                </div>
+              </div>
+            </div>
+          </form>
+        )}
+
+        {/* Margin Guard Summary & Audit History Strip */}
+        {marginEval && (
+          <div
+            className={`px-5 py-3 sm:px-6 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs ${
+              marginEval.requiresMarginApproval && !marginEval.hasValidApproval
+                ? "bg-red-50/60 border-red-200 text-red-900"
+                : marginEval.hasValidApproval
+                ? "bg-emerald-50/60 border-emerald-200 text-emerald-900"
+                : "bg-slate-50/50 border-brand-border text-slate-700"
+            }`}
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold">
+                Overall Guard Margin: {Number(marginEval.overallMarginPct).toFixed(2)}%
+              </span>
+              <span className="text-slate-500">
+                (Min policy: {Number(marginEval.requiredMinMarginPct).toFixed(2)}%)
+              </span>
+              {marginEval.requiresMarginApproval && !marginEval.hasValidApproval && (
+                <span className="px-2 py-0.5 rounded bg-red-100 text-red-800 border border-red-200 font-semibold">
+                  {failingLineCount > 0
+                    ? `${failingLineCount} line(s) below minimum`
+                    : "Overall margin below minimum"}
+                </span>
+              )}
+              {marginEval.hasValidApproval && marginEval.activeApproval && (
+                <span className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-200 font-medium">
+                  Margin Approved by {marginEval.activeApproval.approverName || marginEval.activeApproval.approverEmail}: &ldquo;{marginEval.activeApproval.reason}&rdquo;
+                </span>
+              )}
+            </div>
+            {Array.isArray(tx.marginApprovals) && tx.marginApprovals.some((a: any) => a.status === "VOIDED") && (
+              <span className="text-[11px] text-amber-700 font-medium">
+                Prior margin approval voided after cost/line refresh
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 4-Card Financial Summary Grid */}
@@ -999,13 +1171,37 @@ export default function TransactionDetail() {
                     );
                   }
 
+                  const lineEval = lineMarginById.get(li.id);
+                  const displayMarginPct =
+                    lineEval !== undefined ? Number(lineEval.marginPct).toFixed(1) : lineMargin;
+                  const isLineBelowMin = Boolean(lineEval?.belowMinimum);
+
                   return (
-                    <tr key={li.id || idx} className="hover:bg-slate-50/70 transition-colors">
+                    <tr
+                      key={li.id || idx}
+                      className={
+                        isLineBelowMin
+                          ? "bg-red-50/50 hover:bg-red-50/80 transition-colors"
+                          : "hover:bg-slate-50/70 transition-colors"
+                      }
+                    >
                       <td className="px-4 py-3 font-mono font-medium text-slate-500">
                         {li.itemNumber || idx + 1}
                       </td>
                       <td className="px-4 py-3 font-medium text-slate-900">
-                        <div>{li.description}</div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span>{li.description}</span>
+                          {isLineBelowMin && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-red-100 text-red-800 border border-red-200 text-[10px] font-semibold">
+                              Below Min ({Number(lineEval.requiredMinMarginPct).toFixed(1)}%)
+                            </span>
+                          )}
+                          {lineEval?.costEstimated && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-medium">
+                              Cost Estimated (WAC)
+                            </span>
+                          )}
+                        </div>
                         {(li.material || li.preferredVendor) && (
                           <div className="flex items-center gap-1.5 mt-1 flex-wrap">
                             {li.material && (
@@ -1027,7 +1223,9 @@ export default function TransactionDetail() {
                       </td>
                       <td className="px-4 py-3 text-end font-mono tabular-nums text-slate-600 whitespace-nowrap">
                         SAR{" "}
-                        {Number(li.costPricePerUnitExVat || 0).toLocaleString(undefined, {
+                        {Number(
+                          lineEval?.unitCost ?? li.unitCostSnapshot ?? li.costPricePerUnitExVat ?? 0
+                        ).toLocaleString(undefined, {
                           minimumFractionDigits: 2
                         })}
                       </td>
@@ -1039,11 +1237,19 @@ export default function TransactionDetail() {
                       </td>
                       <td className="px-4 py-3 text-center">
                         <div className="inline-flex flex-col items-center">
-                          <span className="px-1.5 py-0.5 rounded text-[11px] font-mono font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            {lineMargin}% GM
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[11px] font-mono font-medium border ${
+                              isLineBelowMin
+                                ? "bg-red-100 text-red-800 border-red-200"
+                                : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            }`}
+                          >
+                            {displayMarginPct}% GM
                           </span>
                           <span className="text-[11px] font-mono text-slate-400 mt-0.5">
-                            +{lineMarkup}% Markup
+                            {lineEval
+                              ? `Min ${Number(lineEval.requiredMinMarginPct).toFixed(1)}%${lineEval.minMarginSource === "MATERIAL" ? " (SKU)" : ""}`
+                              : `+${lineMarkup}% Markup`}
                           </span>
                         </div>
                       </td>

@@ -96,6 +96,7 @@ const ENTITY_MODULE_MAP: Record<string, string> = {
   DeliveryNote: "rfqs",
   PriceList: "rfqs",
   TransactionHeader: "proposals",
+  QuoteMarginApproval: "rfqs",
   LeaveRequest: "payroll",
   WorkerLoan: "payroll",
   PayrollAdjustment: "payroll",

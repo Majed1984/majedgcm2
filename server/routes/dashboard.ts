@@ -479,15 +479,18 @@ async function buildApprovalQueue(options: {
   if (allowModule("transactions")) {
     const rule = APPROVAL_ROUTING_MATRIX.quotation;
     const pendingQuotes = await prisma.transactionHeader.findMany({
-      where: { status: { in: ["Pending Approval", "Submitted"] } },
+      where: { status: { in: ["Pending Approval", "Submitted", "NEEDS_MARGIN_APPROVAL"] } },
       include: { client: true, financialSummary: true },
       orderBy: { createdAt: "desc" },
       take: takePerType,
     });
     for (const q of pendingQuotes) {
       const isCreator = Boolean(q.createdBy && isSameActor(q.createdBy, actor, role));
-      const isExecOverride = ["Admin", "System Admin", "MD / Executive Director"].includes(role);
-      const canApprove = hasPermission(role, "transactions", "approve") && (isExecOverride || !isCreator);
+      const isMarginQueue = q.status === "NEEDS_MARGIN_APPROVAL";
+      const isExecOverride = !isMarginQueue && ["Admin", "System Admin", "MD / Executive Director"].includes(role);
+      const canApprove = isMarginQueue
+        ? hasPermission(role, "rfqs", "approve") && !isCreator
+        : hasPermission(role, "transactions", "approve") && (isExecOverride || !isCreator);
       if (mode === "personal" && !canApprove) continue;
 
       items.push({
@@ -501,10 +504,12 @@ async function buildApprovalQueue(options: {
         amount: maskFinance ? "Restricted" : (q.financialSummary?.totalRevenueExVat ?? null),
         date: q.createdAt,
         dueDate: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-        priority: "MEDIUM",
+        priority: isMarginQueue ? "HIGH" : "MEDIUM",
         status: q.status === "Submitted" ? "Pending Approval" : q.status,
         route: `/transactions/${q.id}`,
-        actionRequired: "Verify BoQ pricing & margin and approve quote",
+        actionRequired: isMarginQueue
+          ? "Margin below threshold — review & approve margin override"
+          : "Verify BoQ pricing & margin and approve quote",
         requiredRoles: rule.primaryRoles,
         requiredRoleLabel: rule.primaryRoles.join(" • "),
         responsibleApprovers: resolveResponsibleUsers(directory, rule.requiredRoles, q.createdBy),

@@ -42,6 +42,7 @@ describe('reseeded role fixtures', () => {
       'MfaCredential',
       'PaymentIdempotencyRecord',
       'PurchaseOrderCharge',
+      'QuoteMarginApproval',
       'RfqLineSourcing',
     ]);
     expect(await db.$queryRawUnsafe('PRAGMA foreign_key_check')).toEqual([]);

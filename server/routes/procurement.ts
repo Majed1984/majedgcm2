@@ -18,6 +18,7 @@ import {
   PurchaseOrderChargeCreateSchema,
   GrnChargeCreateSchema,
   ChargeApprovalSchema,
+  ChargeLinkBillSchema,
 } from "../validation/group4-schemas";
 import { APPROVAL_ROUTING_MATRIX, HIGH_VALUE_PO_SOD_THRESHOLD } from "../../src/lib/approvalRouting";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
@@ -29,6 +30,8 @@ import {
   enrichPurchaseOrderWithLandedCosts,
   computeApprovedPoChargesForGrn,
   processGrnChargeApprovalTx,
+  linkVendorBillToChargeTx,
+  getAccruedLandedChargesReport,
 } from "../modules/procurement/landed-cost.service";
 import { withIdempotency, idempotentResult } from "../services/idempotency";
 
@@ -675,9 +678,81 @@ const router = express.Router();
     } catch (e: any) {
       if (e?.httpStatus || e?.statusCode) {
         const status = Number(e.httpStatus || e.statusCode);
-        return sendRouteError(res, req, e, status, "Unable to process GRN charge approval.", () => ({ error: e.message, code: e.code }));
+        return sendRouteError(res, req, e, status, "Unable to process GRN charge approval.", () => ({
+          error: e.message,
+          code: e.code,
+          ...(e.missingLines ? { missingLines: e.missingLines } : {}),
+        }));
       }
       sendServerError(res, req, e, "Failed to approve GRN landed-cost charge");
+    }
+  });
+
+  // Link a VendorBill to a posted PO or GRN landed-cost charge (settles 2025 -> 2010 AP when accrued)
+  router.post("/charges/:type/:chargeId/link-bill", async (req, res) => {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "procurement", "approve")) {
+      return res.status(403).json({
+        error: "Access denied: procurement:approve permission required to link vendor bills to landed-cost charges.",
+      });
+    }
+    const rawType = String(req.params.type || "").trim().toLowerCase();
+    if (rawType !== "po" && rawType !== "grn") {
+      return res.status(400).json({
+        error: "Invalid charge type. Expected 'po' or 'grn'.",
+        code: "INVALID_CHARGE_TYPE",
+      });
+    }
+    const body = validateStrictBody(ChargeLinkBillSchema, req, res);
+    if (!body) return;
+    try {
+      const outcome = await withIdempotency(
+        "POST /api/procurement/charges/:type/:chargeId/link-bill",
+        req,
+        async (tx) => {
+          const result = await linkVendorBillToChargeTx(tx, {
+            chargeKind: rawType,
+            chargeId: req.params.chargeId,
+            vendorBillId: body.vendorBillId,
+            actor: { id: String(user?.id || ""), name: user?.name, role },
+          });
+          return idempotentResult(200, maskEntity(result, role));
+        },
+        { required: true }
+      );
+      if (outcome.replayed) res.setHeader("Idempotency-Replayed", "true");
+      res.status(outcome.statusCode).json(outcome.body);
+    } catch (e: any) {
+      if (e?.httpStatus || e?.statusCode) {
+        const status = Number(e.httpStatus || e.statusCode);
+        return sendRouteError(res, req, e, status, "Unable to link vendor bill to landed-cost charge.", () => ({
+          error: e.message,
+          code: e.code,
+        }));
+      }
+      sendServerError(res, req, e, "Failed to link vendor bill to landed-cost charge");
+    }
+  });
+
+  // Report: unsettled accrued landed-cost charges reconciled against GL Account 2025
+  router.get("/accrued-landed-charges", async (req, res) => {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "procurement", "view") && !hasPermission(role, "finance", "view")) {
+      return res.status(403).json({ error: "Access denied: procurement:view or finance:view permission required." });
+    }
+    try {
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const offset = Number.isFinite((pagination as any).skip) ? Number((pagination as any).skip) : 0;
+      const report = await getAccruedLandedChargesReport(prisma, {
+        offset,
+        limit: pagination.limit,
+      });
+      res.setHeader("X-Pagination-Limit", String(pagination.limit));
+      res.setHeader("X-Pagination-Has-More", String(offset + report.items.length < report.totalCount));
+      res.json(maskEntity(report, role));
+    } catch (e: any) {
+      sendServerError(res, req, e, "Failed to generate accrued landed-cost charges report");
     }
   });
 
@@ -845,6 +920,7 @@ const router = express.Router();
         const chargeApp = computeApprovedPoChargesForGrn({
           poItems: po.items.map((it) => ({
             id: it.id,
+            description: it.description,
             quantity: it.quantity,
             unitPrice: it.unitPrice,
             receivedQuantity: it.receivedQuantity,
@@ -1105,7 +1181,11 @@ const router = express.Router();
       res.status(201).json(maskEntity(result, role));
     } catch (e: any) {
       if (e?.httpStatus) {
-        return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({ error: e.message, code: e.code }));
+        return sendRouteError(res, req, e, e?.httpStatus, "Unable to complete the request.", () => ({
+          error: e.message,
+          code: e.code,
+          ...(e.missingLines ? { missingLines: e.missingLines } : {}),
+        }));
       }
       if (e?.status !== 429 && e?.status !== 503) { console.error(e); }
       sendServerError(res, req, e, "Failed to log GRN and receive materials");

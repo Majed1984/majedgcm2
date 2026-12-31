@@ -7,6 +7,7 @@ export type AllocationBasis = "VALUE" | "QUANTITY" | "WEIGHT";
 
 export interface AllocationLineInput {
   id: string;
+  description?: string | null;
   quantity: number;
   unitPrice: number;
   weightKg?: number | null;
@@ -19,9 +20,41 @@ export interface AllocationLineResult {
 }
 
 /**
+ * Validate that every active line (quantity > 0) has a positive weightKg when
+ * allocating on WEIGHT basis. Never falls back to an assumed 1 kg weight.
+ */
+export function assertWeightsForBasis(basis: AllocationBasis, lines: AllocationLineInput[]): void {
+  const normalizedBasis = String(basis || "VALUE").toUpperCase() as AllocationBasis;
+  if (normalizedBasis !== "WEIGHT") return;
+
+  const missingLines = lines
+    .filter((line) => Number(line.quantity || 0) > 0)
+    .filter((line) => line.weightKg == null || !Number.isFinite(Number(line.weightKg)) || Number(line.weightKg) <= 0);
+
+  if (missingLines.length > 0) {
+    const names = missingLines.map((l) => (l.description ? `${l.description} (${l.id})` : l.id));
+    throw Object.assign(
+      new Error(
+        `WEIGHT_REQUIRED: Allocation basis WEIGHT requires a positive weightKg on PoItem or Material for line(s): ${names.join(", ")}.`
+      ),
+      {
+        code: "WEIGHT_REQUIRED",
+        httpStatus: 400,
+        statusCode: 400,
+        missingLines: missingLines.map((l) => ({
+          id: l.id,
+          description: l.description || l.id,
+        })),
+      }
+    );
+  }
+}
+
+/**
  * Allocate a monetary charge across lines in proportion to VALUE, QUANTITY, or WEIGHT.
  * Works in integer halalas; the last line absorbs any rounding remainder so the sum of
  * allocated amounts equals roundHalala(chargeAmount) to the exact halala.
+ * For WEIGHT basis, every receiving line must carry a positive weightKg (otherwise throws 400 WEIGHT_REQUIRED).
  */
 export function allocateChargeAcrossLines(
   chargeAmount: number,
@@ -30,18 +63,20 @@ export function allocateChargeAcrossLines(
 ): AllocationLineResult[] {
   const cleanTotal = roundHalala(chargeAmount);
   if (!lines.length) return [];
+
+  const normalizedBasis = String(basis || "VALUE").toUpperCase() as AllocationBasis;
+  assertWeightsForBasis(normalizedBasis, lines);
+
   const totalHalalas = Math.round(cleanTotal * 100);
   if (totalHalalas <= 0) {
     return lines.map((line) => ({ id: line.id, allocatedAmount: 0, driver: 0 }));
   }
 
-  const normalizedBasis = String(basis || "VALUE").toUpperCase() as AllocationBasis;
   const rawDrivers = lines.map((line) => {
     const qty = Math.max(0, Number(line.quantity || 0));
     const price = Math.max(0, Number(line.unitPrice || 0));
-    const unitWeight = line.weightKg != null && Number(line.weightKg) > 0 ? Number(line.weightKg) : 1;
     if (normalizedBasis === "QUANTITY") return qty;
-    if (normalizedBasis === "WEIGHT") return qty * unitWeight;
+    if (normalizedBasis === "WEIGHT") return qty * Number(line.weightKg);
     return qty * price;
   });
 
@@ -74,10 +109,13 @@ export function allocateChargeAcrossLines(
 export function computeDriverValue(basis: AllocationBasis, line: AllocationLineInput): number {
   const qty = Math.max(0, Number(line.quantity || 0));
   const price = Math.max(0, Number(line.unitPrice || 0));
-  const unitWeight = line.weightKg != null && Number(line.weightKg) > 0 ? Number(line.weightKg) : 1;
   const normalizedBasis = String(basis || "VALUE").toUpperCase() as AllocationBasis;
   if (normalizedBasis === "QUANTITY") return qty;
-  if (normalizedBasis === "WEIGHT") return qty * unitWeight;
+  if (normalizedBasis === "WEIGHT") {
+    if (qty <= 0) return 0;
+    assertWeightsForBasis("WEIGHT", [line]);
+    return qty * Number(line.weightKg);
+  }
   return qty * price;
 }
 
@@ -90,6 +128,7 @@ export function enrichPurchaseOrderWithLandedCosts<
     totalAmount: number;
     items: Array<{
       id: string;
+      description?: string | null;
       quantity: number;
       unitPrice: number;
       weightKg?: number | null;
@@ -143,6 +182,7 @@ export function enrichPurchaseOrderWithLandedCosts<
     const remainingQty = Math.max(0, Number(item.quantity || 0) - Number(item.receivedQuantity || 0));
     return {
       id: item.id,
+      description: item.description || item.id,
       quantity: remainingQty > 0 ? remainingQty : Number(item.quantity || 0),
       unitPrice: Number(item.unitPrice || 0),
       weightKg: item.weightKg ?? item.material?.weightKg ?? null,
@@ -150,17 +190,26 @@ export function enrichPurchaseOrderWithLandedCosts<
   });
 
   const plannedByPoItem = new Map<string, number>();
+  let weightAllocationWarning: string | null = null;
   for (const charge of charges) {
     if (charge.status !== "APPROVED") continue;
     const unallocated = roundHalala(Number(charge.amount || 0) - Number(charge.allocatedAmount || 0));
     if (unallocated <= 0) continue;
-    const allocs = allocateChargeAcrossLines(
-      unallocated,
-      (charge.allocationBasis as AllocationBasis) || "VALUE",
-      remainingLines
-    );
-    for (const a of allocs) {
-      plannedByPoItem.set(a.id, roundHalala((plannedByPoItem.get(a.id) || 0) + a.allocatedAmount));
+    try {
+      const allocs = allocateChargeAcrossLines(
+        unallocated,
+        (charge.allocationBasis as AllocationBasis) || "VALUE",
+        remainingLines
+      );
+      for (const a of allocs) {
+        plannedByPoItem.set(a.id, roundHalala((plannedByPoItem.get(a.id) || 0) + a.allocatedAmount));
+      }
+    } catch (err: any) {
+      if (err?.code === "WEIGHT_REQUIRED") {
+        weightAllocationWarning = err.message;
+      } else {
+        throw err;
+      }
     }
   }
 
@@ -214,6 +263,7 @@ export function enrichPurchaseOrderWithLandedCosts<
       totalGrnCharges,
       totalAllocatedCharges,
       totalLandedAmount,
+      ...(weightAllocationWarning ? { weightWarning: weightAllocationWarning } : {}),
     },
   };
 }
@@ -236,10 +286,12 @@ export interface GrnChargeApplicationResult {
 /**
  * Compute how approved PO charges are pro-rated and allocated across the items
  * being received in a specific GRN.
+ * Throws 400 WEIGHT_REQUIRED if any charge uses WEIGHT basis and any active line lacks weightKg.
  */
 export function computeApprovedPoChargesForGrn(params: {
   poItems: Array<{
     id: string;
+    description?: string | null;
     quantity: number;
     unitPrice: number;
     receivedQuantity: number;
@@ -268,6 +320,7 @@ export function computeApprovedPoChargesForGrn(params: {
     .filter((item) => (receiptQuantities.get(item.id) || 0) > 0)
     .map((item) => ({
       id: item.id,
+      description: item.description || item.id,
       quantity: receiptQuantities.get(item.id) || 0,
       unitPrice: Number(item.unitPrice || 0),
       weightKg: item.weightKg ?? item.materialWeightKg ?? null,
@@ -278,6 +331,7 @@ export function computeApprovedPoChargesForGrn(params: {
     const remBefore = Math.max(Number(item.quantity || 0) - Number(item.receivedQuantity || 0), rec);
     return {
       id: item.id,
+      description: item.description || item.id,
       quantity: Math.max(0, remBefore),
       unitPrice: Number(item.unitPrice || 0),
       weightKg: item.weightKg ?? item.materialWeightKg ?? null,
@@ -298,8 +352,16 @@ export function computeApprovedPoChargesForGrn(params: {
     if (remainingAmount <= 0 && remainingVat <= 0) continue;
 
     const basis = ((charge.allocationBasis || "VALUE").toUpperCase() as AllocationBasis);
+    // Validate all receiving lines first (and remaining PO lines if pro-rating partial receipt)
+    assertWeightsForBasis(basis, receiptLines);
+    if (!isFinalReceipt) {
+      assertWeightsForBasis(basis, remainingBeforeLines);
+    }
+
     const receiptDriver = receiptLines.reduce((sum, l) => sum + computeDriverValue(basis, l), 0);
-    const remainingPoDriver = remainingBeforeLines.reduce((sum, l) => sum + computeDriverValue(basis, l), 0);
+    const remainingPoDriver = isFinalReceipt
+      ? receiptDriver
+      : remainingBeforeLines.reduce((sum, l) => sum + computeDriverValue(basis, l), 0);
 
     let portionAmount: number;
     let portionVat: number;
@@ -360,6 +422,24 @@ export function computeApprovedPoChargesForGrn(params: {
 /**
  * Approve or reject a late GRN charge and post the inventory/COGS landed-cost adjustment
  * within an active serializable Prisma transaction.
+ *
+ * Late-Charge Inventory vs COGS Split Rule:
+ * Because a warehouse may already contain older stock of the same SKU prior to this GRN,
+ * we cannot use raw warehouse on-hand quantity alone to decide how much of THIS receipt
+ * remains unsold (older stock would mask subsequent sales of this receipt).
+ * Instead, for each received line:
+ *   1. Sum outbound movements (`ISSUE` and `DELIVERY`) for that material in that warehouse
+ *      occurring on or after the GRN receipt timestamp (`grn.receivedDate`), capped at
+ *      the GRN's `receivedQuantity`:
+ *        quantitySoldSinceReceipt = min(receivedQty, sum(ISSUE/DELIVERY qty >= grn.receivedDate))
+ *   2. Compute the receipt's unsold share bounded by current warehouse on-hand quantity:
+ *        remainingFromReceipt = max(0, min(warehouseOnHand, receivedQty - quantitySoldSinceReceipt))
+ *        onHandShare = (receivedQty > 0 && warehouseOnHand > 0)
+ *          ? min(1, remainingFromReceipt / receivedQty)
+ *          : 0
+ *   3. Capitalise `charge * onHandShare` into Inventory (1300) and spread it over the current
+ *      `warehouseOnHand` when updating WarehouseStock WAC (and global Material WAC); expense
+ *      the remainder `charge - capitalizedAmount` to COGS (5010).
  */
 export async function processGrnChargeApprovalTx(
   tx: any,
@@ -440,6 +520,7 @@ export async function processGrnChargeApprovalTx(
 
   const lineInputs: AllocationLineInput[] = grnItems.map((gi: any) => ({
     id: gi.id,
+    description: gi.poItem?.description || gi.material?.name || gi.id,
     quantity: Number(gi.receivedQuantity || 0),
     unitPrice: Number(gi.unitPrice || 0),
     weightKg: gi.poItem?.weightKg ?? gi.material?.weightKg ?? null,
@@ -465,6 +546,7 @@ export async function processGrnChargeApprovalTx(
     receivedQuantity: number;
     remainingOnHandQuantity: number;
     soldQuantity: number;
+    onHandShare: number;
     capitalizedAmount: number;
     expensedCogsAmount: number;
     previousWac: number | null;
@@ -481,6 +563,8 @@ export async function processGrnChargeApprovalTx(
       await tx.material.updateMany({ where: { id: String(matId) }, data: { id: String(matId) } });
     }
 
+    const grnDateCutoff = grn.receivedDate instanceof Date ? grn.receivedDate : new Date(grn.receivedDate);
+
     for (const alloc of allocations) {
       const gi = grnItems.find((row: any) => row.id === alloc.id);
       if (!gi) continue;
@@ -489,6 +573,8 @@ export async function processGrnChargeApprovalTx(
       const targetWhId = gi.warehouseId || grn.warehouseId || null;
 
       let remainingOnHand = 0;
+      let quantitySoldSinceReceipt = 0;
+      let onHandShare = 0;
       let capAmount = 0;
       let cogsAmount = lineCharge;
       let previousWac: number | null = null;
@@ -502,9 +588,27 @@ export async function processGrnChargeApprovalTx(
             })
           : null;
 
-        const currentOnHand = Math.max(0, Number(ws ? ws.quantity : material?.quantity ?? 0));
-        remainingOnHand = Math.min(receivedQty, currentOnHand);
-        capAmount = roundHalala(lineCharge * (remainingOnHand / receivedQty));
+        const warehouseOnHand = Math.max(0, Number(ws ? ws.quantity : material?.quantity ?? 0));
+
+        // Sum ISSUE and DELIVERY outbound movements for this material/warehouse on or after the GRN date,
+        // capped at the received quantity of this GRN line.
+        const outboundAgg = await tx.materialMovement.aggregate({
+          where: {
+            materialId: gi.materialId,
+            ...(targetWhId ? { warehouseId: targetWhId } : {}),
+            type: { in: ["ISSUE", "DELIVERY"] },
+            createdAt: { gte: grnDateCutoff },
+          },
+          _sum: { quantity: true },
+        });
+        const rawSoldQty = Math.max(0, Number(outboundAgg._sum?.quantity || 0));
+        quantitySoldSinceReceipt = Math.min(receivedQty, rawSoldQty);
+
+        remainingOnHand = Math.max(0, Math.min(warehouseOnHand, receivedQty - quantitySoldSinceReceipt));
+        onHandShare =
+          receivedQty > 0 && warehouseOnHand > 0 ? Math.min(1, remainingOnHand / receivedQty) : 0;
+
+        capAmount = roundHalala(lineCharge * onHandShare);
         cogsAmount = roundHalala(lineCharge - capAmount);
 
         if (ws && ws.quantity > 0 && capAmount > 0) {
@@ -551,7 +655,8 @@ export async function processGrnChargeApprovalTx(
         allocatedCharge: lineCharge,
         receivedQuantity: receivedQty,
         remainingOnHandQuantity: remainingOnHand,
-        soldQuantity: roundHalala(Math.max(0, receivedQty - remainingOnHand)),
+        soldQuantity: roundHalala(quantitySoldSinceReceipt),
+        onHandShare: Number(onHandShare.toFixed(6)),
         capitalizedAmount: capAmount,
         expensedCogsAmount: cogsAmount,
         previousWac,
@@ -704,5 +809,421 @@ export async function processGrnChargeApprovalTx(
     charge: applied,
     journalEntry,
     lineAdjustments,
+  };
+}
+
+/**
+ * Link a VendorBill to a posted PurchaseOrderCharge or GrnCharge and settle accrued
+ * landed-cost liability (2025 -> 2010 AP) when applicable.
+ *
+ * - Accrued charge (no invoiceRef at posting): posts Dr 2025 / Cr AP 2010 for the posted
+ *   accrued charge amount (no VAT line — VAT is handled by the VendorBill). If the linked
+ *   VendorBill already has a POSTED VENDOR_BILL journal entry crediting 2010, credits the
+ *   bill's expense/GRNI debit account (5010/2020) instead of crediting AP 2010 a second time.
+ * - Invoiced charge (invoiceRef at posting): posts nothing new (only links); VendorBill
+ *   approval nets out linked charge amounts so AP 2010 is never doubled.
+ * - Enforces SoD (linker != charge creator), single-bill linking (409), and bill coverage (409).
+ */
+export async function linkVendorBillToChargeTx(
+  tx: any,
+  params: {
+    chargeKind: "po" | "grn";
+    chargeId: string;
+    vendorBillId: string;
+    actor: { id: string; name?: string; role: string };
+  }
+) {
+  const { chargeKind, chargeId, vendorBillId, actor } = params;
+  const fail = (message: string, code: string, httpStatus = 400): never => {
+    throw Object.assign(new Error(message), { code, httpStatus, statusCode: httpStatus });
+  };
+
+  const charge =
+    chargeKind === "po"
+      ? await tx.purchaseOrderCharge.findUnique({
+          where: { id: chargeId },
+          include: { purchaseOrder: { select: { id: true, code: true } } },
+        })
+      : await tx.grnCharge.findUnique({
+          where: { id: chargeId },
+          include: {
+            grn: { select: { id: true, code: true } },
+            purchaseOrder: { select: { id: true, code: true } },
+          },
+        });
+
+  if (!charge) {
+    fail("Landed-cost charge not found.", "CHARGE_NOT_FOUND", 404);
+  }
+
+  // SoD: the linker must not be the charge creator
+  if (
+    !actor?.id ||
+    String(charge.createdById) === String(actor.id) ||
+    isSameActor(charge.createdById, actor, actor.role)
+  ) {
+    fail(
+      "Separation of Duties violation: the user who created a landed-cost charge cannot link it to a vendor bill.",
+      "SOD_VIOLATION",
+      403
+    );
+  }
+
+  // Charge must not already be linked to any vendor bill
+  if (charge.vendorBillId) {
+    fail(
+      `Landed-cost charge is already linked to vendor bill ${charge.vendorBillId}. A charge can only be linked to one bill.`,
+      "CHARGE_ALREADY_LINKED",
+      409
+    );
+  }
+
+  // Charge must have been posted (allocated on GRN for PO charge, or APPLIED for GRN charge)
+  const postedExVat =
+    chargeKind === "po"
+      ? roundHalala(Number(charge.allocatedAmount || 0))
+      : charge.status === "APPLIED"
+      ? roundHalala(Number(charge.amount || 0))
+      : 0;
+  const postedVat =
+    chargeKind === "po"
+      ? roundHalala(Number(charge.allocatedVatAmount || 0))
+      : charge.status === "APPLIED"
+      ? roundHalala(Number(charge.vatAmount || 0))
+      : 0;
+  const postedTotal = roundHalala(postedExVat + postedVat);
+
+  if (
+    postedExVat <= 0 ||
+    (chargeKind === "po" && !["APPROVED", "APPLIED"].includes(charge.status)) ||
+    (chargeKind === "grn" && charge.status !== "APPLIED")
+  ) {
+    fail(
+      "Only posted landed-cost charges (received on a GRN or applied as a late GRN charge) can be linked to a vendor bill.",
+      "CHARGE_NOT_POSTED",
+      409
+    );
+  }
+
+  const vendorBill = await tx.vendorBill.findUnique({
+    where: { id: vendorBillId },
+    include: {
+      poCharges: true,
+      grnCharges: true,
+    },
+  });
+
+  if (!vendorBill) {
+    fail("Vendor bill not found.", "VENDOR_BILL_NOT_FOUND", 404);
+  }
+  if (vendorBill.status === "CANCELLED") {
+    fail(`Vendor bill ${vendorBill.code} is CANCELLED and cannot settle charges.`, "VENDOR_BILL_CANCELLED", 409);
+  }
+
+  // Compute already-linked amounts on this vendor bill to verify bill coverage
+  const existingLinkedExVat = roundHalala(
+    (vendorBill.poCharges || []).reduce((s: number, c: any) => s + Number(c.allocatedAmount || 0), 0) +
+      (vendorBill.grnCharges || []).reduce((s: number, c: any) => s + Number(c.amount || 0), 0)
+  );
+  const existingLinkedTotal = roundHalala(
+    (vendorBill.poCharges || []).reduce(
+      (s: number, c: any) => s + Number(c.allocatedAmount || 0) + Number(c.allocatedVatAmount || 0),
+      0
+    ) +
+      (vendorBill.grnCharges || []).reduce(
+        (s: number, c: any) => s + Number(c.amount || 0) + Number(c.vatAmount || 0),
+        0
+      )
+  );
+
+  const billTotal = roundHalala(Number(vendorBill.totalAmount || 0));
+  const billSubtotal = roundHalala(Number(vendorBill.subtotal || 0));
+
+  if (
+    roundHalala(existingLinkedTotal + postedTotal) > billTotal + 0.001 ||
+    (billSubtotal > 0 && roundHalala(existingLinkedExVat + postedExVat) > billSubtotal + 0.001)
+  ) {
+    fail(
+      `Vendor bill ${vendorBill.code} (subtotal SAR ${billSubtotal}, total SAR ${billTotal}) does not cover this charge (SAR ${postedExVat} ex-VAT, SAR ${postedTotal} incl. VAT) alongside already-linked charges (SAR ${existingLinkedTotal}).`,
+      "VENDOR_BILL_INSUFFICIENT_AMOUNT",
+      409
+    );
+  }
+
+  const hasInvoiceRef = Boolean(charge.invoiceRef && String(charge.invoiceRef).trim().length > 0);
+  let settlementJournalEntry: any = null;
+
+  if (!hasInvoiceRef) {
+    // Accrued charge sitting in account 2025 -> clear 2025!
+    await AccountingAutomationService.assertAccountingPeriodOpen(new Date(), tx);
+
+    const accruedAcc = await AccountingAutomationService.getOrCreateAccount(
+      {
+        code: "2025",
+        name: "Accrued Landed Cost Charges (Freight & Customs)",
+        nameAr: "مصروفات الاستيراد والشحن والجمارك المستحقة",
+        type: "LIABILITY",
+        category: "CURRENT_LIABILITIES",
+      },
+      tx
+    );
+
+    // Check if the vendor bill ALREADY has a POSTED VENDOR_BILL JE crediting AP 2010
+    const existingBillJe = await tx.journalEntry.findFirst({
+      where: {
+        referenceType: "VENDOR_BILL",
+        referenceId: vendorBill.id,
+        status: "POSTED",
+      },
+      include: {
+        lines: { include: { account: true } },
+      },
+    });
+
+    let creditAccountId: string;
+    let creditDescription: string;
+
+    if (existingBillJe) {
+      // Bill already credited AP 2010 for its full totalAmount. To clear 2025 without doubling AP 2010,
+      // credit the bill's non-VAT debit account (5010 Direct Cost / 2020 GRNI).
+      const billDebitLine = existingBillJe.lines.find(
+        (l: any) => Number(l.debit || 0) > 0 && l.account?.code !== "1050"
+      );
+      if (billDebitLine) {
+        creditAccountId = billDebitLine.accountId;
+        creditDescription = `Offset already-posted Vendor Bill ${vendorBill.code} debit (${billDebitLine.account?.code}) on landed-cost accrual settlement`;
+      } else {
+        const expAcc = await AccountingAutomationService.getOrCreateAccount(
+          {
+            code: "5010",
+            name: "Direct Operating & Mobilization Costs (COGS)",
+            nameAr: "تكاليف التشغيل المباشرة والتحشيد (COGS)",
+            type: "EXPENSE",
+            category: "COGS",
+          },
+          tx
+        );
+        creditAccountId = expAcc.id;
+        creditDescription = `Offset already-posted Vendor Bill ${vendorBill.code} cost on landed-cost accrual settlement`;
+      }
+    } else {
+      // Standard flow: VendorBill not yet posted to GL -> Dr 2025 / Cr AP 2010 (no VAT; bill handles VAT).
+      const apAcc = await AccountingAutomationService.getOrCreateAccount(
+        {
+          code: "2010",
+          name: "Accounts Payable (Trade Vendors)",
+          nameAr: "الموردون والذمم الدائنة التجارية",
+          type: "LIABILITY",
+          category: "CURRENT_LIABILITIES",
+        },
+        tx
+      );
+      creditAccountId = apAcc.id;
+      creditDescription = `Reclassify accrued ${charge.chargeType} landed-cost charge to AP (2010) via Vendor Bill ${vendorBill.code}`;
+    }
+
+    const jvCode = await AccountingAutomationService.generateJvCode("JV-LCS", tx);
+    settlementJournalEntry = await postJournalEntry(tx, {
+      code: jvCode,
+      entryDate: new Date(),
+      description: `Settle accrued ${charge.chargeType} landed-cost charge against Vendor Bill ${vendorBill.code} (${vendorBill.vendorBillNo})`,
+      referenceType: "LANDED_COST_SETTLEMENT",
+      referenceId: charge.id,
+      lines: [
+        {
+          accountId: accruedAcc.id,
+          debit: postedTotal,
+          credit: 0,
+          description: `Clear Accrued Landed Cost Charges (2025) for ${chargeKind.toUpperCase()} charge ${charge.id} via ${vendorBill.code}`,
+        },
+        {
+          accountId: creditAccountId,
+          debit: 0,
+          credit: postedTotal,
+          description: creditDescription,
+        },
+      ],
+      actor,
+      auditDetails: `Settled accrued ${charge.chargeType} charge ${charge.id} (SAR ${postedTotal}) against Vendor Bill ${vendorBill.code} (${jvCode}).`,
+    });
+  }
+
+  const now = new Date();
+  const updatedCharge =
+    chargeKind === "po"
+      ? await tx.purchaseOrderCharge.update({
+          where: { id: charge.id },
+          data: {
+            vendorBillId: vendorBill.id,
+            settledAt: now,
+            settledById: String(actor.id),
+            settlementJournalEntryId: settlementJournalEntry?.id || null,
+          },
+          include: {
+            supplier: { select: { id: true, code: true, name: true } },
+            vendorBill: { select: { id: true, code: true, vendorBillNo: true, status: true, totalAmount: true } },
+          },
+        })
+      : await tx.grnCharge.update({
+          where: { id: charge.id },
+          data: {
+            vendorBillId: vendorBill.id,
+            settledAt: now,
+            settledById: String(actor.id),
+            settlementJournalEntryId: settlementJournalEntry?.id || null,
+          },
+          include: {
+            supplier: { select: { id: true, code: true, name: true } },
+            vendorBill: { select: { id: true, code: true, vendorBillNo: true, status: true, totalAmount: true } },
+          },
+        });
+
+  await logAudit(
+    "LINK_VENDOR_BILL",
+    chargeKind === "po" ? "PurchaseOrderCharge" : "GrnCharge",
+    charge.id,
+    `Linked ${hasInvoiceRef ? "invoiced" : "accrued"} ${charge.chargeType} charge (SAR ${postedTotal}) to Vendor Bill ${vendorBill.code} (${vendorBill.vendorBillNo})${settlementJournalEntry ? ` with settlement ${settlementJournalEntry.code}` : " (no additional GL entry)"}`,
+    actor,
+    tx
+  );
+
+  return {
+    chargeType: chargeKind,
+    charge: updatedCharge,
+    vendorBill: {
+      id: vendorBill.id,
+      code: vendorBill.code,
+      vendorBillNo: vendorBill.vendorBillNo,
+      status: vendorBill.status,
+      subtotal: vendorBill.subtotal,
+      vatAmount: vendorBill.vatAmount,
+      totalAmount: vendorBill.totalAmount,
+    },
+    settlementMode: hasInvoiceRef ? "LINK_ONLY_ALREADY_IN_AP" : "ACCRUAL_CLEARED_TO_AP",
+    settlementJournalEntry,
+  };
+}
+
+/**
+ * List all unsettled accrued landed-cost charges (no invoiceRef, posted to 2025,
+ * not yet linked to a VendorBill) with age in days, plus account 2025 GL balance
+ * reconciliation.
+ */
+export async function getAccruedLandedChargesReport(
+  db: any,
+  pagination?: { offset: number; limit: number }
+) {
+  const [poCharges, grnCharges, acc2025Agg] = await Promise.all([
+    db.purchaseOrderCharge.findMany({
+      where: {
+        vendorBillId: null,
+        allocatedAmount: { gt: 0 },
+        status: { in: ["APPROVED", "APPLIED"] },
+        OR: [{ invoiceRef: null }, { invoiceRef: "" }],
+      },
+      include: {
+        purchaseOrder: { select: { id: true, code: true, supplierName: true } },
+        supplier: { select: { id: true, code: true, name: true } },
+      },
+      orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
+    }),
+    db.grnCharge.findMany({
+      where: {
+        vendorBillId: null,
+        status: "APPLIED",
+        OR: [{ invoiceRef: null }, { invoiceRef: "" }],
+      },
+      include: {
+        grn: { select: { id: true, code: true, receivedDate: true } },
+        purchaseOrder: { select: { id: true, code: true, supplierName: true } },
+        supplier: { select: { id: true, code: true, name: true } },
+      },
+      orderBy: [{ approvedAt: "asc" }, { id: "asc" }],
+    }),
+    db.journalEntryLine.aggregate({
+      where: {
+        account: { code: "2025" },
+        journalEntry: { status: "POSTED" },
+      },
+      _sum: { credit: true, debit: true },
+    }),
+  ]);
+
+  const nowMs = Date.now();
+  const calcAgeDays = (dt: Date | string | null | undefined) => {
+    if (!dt) return 0;
+    const ms = new Date(dt).getTime();
+    if (!Number.isFinite(ms)) return 0;
+    return Math.max(0, Math.floor((nowMs - ms) / (1000 * 60 * 60 * 24)));
+  };
+
+  const allItems = [
+    ...poCharges.map((c: any) => {
+      const amount = roundHalala(Number(c.allocatedAmount || 0));
+      const vatAmount = roundHalala(Number(c.allocatedVatAmount || 0));
+      const accruedAmount = roundHalala(amount + vatAmount);
+      const postedAt = c.approvedAt || c.updatedAt || c.createdAt;
+      return {
+        type: "po" as const,
+        chargeId: c.id,
+        purchaseOrderId: c.purchaseOrderId,
+        purchaseOrderCode: c.purchaseOrder?.code || null,
+        grnId: null as string | null,
+        grnCode: null as string | null,
+        chargeType: c.chargeType,
+        description: c.description || null,
+        supplierName: c.supplier?.name || c.purchaseOrder?.supplierName || null,
+        amount,
+        vatAmount,
+        accruedAmount,
+        postedAt,
+        ageDays: calcAgeDays(postedAt),
+        journalEntryId: c.journalEntryId || null,
+      };
+    }),
+    ...grnCharges.map((c: any) => {
+      const amount = roundHalala(Number(c.amount || 0));
+      const vatAmount = roundHalala(Number(c.vatAmount || 0));
+      const accruedAmount = roundHalala(amount + vatAmount);
+      const postedAt = c.approvedAt || c.createdAt;
+      return {
+        type: "grn" as const,
+        chargeId: c.id,
+        purchaseOrderId: c.purchaseOrderId,
+        purchaseOrderCode: c.purchaseOrder?.code || null,
+        grnId: c.grnId,
+        grnCode: c.grn?.code || null,
+        chargeType: c.chargeType,
+        description: c.description || null,
+        supplierName: c.supplier?.name || c.purchaseOrder?.supplierName || null,
+        amount,
+        vatAmount,
+        accruedAmount,
+        postedAt,
+        ageDays: calcAgeDays(postedAt),
+        journalEntryId: c.journalEntryId || null,
+      };
+    }),
+  ].sort((a, b) => new Date(a.postedAt).getTime() - new Date(b.postedAt).getTime());
+
+  const totalExVatAmount = roundHalala(allItems.reduce((s, r) => s + r.amount, 0));
+  const totalAccruedAmount = roundHalala(allItems.reduce((s, r) => s + r.accruedAmount, 0));
+  const account2025Balance = roundHalala(
+    Number(acc2025Agg._sum?.credit || 0) - Number(acc2025Agg._sum?.debit || 0)
+  );
+  const variance = roundHalala(account2025Balance - totalAccruedAmount);
+
+  const offset = pagination && Number.isFinite(pagination.offset) ? Math.max(0, pagination.offset) : 0;
+  const limit = pagination && Number.isFinite(pagination.limit) ? Math.max(1, pagination.limit) : allItems.length || 100;
+  const pageItems = allItems.slice(offset, offset + limit);
+
+  return {
+    items: pageItems,
+    totalCount: allItems.length,
+    totalExVatAmount,
+    totalAccruedAmount,
+    account2025Balance,
+    variance,
+    reconciled: Math.abs(variance) <= 0.01,
   };
 }

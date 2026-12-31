@@ -316,6 +316,16 @@
       "id": "M63",
       "name": "20270115000000_landed_cost_charges_and_grn_items",
       "sha256": "b24103ce7a639958720f6b1d7fb6641d905bfc4b9bf61caa8a798bb0fc199cb7"
+    },
+    {
+      "id": "M64",
+      "name": "20270116000000_landed_cost_charge_bill_settlement",
+      "sha256": "447f241640f2601dd783f85f0b7e3131448b86992a288f57836ce33ee20969c7"
+    },
+    {
+      "id": "M65",
+      "name": "20270117000000_quote_margin_guard",
+      "sha256": "f87aa9ba1110b338d4d201d8f2e119d37cfe6b3b732f98f8b398d080784d2f95"
     }
   ],
   "historicalMigrationCompatibility": {

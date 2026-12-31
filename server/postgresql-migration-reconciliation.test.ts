@@ -35,6 +35,77 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
   };
   const migrationDirs = manifest.migrations.map((m) => m.name);
 
+  // Independent hard-coded SHA-256 ledger of historical migrations (M1..M64).
+  // Kept strictly separate from prisma/migrations-checksum-manifest.json so editing
+  // an existing migration and the manifest together STILL fails verification.
+  const PINNED_HISTORICAL_MIGRATION_CHECKSUMS: Record<string, string> = {
+    "20260811000000_init_postgres": "27e046cf03d98cb19f5063f270f619bbc1807508b4e5c5b770747f75150a8883",
+    "20261021000000_add_stage_cost_line_item": "682e49d105d47cbf821eec50de94449b93599ded120dc66cbe2244ad066d0bc3",
+    "20261101000000_smr_vendor_bill_ipc_backfill": "70a5751bf79f5c1cbb34f480ebf7702feb6bae52ec927645395327131f860f3f",
+    "20261101010000_automated_data_repair_and_reconciliation": "e709b91cc7e739acf2eb9587f625397dd3c81146483caeae01c9ddb93a0ddc1f",
+    "20261108000000_unify_ready_record_columns": "b20e70cc8c63ed2211b21b980ab8b95c8550691511494afdf1d380518d6fee2c",
+    "20261109000000_durable_idempotency_issuance_settings": "4461135303f3574eca0d6cf274df068a099e6e1ff68fc78b08d1f03da764ef31",
+    "20261110000000_schema_parity_and_accounting_reconciliation": "b12a8178d80340e88945d432d7df976e041ef8db3ea1c689c1924a3d406f0d80",
+    "20261111000000_safe_journal_discrepancy_forward_fix": "4a5367f80162b95162f1e4d27cff8a5b40b898beddaed9b6b74a398da7c5c4c4",
+    "20261112000000_consumed_download_token_forward_fix": "02b7678037e45e300d4dbc7cb2072679c588a2b4abe091e21d3c21c6f7e017d7",
+    "20261113000000_enforce_consumed_download_token_uniqueness": "0bb16804e327a757926754f747b6ba253d4df34655d6a01e8c1c164097667d6c",
+    "20261114000000_payroll_batch_source_provenance": "228590b699ec9f185264dda6df59f9177f2ed83ebafc931733f08cd0b7370afd",
+    "20261115000000_wave2_sales_inventory_billing": "86eaf9c46735421ef04c9e6eaa8e7588535a7abf92822e93cf3c5d57f5704a69",
+    "20261116000000_wave3_pos_b2c_reporting": "c5654f570c5fa7a20d181003f0fb89698c29b8e0051ac0f7243a150866396067",
+    "20261117000000_wave4_payroll_hr_portal": "70ae428a2deacb34a95e445e83f713b66c51d84b42a29d5db40ae584cd9322e0",
+    "20261118000000_wave5_treasury_fiscal_governance": "5a5c92cfef907ec429162c15fb3e19202b83544228d49517357da352173eae36",
+    "20261119000000_manpower_m3_compliance_billing": "06c3f0890a7f5e15d605457be99897deca1cd67fb897a1938cd00659f4f016ce",
+    "20261120000000_wave_c5_structural_fks_fleet_ksa_compliance": "a42e81e221ee303446400d6d0e7a3758ec79c7c2bab5518d19cd49ee5f97cc58",
+    "20261201000000_personnel_domain_hr_review": "b91363c398e5300d02588a946154f1dccfe57626ee6cc705bea2e66ff7e841ad",
+    "20261202000000_company_monthly_payroll": "d1d6292591bfa7cf0c731791567fa8b9385ea96c980cc0c19699064a494d5b83",
+    "20261203000000_project_resource_requisitions": "483902fad1ec0b95d1f362c7a25173febf5e027f0ae0a0c912fe57e60d8bdcec",
+    "20261204000000_enquiry_classification": "e766461314ef9229a463b261fa79189b886cc10971107b1799c7748988350145",
+    "20261205000000_project_time_and_independent_requests": "886809518568c2b1d85c8ecffa85a9b03c121348ec111c6c836d4a64091afc9f",
+    "20261206000000_commercial_details_and_material_cost_separation": "1f5f208bd6bbd7a08e666e062aae649a568e199d0b050ceefea6282b46390559",
+    "20261207000000_posted_only_discrepancy_balances": "13fcb7f18b10d685e041ceb7e7ec20216eab64a508aedca3748b6416dff8f3b5",
+    "20261208000000_project_access_and_mfa": "4d4736652370776a43ea27930bcfa9c7be1175ea11ef9db3ea4b681702e69249",
+    "20261209000000_effective_payroll_policies": "ccb965f98785294dbd1b83d897b014e1eeeadb3071a973e4df87c9829772c537",
+    "20261210000000_project_workflow_controls": "a8ead1d7f63d2f0ce068cc241bdae27cd7e71eaf9458b2c80adf0cda0bf3483e",
+    "20261211000000_fleet_wave_f3_rates_operators_compliance_telemetry": "db0ce1854abb3418e511964678affd1d293ac5b79c30a66ea3733e7a0595d706",
+    "20261212000000_fleet_wave_f4_timesheets_parts_pm_gl": "6b3e6f66e8467ee4ec1e9a91aceae83ceafb4e68d50144c6f378eff83f0485f7",
+    "20261213000000_project_wave_p3_billing_model_pm_fk_gl": "3ad308206f57ddf53b390a18d2b077a4f98c61494120d6e55908337f28cdbda7",
+    "20261214000000_project_wave_p4_boq_3d_vo_cost_control": "eefb6195be73ca569a4d848e165e27682027105de9e197f476a936f7769163ef",
+    "20261215000000_project_wave_p5_subcontracts_wip_gl": "a8e2693e8b5208e65b96cf03378a552c5023de3eb14c240ef3471cca5d39a2dc",
+    "20261216000000_project_wave_p6_field_ops_snags_dlp": "60a3f6e144e04bb998a84182a5062b1ec809c749ec042a53eda834fe3370fa58",
+    "20261217000000_manpower_wave_m4_security_payroll_gl_integrity": "daeae2a1af0baf311464e0c13b8a7ff290ae1d0d82573b2c4cb539eefb141f41",
+    "20261218000000_manpower_wave_m5_compliance_burdened_cost_ux": "85981ea701a4173033efdf323bd0d0e7dc4fc10befe8f3761cb474a5cb8afeb3",
+    "20261219000000_manpower_wave_m6_outsourced_gosi_eosb_mudad": "7d8416c52b0a499397936539e0a8838cf6eaeaae4ddfc9589e33548510c2ff36",
+    "20261220000000_manpower_wave_m7_camps_worker360_pdfs_ar": "7617eba24bad8fdb87502fb8193df328da9f9127ae7b95b2a93b7df0ebfe2ba4",
+    "20261221000000_durable_fiscal_documents": "6ee48eaae7121ddd6673a64892a284326fc428f096247e9feae5fe8fa59e8f80",
+    "20261222000000_material_supply_trading_chain": "2a3e0823f691d1dd5ffa29dcac25f5acb4a3e63604c3bdbe0668853edad3be31",
+    "20261223000000_contract_metadata_workflow_recorrection": "f9c872cff8c80fc78db55dd2f988903a55a09c4c4f9a3f7162513ab9d878529b",
+    "20261224000000_project_planning_execution_claims": "6ec697579ce226d0664cafcab5f3b08ce9c46e55c5ae298c7bc83cc9f34c1d46",
+    "20261225000000_payroll_payment_bank": "2469f949195653bb630cf2fd97d41f083fbd2dd506edbde73bb1133bd784247f",
+    "20261226000000_project_integrity_backstops": "e5f3042f27cef329a9a9b4a5f4d4e39fb874a48b2dd75dbf1310842f78ba87ed",
+    "20261227000000_erp_review_integrity": "19d15ffdc258760f053b67a15bc5a29870b11df6fbcd3cfe945b21bce8ad6fdd",
+    "20261228000000_payroll_legacy_approval_safety": "f2077b7d1d0bdc41faca01a1d6d5f21beb7853b51c0c14236da16298c994a553",
+    "20261229000000_finance_controls_hardening": "4cd2a1262b555e99fab5be515159bb89dde5daa10628cc36d0b957b2e88d8403",
+    "20261230000000_sales_procurement_contract_controls": "576ac9605ac45591ac9e72d4a4b4e2166c9beb9ebdf4f8c1b8edac12f5c5686e",
+    "20261231000000_security_auth_documents_hardening": "d602e8cfde7147f8ec1b90f3b8040627f7474082825345faa891df6ad759ee9b",
+    "20270101000000_fleet_manpower_payroll_policy_rules": "007d8913701556f38f97680ce6bc966f694b4297b4d2d5dea55f23ec461904b1",
+    "20270102000000_data_model_indexes_restrict_checks": "042e4eb86f2a4b7c73022ee418d8aa3ff887dd2ee669c126d293b743c25aee63",
+    "20270103000000_reconcile_status_and_fuel": "a9f0734aabcf575c0db0b68934c4d837c6feb47fd7361a2f19bfa9f25d3cdc48",
+    "20270104000000_payment_posting": "88fced21197ffe420806353c91fed97a782c991c5ecf18d1fb214ce661f71c44",
+    "20270105000000_active_requisition_po": "4e74be6b65156b497587aaadb7b5ec38bae85ff77ff41c20b852e8038eccf111",
+    "20270106000000_native_schema_parity": "78d12e75591faa4ba4307c4529ed703d0cf2f040df598011272b568b6bf354c4",
+    "20270107000000_journal_balance_trigger": "562afab7820c90573e0ba6b9ee151605fb57bdd43ed1b25c7ee705c06df05556",
+    "20270108000000_journal_insert_trigger_and_quarantine_review": "7658813fd44d0f3ef6828fb4d13ad4dcc6c14663517f6aa1f4b030369405cf70",
+    "20270109000000_journal_exception_resolved_enforcement": "97437f7295518a5f3792e40e3684412d520d041a9cc2cf189826db4b771a2f46",
+    "20270110000000_contract_billing_advance_approval": "df840309fb88f00fdfb1047cb1525b379733ea7078357af5a60e79493388e03a",
+    "20270111000000_claim_retention_override_audit": "70f0cebeab0f33ec27588220895b47269c988d43e9d42a8a12321da14a5de6d6",
+    "20270112000000_idempotency_records": "d5d0467ab8e1d2ace5b3c81a6a757edefa00529bc90b21e442f9eab1fd687451",
+    "20270113000000_remove_pos_tables": "2965bc20c9b5aaf782d27544183497566e65b40867fd623dbf6d6bf35d6348c3",
+    "20270114000000_rfq_line_sourcing_and_cost_snapshots": "1e7cefe292c607e42c02eeaaaebf31dcb25e9cb4634d592d2fdc6db05d05ad95",
+    "20270115000000_landed_cost_charges_and_grn_items": "b24103ce7a639958720f6b1d7fb6641d905bfc4b9bf61caa8a798bb0fc199cb7",
+    "20270116000000_landed_cost_charge_bill_settlement": "447f241640f2601dd783f85f0b7e3131448b86992a288f57836ce33ee20969c7",
+    "20270117000000_quote_margin_guard": "f87aa9ba1110b338d4d201d8f2e119d37cfe6b3b732f98f8b398d080784d2f95",
+  };
+
   it(`1. Tests a fresh PostgreSQL installation applying all ${migrationDirs.length} migrations sequentially`, async () => {
     const pg = new PGlite();
 
@@ -88,6 +159,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       "deliverynoteitem",
       "rfqlinesourcing",
       "grnitem",
+      "quotemarginapproval",
       "purchaseordercharge",
       "grncharge",
       "leaverequest",
@@ -968,10 +1040,16 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       computeMigrationChecksum,
     } = await import("./lib/pglite-tcp-server");
 
-    // 1. Verify exact immutable SHA-256 checksums of all repository migrations from authoritative manifest
+    // 1. Verify exact immutable SHA-256 checksums against BOTH the independent hard-coded
+    //    historical ledger AND the repository manifest (in addition, not instead).
     const expectedChecksums: Record<string, string> = Object.fromEntries(
       manifest.migrations.map((m) => [m.name, m.sha256])
     );
+
+    for (const [name, pinnedHash] of Object.entries(PINNED_HISTORICAL_MIGRATION_CHECKSUMS)) {
+      expect(computeMigrationChecksum(name)).toBe(pinnedHash);
+      expect(expectedChecksums[name]).toBe(pinnedHash);
+    }
 
     for (const [name, expectedHash] of Object.entries(expectedChecksums)) {
       expect(computeMigrationChecksum(name)).toBe(expectedHash);
@@ -2277,7 +2355,43 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
       await pgServer.close();
     }
   }, 60000);
+
+  it("Test 14 — Independent immutability guard: every migration on disk older than the newest one is pinned and unchanged against hard-coded SHA-256 checksums", async () => {
+    const { computeMigrationChecksum } = await import("./lib/pglite-tcp-server");
+
+    const diskMigrationDirs = fs
+      .readdirSync(migrationsDir, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .sort();
+
+    expect(diskMigrationDirs.length).toBeGreaterThanOrEqual(Object.keys(PINNED_HISTORICAL_MIGRATION_CHECKSUMS).length);
+
+    // Every migration older than the newest one on disk MUST be present in the independent
+    // hard-coded PINNED_HISTORICAL_MIGRATION_CHECKSUMS ledger and match its on-disk SHA-256.
+    const olderThanNewest = diskMigrationDirs.slice(0, -1);
+    for (const dirName of olderThanNewest) {
+      const pinnedHash = PINNED_HISTORICAL_MIGRATION_CHECKSUMS[dirName];
+      expect(
+        pinnedHash,
+        `Historical migration '${dirName}' is missing from PINNED_HISTORICAL_MIGRATION_CHECKSUMS`
+      ).toBeDefined();
+      const actualHash = computeMigrationChecksum(dirName);
+      expect(
+        actualHash,
+        `Historical migration '${dirName}' was modified after being pinned (expected ${pinnedHash}, got ${actualHash})`
+      ).toBe(pinnedHash);
+    }
+
+    // And every entry in the manifest must also match on-disk SHA-256 (manifest check in addition to pinned ledger)
+    const manifestByName = Object.fromEntries(manifest.migrations.map((m) => [m.name, m.sha256]));
+    for (const dirName of diskMigrationDirs) {
+      expect(manifestByName[dirName]).toBeDefined();
+      expect(computeMigrationChecksum(dirName)).toBe(manifestByName[dirName]);
+    }
+  });
 });
+
 
 
 

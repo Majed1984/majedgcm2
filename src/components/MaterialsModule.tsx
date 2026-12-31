@@ -54,6 +54,7 @@ export default function MaterialsModule() {
     minStock: 10,
     unitCost: "",
     floorPrice: "",
+    minMarginPct: "",
     sellingPrice: "",
     taxCategoryCode: "S",
     category: "GENERAL",
@@ -168,6 +169,7 @@ export default function MaterialsModule() {
       minStock: Number(m.minStock ?? 0),
       unitCost: Number.isFinite(Number(m.unitCost)) ? String(m.unitCost) : "",
       floorPrice: m.floorPrice == null ? "" : String(m.floorPrice),
+      minMarginPct: m.minMarginPct == null ? "" : String(m.minMarginPct),
       sellingPrice: m.sellingPrice !== undefined && m.sellingPrice !== null && Number.isFinite(Number(m.sellingPrice)) ? String(m.sellingPrice) : "",
       taxCategoryCode: m.taxCategoryCode || "S",
       category: m.category || "GENERAL",
@@ -196,6 +198,9 @@ export default function MaterialsModule() {
       }
       if (hasPermission(currentRole, "materials", "approve") && editForm.floorPrice !== String(editingSku?.floorPrice ?? "")) {
         payload.floorPrice = editForm.floorPrice === "" ? null : Number(editForm.floorPrice);
+      }
+      if (hasPermission(currentRole, "materials", "approve") && editForm.minMarginPct !== String(editingSku?.minMarginPct ?? "")) {
+        payload.minMarginPct = editForm.minMarginPct === "" ? null : Number(editForm.minMarginPct);
       }
       if (editForm.sellingPrice !== "" && Number.isFinite(Number(editForm.sellingPrice))) {
         payload.sellingPrice = Number(editForm.sellingPrice);
@@ -635,6 +640,10 @@ export default function MaterialsModule() {
                 {hasPermission(currentRole, "materials", "approve") && <label className="block font-bold text-slate-700">Minimum selling price (SAR)
                   <input className="mt-1 w-full rounded-xl border p-2" type="number" step="0.01" min="0" value={editForm.floorPrice}
                     onChange={e => setEditForm({...editForm, floorPrice:e.target.value})} placeholder="No minimum" />
+                </label>}
+                {hasPermission(currentRole, "materials", "approve") && <label className="block font-bold text-slate-700">Minimum Margin % (Optional)
+                  <input className="mt-1 w-full rounded-xl border p-2" type="number" step="0.1" min="0" max="100" value={editForm.minMarginPct}
+                    onChange={e => setEditForm({...editForm, minMarginPct:e.target.value})} placeholder="Default policy (5%)" />
                 </label>}
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Selling Price (SAR, Optional)</label>

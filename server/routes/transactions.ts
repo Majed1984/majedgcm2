@@ -20,6 +20,13 @@ import {
   paginationPrismaArgs,
   applyPaginationHeaders
 } from "../utils";
+import { withIdempotency, idempotentResult } from "../services/idempotency";
+import { validateStrictBody, QuoteMarginApproveSchema } from "../validation/group4-schemas";
+import {
+  evaluateQuoteMargin,
+  approveQuoteMarginTx,
+  voidActiveMarginApprovalsTx,
+} from "../modules/commercial/quote-margin.service";
 
 const router = express.Router();
 
@@ -92,7 +99,18 @@ async function getEnrichedTransactionById(id: string) {
       lineItems: {
         orderBy: { itemNumber: "asc" },
         include: {
-          material: { select: { id: true, code: true, name: true, unit: true, unitCost: true, quantity: true } },
+          material: {
+            select: {
+              id: true,
+              code: true,
+              name: true,
+              unit: true,
+              unitCost: true,
+              floorPrice: true,
+              minMarginPct: true,
+              quantity: true,
+            },
+          },
           preferredVendor: { select: { id: true, code: true, name: true } },
         },
       },
@@ -100,6 +118,7 @@ async function getEnrichedTransactionById(id: string) {
       terms: true,
       responsibilities: { orderBy: { createdAt: "asc" } },
       versions: { orderBy: { revisionNumber: "desc" } },
+      marginApprovals: { orderBy: { approvedAt: "desc" } },
       salesOrders: {
         select: { id: true, code: true, status: true, procurementStatus: true, clientPoNumber: true, grossTotal: true },
         orderBy: { createdAt: "desc" },
@@ -110,7 +129,11 @@ async function getEnrichedTransactionById(id: string) {
   if (!transaction) return null;
 
   const [enriched] = await enrichTransactionsList([transaction]);
-  return enriched;
+  const marginEvaluation = await evaluateQuoteMargin(id);
+  return {
+    ...enriched,
+    marginEvaluation,
+  };
 }
 
 export async function updateTransactionFinancialSummary(transactionId: string, db: any = prisma) {
@@ -533,6 +556,12 @@ router.post("/:id/line-items", async (req, res) => {
     });
 
     await updateTransactionFinancialSummary(transactionId);
+    await voidActiveMarginApprovalsTx(
+      prisma,
+      transactionId,
+      `BoQ line item added (#${nextItemNum}: ${lineItem.description})`,
+      user || role
+    );
     await logAudit(
       "add_line_item",
       "TransactionHeader",
@@ -643,6 +672,12 @@ router.put("/:id/line-items/:lineItemId", async (req, res) => {
     });
 
     await updateTransactionFinancialSummary(transactionId);
+    await voidActiveMarginApprovalsTx(
+      prisma,
+      transactionId,
+      `BoQ line item updated (${updated.description})`,
+      user || role
+    );
     await logAudit(
       "edit_line_item",
       "TransactionHeader",
@@ -685,6 +720,12 @@ router.delete("/:id/line-items/:lineItemId", async (req, res) => {
       where: { id: req.params.lineItemId }
     });
     await updateTransactionFinancialSummary(req.params.id);
+    await voidActiveMarginApprovalsTx(
+      prisma,
+      req.params.id,
+      `BoQ line item removed (${req.params.lineItemId})`,
+      user || role
+    );
     await logAudit(
       "delete_line_item",
       "TransactionHeader",
@@ -968,13 +1009,22 @@ router.post("/:id/workflow", async (req, res) => {
       message: string;
     } | null = null;
 
+    let txOutcome: { marginBlocked?: boolean; marginPayload?: any } = {};
+
     await withSerializableTransaction(async db => {
     const prisma = db;
     await prisma.transactionHeader.updateMany({where:{id:transactionId},data:{id:transactionId}});
     const txHeader = await prisma.transactionHeader.findUnique({
       where: { id: transactionId },
       include: {
-        lineItems: true,
+        lineItems: {
+          orderBy: { itemNumber: "asc" },
+          include: {
+            material: {
+              select: { id: true, code: true, name: true, floorPrice: true, minMarginPct: true, unitCost: true },
+            },
+          },
+        },
         financialSummary: true,
         versions: { orderBy: { revisionNumber: "desc" } }
       }
@@ -991,14 +1041,82 @@ router.post("/:id/workflow", async (req, res) => {
       if (!hasPermission(role, "transactions", "edit")) {
         throw Object.assign(new Error("Access denied"),{httpStatus:403});
       }
-      if (!["Draft", "Revision", "Rejected"].includes(txHeader.status)) {
+      if (!["Draft", "Revision", "Rejected", "NEEDS_MARGIN_APPROVAL"].includes(txHeader.status)) {
         throw Object.assign(new Error(`Cannot submit quotation from '${txHeader.status}' status.`),{httpStatus:400});
       }
       if (!txHeader.lineItems || txHeader.lineItems.length === 0) {
         throw Object.assign(new Error("Cannot submit quotation for approval without at least one BoQ line item."),{httpStatus:400});
       }
 
+      // Preserve floor-price enforcement on catalogue lines (margin guard is additional)
+      for (const li of txHeader.lineItems) {
+        if (li.material && li.material.floorPrice != null && Number(li.sellingPricePerUnitExVat) < Number(li.material.floorPrice)) {
+          throw Object.assign(
+            new Error(`Quotation line ${li.itemNumber} is below the catalogue floor price.`),
+            { httpStatus: 400, code: "BELOW_FLOOR_PRICE" }
+          );
+        }
+      }
+
       await updateTransactionFinancialSummary(transactionId, prisma);
+
+      // Group 3: Quote Margin Guard
+      const marginEvaluation = await evaluateQuoteMargin(transactionId, prisma);
+      if (marginEvaluation.requiresMarginApproval && !marginEvaluation.hasValidApproval) {
+        const latestVer = txHeader.versions?.[0];
+        if (latestVer) {
+          await prisma.transactionVersion.update({
+            where: { id: latestVer.id },
+            data: { status: "NEEDS_MARGIN_APPROVAL", isLocked: false }
+          });
+        } else {
+          await prisma.transactionVersion.create({
+            data: {
+              transactionId,
+              versionCode: `${txHeader.code}-REV${txHeader.revisionCount}`,
+              revisionNumber: txHeader.revisionCount,
+              status: "NEEDS_MARGIN_APPROVAL",
+              isLocked: false,
+              createdBy: actorStr
+            }
+          });
+        }
+
+        await prisma.transactionHeader.update({
+          where: { id: transactionId },
+          data: { status: "NEEDS_MARGIN_APPROVAL" }
+        });
+
+        await logAudit(
+          "margin_approval_required",
+          "TransactionHeader",
+          transactionId,
+          `Quotation ${txHeader.code} routed to NEEDS_MARGIN_APPROVAL (overall ${marginEvaluation.overallMarginPct}% vs min ${marginEvaluation.requiredMinMarginPct}%, ${marginEvaluation.failingLines.length} failing line(s)).`,
+          user || role,
+          prisma
+        );
+
+        postCommitNotify = {
+          roles: ["Sales Manager", "MD / Executive Director", "Admin", "System Admin"],
+          title: "Quotation Needs Margin Approval",
+          message: `Commercial quote ${txHeader.code} (${txHeader.subject}) is below minimum margin (${marginEvaluation.overallMarginPct}%) and requires independent margin approval.`,
+        };
+
+        txOutcome = {
+          marginBlocked: true,
+          marginPayload: {
+            code: "MARGIN_APPROVAL_REQUIRED",
+            error: `Quotation margin (${marginEvaluation.overallMarginPct}%) or one or more line items are below the required minimum margin and require independent margin approval.`,
+            status: "NEEDS_MARGIN_APPROVAL",
+            overallMarginPct: marginEvaluation.overallMarginPct,
+            requiredMinMarginPct: marginEvaluation.requiredMinMarginPct,
+            overallBelowMinimum: marginEvaluation.overallBelowMinimum,
+            failingLines: marginEvaluation.failingLines,
+            lines: marginEvaluation.lines,
+          },
+        };
+        return;
+      }
 
       const latestVer = txHeader.versions?.[0];
       if (latestVer) {
@@ -1045,6 +1163,15 @@ router.post("/:id/workflow", async (req, res) => {
       }
       if (!txHeader.lineItems || txHeader.lineItems.length === 0) {
         throw Object.assign(new Error("Cannot approve quotation with zero BoQ line items."),{httpStatus:400});
+      }
+
+      // Defense-in-depth: ensure any below-margin quote has an active matching margin approval
+      const approveMarginEval = await evaluateQuoteMargin(transactionId, prisma);
+      if (approveMarginEval.requiresMarginApproval && !approveMarginEval.hasValidApproval) {
+        throw Object.assign(
+          new Error("Quotation margin is below minimum threshold and lacks a valid active margin approval."),
+          { httpStatus: 409, code: "MARGIN_APPROVAL_REQUIRED", failingLines: approveMarginEval.failingLines }
+        );
       }
 
       const isExecutiveOverride =
@@ -1096,7 +1223,7 @@ router.post("/:id/workflow", async (req, res) => {
         throw Object.assign(new Error("Access denied: approval authority required"),{httpStatus:403});
       }
 
-      if (!["Pending Approval", "Submitted"].includes(txHeader.status)) throw Object.assign(new Error("Only a pending quotation can be rejected."), {httpStatus:409});
+      if (!["Pending Approval", "Submitted", "NEEDS_MARGIN_APPROVAL"].includes(txHeader.status)) throw Object.assign(new Error("Only a pending quotation can be rejected."), {httpStatus:409});
       const latestVer = txHeader.versions?.[0];
       if (latestVer) {
         await prisma.transactionVersion.update({
@@ -1154,6 +1281,15 @@ router.post("/:id/workflow", async (req, res) => {
         }
       });
 
+      await prisma.quoteMarginApproval.updateMany({
+        where: { transactionId, status: "ACTIVE" },
+        data: {
+          status: "VOIDED",
+          voidedAt: new Date(),
+          voidReason: `Quotation revised to Rev ${nextRev}`,
+        },
+      });
+
       await logAudit(
         "revise",
         "TransactionHeader",
@@ -1193,13 +1329,92 @@ router.post("/:id/workflow", async (req, res) => {
         { excludeUserId: user?.id }
       ).catch(() => {});
     }
+
+    if (txOutcome.marginBlocked) {
+      return res.status(409).json(txOutcome.marginPayload);
+    }
+
     const updated = await getEnrichedTransactionById(transactionId);
     res.json(maskEntity(updated, role));
   } catch (e: any) {
     if (e?.status !== 429 && e?.status !== 503) {
       console.error(e);
     }
-    sendRouteError(res, req, e, e?.httpStatus, "Failed to execute quotation workflow transition", () => ({ error: e.httpStatus ? e.message : "Failed to execute quotation workflow transition" }));
+    sendRouteError(res, req, e, e?.httpStatus, "Failed to execute quotation workflow transition", () => ({
+      error: e.httpStatus ? e.message : "Failed to execute quotation workflow transition",
+      ...(e.code ? { code: e.code } : {}),
+      ...(e.failingLines ? { failingLines: e.failingLines } : {}),
+    }));
+  }
+});
+
+// Group 3: Independent margin override approval for quotes in NEEDS_MARGIN_APPROVAL
+router.post("/:id/approve-margin", async (req, res) => {
+  const user = (req as any).user;
+  const role = user?.role as string;
+  if (!hasPermission(role, "rfqs", "approve")) {
+    return res.status(403).json({
+      error: "Access denied. rfqs:approve permission is required to approve below-margin quotations.",
+    });
+  }
+
+  const body = validateStrictBody(QuoteMarginApproveSchema, req, res);
+  if (!body) return;
+
+  const transactionId = req.params.id;
+  try {
+    const outcome = await withIdempotency(
+      "POST /api/transactions/:id/approve-margin",
+      req,
+      async (tx) => {
+        const result = await approveQuoteMarginTx(tx, {
+          transactionId,
+          reason: body.reason,
+          actor: user,
+          role,
+        });
+        return idempotentResult(200, {
+          approval: result.approval,
+          marginEvaluation: result.evaluation,
+          status: "Pending Approval",
+          quoteCode: result.quoteCode,
+          quoteSubject: result.quoteSubject,
+        });
+      },
+      {
+        required: true,
+        requiredMessage: "Idempotency-Key header is required for margin approval.",
+      }
+    );
+
+    if (!outcome.replayed && outcome.body?.quoteCode) {
+      await notifyApproverRoles(
+        ["Sales Manager", "MD / Executive Director", "Admin", "System Admin"],
+        "Quotation Margin Approved — Pending Commercial Approval",
+        `Margin override approved on ${outcome.body.quoteCode} (${outcome.body.quoteSubject}); quote is now Pending Approval.`,
+        { excludeUserId: user?.id }
+      ).catch(() => {});
+    }
+
+    const enriched = await getEnrichedTransactionById(transactionId);
+    if (outcome.replayed) {
+      res.setHeader("Idempotency-Replayed", "true");
+    }
+    res.status(outcome.statusCode).json({
+      approval: maskEntity(outcome.body.approval, role),
+      marginEvaluation: outcome.body.marginEvaluation,
+      status: outcome.body.status,
+      transaction: maskEntity(enriched, role),
+    });
+  } catch (e: any) {
+    if (e?.status !== 429 && e?.status !== 503) {
+      console.error(e);
+    }
+    const status = e?.httpStatus || e?.statusCode;
+    sendRouteError(res, req, e, status, "Failed to approve quotation margin", () => ({
+      error: status ? e.message : "Failed to approve quotation margin",
+      ...(e?.code ? { code: e.code } : {}),
+    }));
   }
 });
 

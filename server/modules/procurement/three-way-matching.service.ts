@@ -737,54 +737,151 @@ export class ThreeWayMatchingService {
       throw glErr;
     }
 
-    const useVatInput = Boolean(vatInputAcc && vatInputAcc.isActive && vatAmount > 0);
-    const debitBaseAmt = clearing;
-    const jvCode = await AccountingAutomationService.generateJvCode("JV-VB", tx);
+    // Net out landed-cost charges already linked to this VendorBill so AP (2010) and Input VAT (1050)
+    // are never credited/debited twice:
+    //  - Invoiced charges (invoiceRef set at posting) already credited AP 2010 & debited VAT 1050 on GRN/GRN-charge.
+    //  - Accrued charges settled via link-bill already posted Dr 2025 / Cr AP 2010 (and Dr 1050 for any charge VAT).
+    const [linkedPoCharges, linkedGrnCharges] = await Promise.all([
+      tx.purchaseOrderCharge.findMany({ where: { vendorBillId: createdBill.id } }),
+      tx.grnCharge.findMany({ where: { vendorBillId: createdBill.id } }),
+    ]);
 
-    const jvLines: Array<{ accountId: string; debit: number; credit: number; description: string }> = [
-      {
-        accountId: debitTargetAcc.id,
-        debit: debitBaseAmt,
-        credit: 0,
-        description: existingGrnAccrualJv
-          ? `Clear GRN Accrual / Unbilled Payables (2020) for Vendor Bill ${createdBill.code} (${cleanBillNo}) on PO ${po.code}`
-          : `Debit Direct Cost / Expense (5010) for Vendor Bill ${createdBill.code} (${cleanBillNo}) on PO ${po.code}`,
-      },
-    ];
+    let alreadyApTotal = 0;
+    let alreadyVatDebit = 0;
+    for (const c of linkedPoCharges) {
+      const exVat = roundHalala(Number(c.allocatedAmount || 0));
+      const vat = roundHalala(Number(c.allocatedVatAmount || 0));
+      if (exVat <= 0) continue;
+      const hasInv = Boolean(c.invoiceRef && String(c.invoiceRef).trim().length > 0);
+      if (hasInv || c.settlementJournalEntryId) {
+        alreadyApTotal = roundHalala(alreadyApTotal + exVat + vat);
+        alreadyVatDebit = roundHalala(alreadyVatDebit + vat);
+      }
+    }
+    for (const c of linkedGrnCharges) {
+      if (c.status !== "APPLIED") continue;
+      const exVat = roundHalala(Number(c.amount || 0));
+      const vat = roundHalala(Number(c.vatAmount || 0));
+      if (exVat <= 0) continue;
+      const hasInv = Boolean(c.invoiceRef && String(c.invoiceRef).trim().length > 0);
+      if (hasInv || c.settlementJournalEntryId) {
+        alreadyApTotal = roundHalala(alreadyApTotal + exVat + vat);
+        alreadyVatDebit = roundHalala(alreadyVatDebit + vat);
+      }
+    }
 
-    if (variance !== 0) {
+    let journalEntry: any = null;
+    if (alreadyApTotal > 0) {
+      const netApCredit = roundHalala(Math.max(0, totalAmount - alreadyApTotal));
+      const netVatDebit = roundHalala(Math.max(0, vatAmount - alreadyVatDebit));
+      const netBaseDebit = roundHalala(Math.max(0, netApCredit - netVatDebit));
+
+      if (netApCredit > 0.001) {
+        if (netVatDebit > 0 && !vatInputAcc?.isActive) {
+          throw Object.assign(new Error("Activate the required input VAT account before billing."), {
+            code: "GL_ACCOUNT_MISSING",
+            statusCode: 409,
+            httpStatus: 409,
+          });
+        }
+        const jvCode = await AccountingAutomationService.generateJvCode("JV-VB", tx);
+        const jvLines: Array<{ accountId: string; debit: number; credit: number; description: string }> = [];
+
+        if (netBaseDebit > 0) {
+          const grniClearAmt = existingGrnAccrualJv && grnAccrualAcc ? roundHalala(Math.min(clearing, netBaseDebit)) : 0;
+          const expAmt = roundHalala(netBaseDebit - grniClearAmt);
+          if (grniClearAmt > 0 && grnAccrualAcc) {
+            jvLines.push({
+              accountId: grnAccrualAcc.id,
+              debit: grniClearAmt,
+              credit: 0,
+              description: `Clear GRN Accrual (2020) net of linked landed-cost charges for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
+            });
+          }
+          if (expAmt > 0 && expenseAcc) {
+            jvLines.push({
+              accountId: expenseAcc.id,
+              debit: expAmt,
+              credit: 0,
+              description: `Debit Direct Cost / Expense (5010) net of linked landed-cost charges for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
+            });
+          }
+        }
+        if (netVatDebit > 0 && vatInputAcc) {
+          jvLines.push({
+            accountId: vatInputAcc.id,
+            debit: netVatDebit,
+            credit: 0,
+            description: `Debit VAT Input Recoverable (1050) for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
+          });
+        }
+        jvLines.push({
+          accountId: apAcc.id,
+          debit: 0,
+          credit: netApCredit,
+          description: `Credit Trade Accounts Payable (2010) net of linked landed-cost charges for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
+        });
+
+        journalEntry = await postJournalEntry(tx, {
+          code: jvCode,
+          entryDate: postingDate,
+          description: `${isOverride ? "Override-Approved" : "3-Way Matched"} Vendor Bill ${createdBill.code} (net of linked landed-cost charges, Supplier Inv: ${cleanBillNo}) for PO ${po.code}`,
+          referenceType: "VENDOR_BILL",
+          referenceId: createdBill.id,
+          lines: jvLines,
+          actor: (params as any).actor || createdBill.approvedBy || "Finance Manager",
+        });
+      }
+    } else {
+      const useVatInput = Boolean(vatInputAcc && vatInputAcc.isActive && vatAmount > 0);
+      const debitBaseAmt = clearing;
+      const jvCode = await AccountingAutomationService.generateJvCode("JV-VB", tx);
+
+      const jvLines: Array<{ accountId: string; debit: number; credit: number; description: string }> = [
+        {
+          accountId: debitTargetAcc.id,
+          debit: debitBaseAmt,
+          credit: 0,
+          description: existingGrnAccrualJv
+            ? `Clear GRN Accrual / Unbilled Payables (2020) for Vendor Bill ${createdBill.code} (${cleanBillNo}) on PO ${po.code}`
+            : `Debit Direct Cost / Expense (5010) for Vendor Bill ${createdBill.code} (${cleanBillNo}) on PO ${po.code}`,
+        },
+      ];
+
+      if (variance !== 0) {
+        jvLines.push({
+          accountId: expenseAcc.id,
+          debit: Math.max(0, -variance),
+          credit: Math.max(0, variance),
+          description: "Purchase price variance for " + createdBill.code,
+        });
+      }
+      if (useVatInput && vatInputAcc) {
+        jvLines.push({
+          accountId: vatInputAcc.id,
+          debit: vatAmount,
+          credit: 0,
+          description: `Debit VAT Input Recoverable (1050) for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
+        });
+      }
+
       jvLines.push({
-        accountId: expenseAcc.id,
-        debit: Math.max(0, -variance),
-        credit: Math.max(0, variance),
-        description: "Purchase price variance for " + createdBill.code,
+        accountId: apAcc.id,
+        debit: 0,
+        credit: totalAmount,
+        description: `Credit Trade Accounts Payable (2010) to ${createdBill.supplierName} for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
+      });
+
+      journalEntry = await postJournalEntry(tx, {
+        code: jvCode,
+        entryDate: postingDate,
+        description: `${isOverride ? "Override-Approved" : "3-Way Matched"} Vendor Bill ${createdBill.code} (Supplier Inv: ${cleanBillNo}) for PO ${po.code}`,
+        referenceType: "VENDOR_BILL",
+        referenceId: createdBill.id,
+        lines: jvLines,
+        actor: (params as any).actor || createdBill.approvedBy || "Finance Manager",
       });
     }
-    if (useVatInput && vatInputAcc) {
-      jvLines.push({
-        accountId: vatInputAcc.id,
-        debit: vatAmount,
-        credit: 0,
-        description: `Debit VAT Input Recoverable (1050) for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
-      });
-    }
-
-    jvLines.push({
-      accountId: apAcc.id,
-      debit: 0,
-      credit: totalAmount,
-      description: `Credit Trade Accounts Payable (2010) to ${createdBill.supplierName} for Vendor Bill ${createdBill.code} (${cleanBillNo})`,
-    });
-
-    const journalEntry = await postJournalEntry(tx, {
-      code: jvCode,
-      entryDate: postingDate,
-      description: `${isOverride ? "Override-Approved" : "3-Way Matched"} Vendor Bill ${createdBill.code} (Supplier Inv: ${cleanBillNo}) for PO ${po.code}`,
-      referenceType: "VENDOR_BILL",
-      referenceId: createdBill.id,
-      lines: jvLines,
-      actor: (params as any).actor || createdBill.approvedBy || "Finance Manager",
-    });
 
     const projectOrigin = po.requisitionId
       ? await tx.siteMaterialRequisition.findUnique({ where: { id: po.requisitionId }, select: { stageId: true } })
