@@ -122,6 +122,13 @@ export class AccountingAutomationService {
         category: "CURRENT_ASSETS",
       },
       {
+        code: "1270",
+        name: "Vendor Credits & Debit Notes Receivable",
+        nameAr: "أرصدة دائنة وإشعارات مدينة لدى الموردين",
+        type: "ASSET",
+        category: "CURRENT_ASSETS",
+      },
+      {
         code: "1300",
         name: "Inventory & Materials In-Transit",
         nameAr: "المخزون والمواد في الطريق",
@@ -230,6 +237,13 @@ export class AccountingAutomationService {
         code: "5010",
         name: "Direct Operating & Mobilization Costs (COGS)",
         nameAr: "تكاليف التشغيل المباشرة والتحشيد (COGS)",
+        type: "EXPENSE",
+        category: "COGS",
+      },
+      {
+        code: "5080",
+        name: "Inventory Write-Off & Damaged Returns Expense",
+        nameAr: "مصروف شطب المخزون والمرتجعات التالفة",
         type: "EXPENSE",
         category: "COGS",
       },

@@ -641,3 +641,77 @@ export const QuoteMarginApproveSchema = z
       .max(500, "Approval reason must not exceed 500 characters"),
   })
   .strict();
+
+// ============================================================================
+// 6. GROUP 5 RETURNS SCHEMAS (Sales Returns & Purchase Returns)
+// ============================================================================
+export const SALES_RETURN_CONDITIONS = ["RESELLABLE", "DAMAGED"] as const;
+
+export const SalesReturnCreateSchema = z
+  .object({
+    deliveryNoteId: requiredStr(100, "deliveryNoteId"),
+    reason: requiredStr(500, "reason"),
+    notes: optionalStr(1000),
+    items: z
+      .array(
+        z
+          .object({
+            deliveryNoteItemId: requiredStr(100, "deliveryNoteItemId"),
+            quantity: finiteNumber({ positive: true, max: MAX_QUANTITY }),
+            condition: upperEnum(SALES_RETURN_CONDITIONS),
+            reason: optionalStr(500),
+          })
+          .strict()
+      )
+      .min(1, "At least one return item is required")
+      .max(500, "At most 500 items per sales return"),
+  })
+  .strict();
+
+export const SalesReturnApproveSchema = z
+  .object({
+    notes: optionalStr(1000),
+    entryDate: optionalDateInput,
+  })
+  .strict();
+
+export const SalesReturnRejectSchema = z
+  .object({
+    reason: requiredStr(500, "reason"),
+  })
+  .strict();
+
+export const PurchaseReturnCreateSchema = z
+  .object({
+    grnId: requiredStr(100, "grnId"),
+    vendorBillId: optionalStr(100),
+    reason: requiredStr(500, "reason"),
+    notes: optionalStr(1000),
+    items: z
+      .array(
+        z
+          .object({
+            grnItemId: requiredStr(100, "grnItemId"),
+            quantity: finiteNumber({ positive: true, max: MAX_QUANTITY }),
+            reason: optionalStr(500),
+          })
+          .strict()
+      )
+      .min(1, "At least one return item is required")
+      .max(500, "At most 500 items per purchase return"),
+  })
+  .strict();
+
+export const PurchaseReturnApproveSchema = z
+  .object({
+    notes: optionalStr(1000),
+    entryDate: optionalDateInput,
+  })
+  .strict();
+
+export const PurchaseReturnRejectSchema = z
+  .object({
+    reason: requiredStr(500, "reason"),
+  })
+  .strict();
+

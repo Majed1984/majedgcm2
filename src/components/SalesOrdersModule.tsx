@@ -4,7 +4,7 @@ import axios from "axios";
 import {
   ShoppingCart, Truck, Package, Award, Plus, CheckCircle2,
   Receipt, Tag, RefreshCw, AlertCircle, Layers, GitBranch,
-  ArrowRightLeft, ShoppingBag, TrendingUp, X, Trash2
+  ArrowRightLeft, ShoppingBag, TrendingUp, X, Trash2, RotateCcw
 } from "lucide-react";
 import {
   PageBreadcrumb,
@@ -32,7 +32,7 @@ export default function SalesOrdersModule() {
   const { isRtl } = useLanguage();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [activeTab, setActiveTab] = useState<"orders" | "deliveries" | "catalogue" | "commissions">("orders");
+  const [activeTab, setActiveTab] = useState<"orders" | "deliveries" | "returns" | "catalogue" | "commissions">("orders");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -46,6 +46,11 @@ export default function SalesOrdersModule() {
 
   const [orders, setOrders] = useState<any[]>([]);
   const [deliveryNotes, setDeliveryNotes] = useState<any[]>([]);
+  const [salesReturns, setSalesReturns] = useState<any[]>([]);
+  const [returnDnId, setReturnDnId] = useState("");
+  const [returnReason, setReturnReason] = useState("");
+  const [returnLines, setReturnLines] = useState<Array<{ deliveryNoteItemId: string; description: string; maxQty: number; quantity: number; condition: "RESELLABLE" | "DAMAGED" }>>([]);
+  const [returnBusy, setReturnBusy] = useState(false);
   const [catalogue, setCatalogue] = useState<any[]>([]);
   const [priceLists, setPriceLists] = useState<any[]>([]);
   const [clients, setClients] = useState<any[]>([]);
@@ -98,9 +103,10 @@ export default function SalesOrdersModule() {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const [ordRes, dnRes, catRes, plRes, cliRes, whRes, commRes] = await Promise.all([
+      const [ordRes, dnRes, srRes, catRes, plRes, cliRes, whRes, commRes] = await Promise.all([
         axios.get("/api/sales/orders").catch(() => ({ data: [] })),
         axios.get("/api/sales/delivery-notes").catch(() => ({ data: [] })),
+        axios.get("/api/sales/returns").catch(() => ({ data: [] })),
         axios.get("/api/sales/catalogue").catch(() => ({ data: [] })),
         axios.get("/api/sales/price-lists").catch(() => ({ data: [] })),
         axios.get("/api/clients?limit=200").catch(() => ({ data: [] })),
@@ -109,6 +115,7 @@ export default function SalesOrdersModule() {
       ]);
       setOrders(Array.isArray(ordRes.data) ? ordRes.data : []);
       setDeliveryNotes(Array.isArray(dnRes.data) ? dnRes.data : []);
+      setSalesReturns(Array.isArray(srRes.data) ? srRes.data : []);
       setCatalogue(Array.isArray(catRes.data) ? catRes.data : []);
       setPriceLists(Array.isArray(plRes.data) ? plRes.data : []);
       const clientList = Array.isArray(cliRes.data) ? cliRes.data : (cliRes.data?.items || cliRes.data?.clients || []);
@@ -117,6 +124,93 @@ export default function SalesOrdersModule() {
       setCommissions(commRes.data || { summary: [], orders: [] });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSelectReturnDn = (dnId: string) => {
+    setReturnDnId(dnId);
+    const dn = deliveryNotes.find((d) => d.id === dnId);
+    if (!dn || !Array.isArray(dn.items)) {
+      setReturnLines([]);
+      return;
+    }
+    setReturnLines(
+      dn.items.map((it: any) => ({
+        deliveryNoteItemId: it.id,
+        description: it.description,
+        maxQty: Number(it.quantity || 0),
+        quantity: 0,
+        condition: "RESELLABLE" as const,
+      }))
+    );
+  };
+
+  const handleCreateSalesReturn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSuccess(null);
+    const chosen = returnLines.filter((l) => l.quantity > 0);
+    if (!returnDnId || chosen.length === 0 || !returnReason.trim()) {
+      setError("Select a delivered note, enter a reason, and specify positive return quantities.");
+      return;
+    }
+    setReturnBusy(true);
+    try {
+      const res = await axios.post("/api/sales/returns", {
+        deliveryNoteId: returnDnId,
+        reason: returnReason.trim(),
+        items: chosen.map((l) => ({
+          deliveryNoteItemId: l.deliveryNoteItemId,
+          quantity: Number(l.quantity),
+          condition: l.condition,
+        })),
+      });
+      setSuccess(`Sales Return ${res.data?.code || ""} submitted for Finance approval.`);
+      setReturnDnId("");
+      setReturnReason("");
+      setReturnLines([]);
+      await loadAll();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to submit sales return.");
+    } finally {
+      setReturnBusy(false);
+    }
+  };
+
+  const handleApproveSalesReturn = async (srId: string, srCode: string) => {
+    setError(null);
+    setSuccess(null);
+    setReturnBusy(true);
+    try {
+      const res = await axios.post(
+        `/api/sales/returns/${srId}/approve`,
+        {},
+        { headers: { "Idempotency-Key": `sr-approve-${srId}-${Date.now()}` } }
+      );
+      const cnCode = res.data?.creditNote?.code ? ` & ZATCA Credit Note ${res.data.creditNote.code}` : "";
+      setSuccess(`Sales Return ${srCode} approved${cnCode}.`);
+      await loadAll();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to approve sales return.");
+    } finally {
+      setReturnBusy(false);
+    }
+  };
+
+  const handleRejectSalesReturn = async (srId: string, srCode: string) => {
+    setError(null);
+    setSuccess(null);
+    setReturnBusy(true);
+    try {
+      await axios.post(`/api/sales/returns/${srId}/reject`, {
+        reason: "Rejected during Finance review",
+      });
+      setSuccess(`Sales Return ${srCode} rejected.`);
+      await loadAll();
+    } catch (err: any) {
+      setError(err.response?.data?.error || "Failed to reject sales return.");
+    } finally {
+      setReturnBusy(false);
     }
   };
 
@@ -480,6 +574,7 @@ export default function SalesOrdersModule() {
         {[
           { id: "orders", label: isRtl ? `أوامر البيع (${orders.length})` : `Sales Orders (${orders.length})`, icon: ShoppingCart },
           { id: "deliveries", label: isRtl ? `إشعارات التسليم (${deliveryNotes.length})` : `Delivery Notes (${deliveryNotes.length})`, icon: Truck },
+          { id: "returns", label: isRtl ? `مرتجعات العملاء (${salesReturns.length})` : `Customer Returns (${salesReturns.length})`, icon: RotateCcw },
           { id: "catalogue", label: isRtl ? `الكتالوج وقوائم الأسعار (${catalogue.length})` : `Catalogue & Price Lists (${catalogue.length})`, icon: Package },
           { id: "commissions", label: isRtl ? "عمولات المبيعات" : "Sales Commissions", icon: Award },
         ].map((t) => (
@@ -1208,6 +1303,168 @@ export default function SalesOrdersModule() {
             pageSize={tabPageSize}
             onPageChange={setDnPage}
           />
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2B: CUSTOMER SALES RETURNS */}
+      {activeTab === "returns" && (
+        <div className="space-y-5">
+          <form onSubmit={handleCreateSalesReturn} className="bg-white border border-brand-border rounded-xl p-5 shadow-xs space-y-4">
+            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <RotateCcw size={15} className="text-brand-purple" />
+              {isRtl ? "تسجيل مرتجع عميل جديد" : "Log Customer Sales Return (Pending Finance Approval)"}
+            </h3>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Delivered Note</label>
+                <select
+                  value={returnDnId}
+                  onChange={(e) => handleSelectReturnDn(e.target.value)}
+                  className="w-full px-3 py-2 border border-brand-border rounded-lg text-sm bg-white"
+                >
+                  <option value="">Select Delivery Note...</option>
+                  {deliveryNotes
+                    .filter((d) => ["DELIVERED", "INVOICED"].includes(d.status))
+                    .map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.code} — {d.client?.name || "Client"} ({d.salesOrder?.code || "SO"})
+                      </option>
+                    ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">Return Reason</label>
+                <input
+                  type="text"
+                  value={returnReason}
+                  onChange={(e) => setReturnReason(e.target.value)}
+                  placeholder="e.g., Damaged in transit / excess quantity returned"
+                  className="w-full px-3 py-2 border border-brand-border rounded-lg text-sm"
+                />
+              </div>
+            </div>
+            {returnLines.length > 0 && (
+              <div className="border border-slate-200 rounded-lg overflow-hidden">
+                <table className="w-full text-xs">
+                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                    <tr>
+                      <th className="px-3 py-2 text-start">Item</th>
+                      <th className="px-3 py-2 text-end">Delivered Qty</th>
+                      <th className="px-3 py-2 text-end">Return Qty</th>
+                      <th className="px-3 py-2 text-start">Condition</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {returnLines.map((line, idx) => (
+                      <tr key={line.deliveryNoteItemId}>
+                        <td className="px-3 py-2 font-medium text-slate-800">{line.description}</td>
+                        <td className="px-3 py-2 text-end font-mono">{line.maxQty}</td>
+                        <td className="px-3 py-2 text-end">
+                          <input
+                            type="number"
+                            min={0}
+                            max={line.maxQty}
+                            step="any"
+                            value={line.quantity}
+                            onChange={(e) => {
+                              const next = [...returnLines];
+                              next[idx] = { ...line, quantity: Number(e.target.value) };
+                              setReturnLines(next);
+                            }}
+                            className="w-24 px-2 py-1 border border-slate-300 rounded text-end font-mono"
+                          />
+                        </td>
+                        <td className="px-3 py-2">
+                          <select
+                            value={line.condition}
+                            onChange={(e) => {
+                              const next = [...returnLines];
+                              next[idx] = { ...line, condition: e.target.value as "RESELLABLE" | "DAMAGED" };
+                              setReturnLines(next);
+                            }}
+                            className="px-2 py-1 border border-slate-300 rounded bg-white text-xs"
+                          >
+                            <option value="RESELLABLE">RESELLABLE (Restock 1300)</option>
+                            <option value="DAMAGED">DAMAGED (Write-Off 5080)</option>
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            <div className="flex justify-end">
+              <ActionButton type="submit" variant="primary" disabled={returnBusy}>
+                {returnBusy ? "Submitting..." : "Submit Sales Return"}
+              </ActionButton>
+            </div>
+          </form>
+
+          <div className="bg-white rounded-xl border border-brand-border shadow-xs overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-start text-xs sm:text-sm">
+                <thead className="bg-slate-50/90 border-b border-brand-border text-xs font-semibold text-slate-600">
+                  <tr>
+                    <th className="px-3 py-3 text-start">Return Code</th>
+                    <th className="px-3 py-3 text-start">DN / SO</th>
+                    <th className="px-3 py-3 text-start">Customer</th>
+                    <th className="px-3 py-3 text-end">Restocked (1300)</th>
+                    <th className="px-3 py-3 text-end">Damaged (5080)</th>
+                    <th className="px-3 py-3 text-start">Credit Note</th>
+                    <th className="px-3 py-3 text-start">Status</th>
+                    <th className="px-3 py-3 text-end">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-slate-700">
+                  {salesReturns.map((sr) => (
+                    <tr key={sr.id} className="hover:bg-slate-50/70">
+                      <td className="px-3 py-3 font-mono font-semibold text-brand-purple whitespace-nowrap">{sr.code}</td>
+                      <td className="px-3 py-3 font-mono text-xs whitespace-nowrap">
+                        {sr.deliveryNote?.code || "—"} / {sr.salesOrder?.code || "—"}
+                      </td>
+                      <td className="px-3 py-3 font-medium text-slate-900">{sr.client?.name || "—"}</td>
+                      <td className="px-3 py-3 text-end font-mono tabular-nums">{formatSAR(sr.totalRestockedCost)}</td>
+                      <td className="px-3 py-3 text-end font-mono tabular-nums">{formatSAR(sr.totalDamagedCost)}</td>
+                      <td className="px-3 py-3 font-mono text-xs whitespace-nowrap">
+                        {sr.creditNote ? `${sr.creditNote.code} (${formatSAR(sr.creditNote.grossAmount)})` : "—"}
+                      </td>
+                      <td className="px-3 py-3 whitespace-nowrap"><StatusBadge status={sr.status} /></td>
+                      <td className="px-3 py-3 text-end whitespace-nowrap">
+                        {sr.status === "PENDING_APPROVAL" && (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={returnBusy}
+                              onClick={() => handleApproveSalesReturn(sr.id, sr.code)}
+                              className="px-2.5 py-1 bg-emerald-600 text-white rounded-md text-xs font-medium hover:bg-emerald-700 cursor-pointer"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              disabled={returnBusy}
+                              onClick={() => handleRejectSalesReturn(sr.id, sr.code)}
+                              className="px-2.5 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded-md text-xs font-medium hover:bg-rose-100 cursor-pointer"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {salesReturns.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="p-8 text-center text-slate-400">
+                        No customer returns logged yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

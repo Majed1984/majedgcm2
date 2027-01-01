@@ -42,9 +42,14 @@ describe('reseeded role fixtures', () => {
       'MfaCredential',
       'PaymentIdempotencyRecord',
       'PurchaseOrderCharge',
+      'PurchaseReturn',
+      'PurchaseReturnItem',
       'QuoteMarginApproval',
       'RfqLineSourcing',
+      'SalesReturn',
+      'SalesReturnItem',
       'StockInTransit',
+      'VendorCreditBalance',
     ]);
     expect(await db.$queryRawUnsafe('PRAGMA foreign_key_check')).toEqual([]);
     const refresh = () => execFileSync(process.execPath, ['--import','tsx','prisma/seed-projects.ts'], {

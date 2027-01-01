@@ -1710,6 +1710,10 @@ export async function getSalesOrderFulfillmentChain(salesOrderId: string) {
             orderBy: { receivedDate: "desc" },
           },
           vendorBills: true,
+          purchaseReturns: {
+            include: { items: true, vendorCredit: true },
+            orderBy: { createdAt: "desc" },
+          },
         },
         orderBy: { createdAt: "desc" },
       },
@@ -1725,6 +1729,13 @@ export async function getSalesOrderFulfillmentChain(salesOrderId: string) {
       deliveryNotes: {
         include: {
           warehouse: { select: { id: true, code: true, name: true } },
+          items: true,
+        },
+        orderBy: { createdAt: "desc" },
+      },
+      salesReturns: {
+        include: {
+          creditNote: { select: { id: true, code: true, status: true, amount: true, vatAmount: true, grossAmount: true, isIssued: true } },
           items: true,
         },
         orderBy: { createdAt: "desc" },

@@ -28,6 +28,19 @@ import {
   generateBackToBackPosFromSalesOrder,
   getSalesOrderFulfillmentChain,
 } from "../modules/commercial/material-trading.service";
+import {
+  createSalesReturnTx,
+  approveSalesReturnTx,
+  finalizeSalesReturnCreditNote,
+  rejectSalesReturnTx,
+} from "../modules/sales/sales-return.service";
+import {
+  validateStrictBody,
+  SalesReturnCreateSchema,
+  SalesReturnApproveSchema,
+  SalesReturnRejectSchema,
+} from "../validation/group4-schemas";
+import { withIdempotency, idempotentResult } from "../services/idempotency";
 
 const router = express.Router();
 
@@ -1999,6 +2012,212 @@ router.get("/delivery-notes/:id/pdf", async (req, res) => {
   } catch (e: any) {
     console.error("Failed to generate Delivery Note PDF:", e);
     sendServerError(res, req, e, "Failed to generate Delivery Note PDF");
+  }
+});
+
+// ============================================================================
+// 6. CUSTOMER SALES RETURNS (GROUP 5 / GAP D)
+// ============================================================================
+router.get("/returns", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (
+      !hasPermission(role, "rfqs", "view") &&
+      !hasPermission(role, "finance", "view") &&
+      !hasPermission(role, "materials", "view")
+    ) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const where: any = {};
+    if (typeof req.query.status === "string" && req.query.status.trim()) {
+      where.status = req.query.status.trim().toUpperCase();
+    }
+    if (typeof req.query.salesOrderId === "string" && req.query.salesOrderId.trim()) {
+      where.salesOrderId = req.query.salesOrderId.trim();
+    }
+    if (typeof req.query.deliveryNoteId === "string" && req.query.deliveryNoteId.trim()) {
+      where.deliveryNoteId = req.query.deliveryNoteId.trim();
+    }
+
+    const [rawItems, total] = await Promise.all([
+      prisma.salesReturn.findMany({
+        where,
+        include: {
+          deliveryNote: { select: { id: true, code: true, status: true } },
+          salesOrder: { select: { id: true, code: true, status: true } },
+          client: { select: { id: true, code: true, name: true } },
+          warehouse: { select: { id: true, code: true, name: true } },
+          creditNote: { select: { id: true, code: true, status: true, amount: true, vatAmount: true, grossAmount: true, isIssued: true, zatcaClearanceStatus: true } },
+          items: { include: { material: true, deliveryNoteItem: true } },
+        },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        ...paginationPrismaArgs(pagination),
+      }),
+      prisma.salesReturn.count({ where }),
+    ]);
+
+    const { items } = applyPaginationHeaders(res, rawItems, pagination.limit, total);
+    res.json(maskEntity(items, role));
+  } catch (e: any) {
+    sendServerError(res, req, e, "Failed to list sales returns");
+  }
+});
+
+router.get("/returns/:id", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (
+      !hasPermission(role, "rfqs", "view") &&
+      !hasPermission(role, "finance", "view") &&
+      !hasPermission(role, "materials", "view")
+    ) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+
+    const record = await prisma.salesReturn.findUnique({
+      where: { id: req.params.id },
+      include: {
+        deliveryNote: { select: { id: true, code: true, status: true } },
+        salesOrder: { select: { id: true, code: true, status: true } },
+        client: { select: { id: true, code: true, name: true } },
+        warehouse: { select: { id: true, code: true, name: true } },
+        creditNote: { include: { lines: true } },
+        items: { include: { material: true, deliveryNoteItem: true } },
+      },
+    });
+    if (!record) return res.status(404).json({ error: "Sales return not found." });
+    res.json(maskEntity(record, role));
+  } catch (e: any) {
+    sendServerError(res, req, e, "Failed to load sales return");
+  }
+});
+
+router.post("/returns", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "rfqs", "edit")) {
+      return res.status(403).json({ error: "Access denied: rfqs:edit permission required to create a sales return." });
+    }
+
+    const body = validateStrictBody(SalesReturnCreateSchema, req, res);
+    if (!body) return;
+
+    const created = await withSerializableTransaction(async (tx) =>
+      createSalesReturnTx(tx, {
+        deliveryNoteId: body.deliveryNoteId,
+        reason: body.reason,
+        notes: body.notes ?? null,
+        items: body.items.map((it) => ({
+          deliveryNoteItemId: it.deliveryNoteItemId,
+          quantity: Number(it.quantity),
+          condition: it.condition,
+          reason: it.reason ?? null,
+        })),
+        actor: user,
+        role,
+      })
+    );
+
+    res.status(201).json(maskEntity(created, role));
+  } catch (e: any) {
+    const status = e?.httpStatus || e?.statusCode;
+    if (status && status >= 400 && status < 500) {
+      return sendRouteError(res, req, e, status, "Failed to create sales return.", () => ({
+        error: e.message || "Failed to create sales return.",
+        ...(e.code ? { code: e.code } : {}),
+        ...(e.alreadyReturnedQuantity !== undefined ? { alreadyReturnedQuantity: e.alreadyReturnedQuantity } : {}),
+        ...(e.maxReturnableQuantity !== undefined ? { maxReturnableQuantity: e.maxReturnableQuantity } : {}),
+      }));
+    }
+    sendServerError(res, req, e, "Failed to create sales return");
+  }
+});
+
+router.post("/returns/:id/approve", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "finance", "approve")) {
+      return res.status(403).json({ error: "Access denied: finance:approve permission required to approve a sales return." });
+    }
+
+    const body = validateStrictBody(SalesReturnApproveSchema, req, res);
+    if (!body) return;
+
+    const scope = "POST /api/sales/returns/:id/approve";
+    const outcome = await withIdempotency(
+      scope,
+      req,
+      async (tx) => {
+        const txResult = await approveSalesReturnTx(tx, {
+          salesReturnId: req.params.id,
+          notes: body.notes ?? null,
+          entryDate: body.entryDate ?? null,
+          actor: user,
+          role,
+        });
+        return idempotentResult(200, txResult);
+      },
+      { required: true, res }
+    );
+
+    if (outcome.replayed) {
+      return res.status(outcome.statusCode).json(outcome.body);
+    }
+
+    const finalResult = await finalizeSalesReturnCreditNote(outcome.body, user, role);
+    const maskedFinal = maskEntity(finalResult, role);
+    if (outcome.key) {
+      await prisma.idempotencyRecord.updateMany({
+        where: { scope, key: outcome.key },
+        data: { responseJson: JSON.stringify(maskedFinal) },
+      });
+    }
+    return res.status(200).json(maskedFinal);
+  } catch (e: any) {
+    const status = e?.httpStatus || e?.statusCode;
+    if (status && status >= 400 && status < 500) {
+      return sendRouteError(res, req, e, status, "Failed to approve sales return.", () => ({
+        error: e.message || "Failed to approve sales return.",
+        ...(e.code ? { code: e.code } : {}),
+      }));
+    }
+    sendServerError(res, req, e, "Failed to approve sales return");
+  }
+});
+
+router.post("/returns/:id/reject", async (req, res) => {
+  try {
+    const user = (req as any).user;
+    const role = user?.role as string;
+    if (!hasPermission(role, "finance", "approve")) {
+      return res.status(403).json({ error: "Access denied: finance:approve permission required to reject a sales return." });
+    }
+
+    const body = validateStrictBody(SalesReturnRejectSchema, req, res);
+    if (!body) return;
+
+    const rejected = await withSerializableTransaction(async (tx) =>
+      rejectSalesReturnTx(tx, {
+        salesReturnId: req.params.id,
+        reason: body.reason,
+        actor: user,
+        role,
+      })
+    );
+    res.json(maskEntity(rejected, role));
+  } catch (e: any) {
+    const status = e?.httpStatus || e?.statusCode;
+    if (status && status >= 400 && status < 500) {
+      return sendRouteError(res, req, e, status, "Failed to reject sales return.", () => ({
+        error: e.message || "Failed to reject sales return.",
+        ...(e.code ? { code: e.code } : {}),
+      }));
+    }
+    sendServerError(res, req, e, "Failed to reject sales return");
   }
 });
 

@@ -336,6 +336,11 @@
       "id": "M67",
       "name": "20270119000000_two_step_stock_transfers",
       "sha256": "566978d459b319cda1f80d971dc66ae7030ea818ae6eaa4d4d3af6262b06f5ce"
+    },
+    {
+      "id": "M68",
+      "name": "20270120000000_sales_and_purchase_returns",
+      "sha256": "e5efc355d1f0a37522a749b7de7b556120b47ff82dbe75b723ef47010293c1c6"
     }
   ],
   "historicalMigrationCompatibility": {

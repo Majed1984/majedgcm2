@@ -77,6 +77,7 @@ model Client {
   preferredSalesOrderItems SalesOrderItem[]      @relation("SalesOrderItemPreferredVendor")
   poChargesSupplied        PurchaseOrderCharge[] @relation("PoChargeSupplier")
   grnChargesSupplied       GrnCharge[]           @relation("GrnChargeSupplier")
+  salesReturns             SalesReturn[]
   @@index([collectorUserId])
 }
 
@@ -514,6 +515,7 @@ model FinanceInvoice {
   lines           FinanceInvoiceLine[]
   readyRecords    InvoiceReadyRecord[] @relation("InvoiceReadyRecordInvoice")
   fiscalDocuments FiscalDocument[]
+  salesReturns    SalesReturn[]        @relation("SalesReturnCreditNote")
 
   @@index([groupTimesheetId])
   @@index([clientId])
@@ -939,8 +941,10 @@ model PurchaseOrder {
   items       PoItem[]
   grns        Grn[]
   vendorBills VendorBill[]
-  charges     PurchaseOrderCharge[]
-  grnCharges  GrnCharge[]
+  charges              PurchaseOrderCharge[]
+  grnCharges           GrnCharge[]
+  purchaseReturns      PurchaseReturn[]
+  vendorCreditBalances VendorCreditBalance[]
 
   @@index([vendorId])
   @@index([salesOrderId])
@@ -964,8 +968,9 @@ model PoItem {
   requisitionItem SiteMaterialRequisitionItem? @relation(fields: [requisitionItemId], references: [id])
   salesOrderItem  SalesOrderItem?              @relation(fields: [salesOrderItemId], references: [id], onDelete: SetNull)
   material        Material?                    @relation(fields: [materialId], references: [id])
-  billItems       VendorBillItem[]
-  grnItems        GrnItem[]
+  billItems           VendorBillItem[]
+  grnItems            GrnItem[]
+  purchaseReturnItems PurchaseReturnItem[]
 
   @@index([salesOrderItemId])
   @@index([poId])
@@ -987,8 +992,9 @@ model Grn {
 
   po        PurchaseOrder @relation(fields: [poId], references: [id])
   warehouse Warehouse?    @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
-  items     GrnItem[]
-  charges   GrnCharge[]
+  items           GrnItem[]
+  charges         GrnCharge[]
+  purchaseReturns PurchaseReturn[]
 
   @@index([poId])
   @@index([warehouseId])
@@ -1009,8 +1015,9 @@ model GrnItem {
 
   grn       Grn        @relation(fields: [grnId], references: [id], onDelete: Restrict)
   poItem    PoItem     @relation(fields: [poItemId], references: [id], onDelete: Restrict)
-  material  Material?  @relation(fields: [materialId], references: [id], onDelete: SetNull)
-  warehouse Warehouse? @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+  material            Material?            @relation(fields: [materialId], references: [id], onDelete: SetNull)
+  warehouse           Warehouse?           @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+  purchaseReturnItems PurchaseReturnItem[]
 
   @@index([grnId])
   @@index([poItemId])
@@ -1149,8 +1156,10 @@ model VendorBill {
   po          PurchaseOrder         @relation(fields: [poId], references: [id])
   bankAccount BankAccount?          @relation(fields: [bankAccountId], references: [id], onDelete: SetNull)
   billItems   VendorBillItem[]
-  poCharges   PurchaseOrderCharge[]
-  grnCharges  GrnCharge[]
+  poCharges            PurchaseOrderCharge[]
+  grnCharges           GrnCharge[]
+  purchaseReturns      PurchaseReturn[]
+  vendorCreditBalances VendorCreditBalance[]
 
   @@index([bankAccountId])
   @@index([poId])
@@ -1344,6 +1353,8 @@ model Material {
   vendorQuoteBids       VendorQuoteBid[]
   rfqLineSourcings      RfqLineSourcing[]
   transactionLineItems  TransactionLineItem[]
+  salesReturnItems      SalesReturnItem[]
+  purchaseReturnItems   PurchaseReturnItem[]
 }
 
 model MaterialMovement {
@@ -2703,6 +2714,8 @@ model Warehouse {
   sourcingTransferLines    RfqLineSourcing[] @relation("SourcingTransferWarehouse")
   grns                     Grn[]
   grnItems                 GrnItem[]
+  salesReturns             SalesReturn[]
+  purchaseReturns          PurchaseReturn[]
 }
 
 model WarehouseStock {
@@ -2940,6 +2953,7 @@ model SalesOrder {
   invoices       FinanceInvoice[]
   purchaseOrders PurchaseOrder[]
   stockTransfers StockTransfer[]
+  salesReturns   SalesReturn[]
 
   @@index([rfqId])
   @@index([transactionId])
@@ -2984,6 +2998,7 @@ model SalesOrderItem {
   deliveryNoteItems DeliveryNoteItem[]
   poItems           PoItem[]
   stockTransfers    StockTransfer[]
+  salesReturnItems  SalesReturnItem[]
 
   @@index([preferredVendorId])
   @@index([salesOrderId])
@@ -3009,8 +3024,9 @@ model DeliveryNote {
   salesOrder SalesOrder         @relation(fields: [salesOrderId], references: [id])
   client     Client             @relation(fields: [clientId], references: [id])
   warehouse  Warehouse?         @relation(fields: [warehouseId], references: [id])
-  items      DeliveryNoteItem[]
-  invoices   FinanceInvoice[]
+  items        DeliveryNoteItem[]
+  invoices     FinanceInvoice[]
+  salesReturns SalesReturn[]
   @@index([salesOrderId])
   @@index([clientId])
   @@index([warehouseId])
@@ -3028,12 +3044,178 @@ model DeliveryNoteItem {
   batchNumber      String?
   serialNumber     String?
 
-  deliveryNote   DeliveryNote    @relation(fields: [deliveryNoteId], references: [id], onDelete: Cascade)
-  salesOrderItem SalesOrderItem? @relation(fields: [salesOrderItemId], references: [id])
-  material       Material?       @relation(fields: [materialId], references: [id])
+  deliveryNote     DeliveryNote      @relation(fields: [deliveryNoteId], references: [id], onDelete: Cascade)
+  salesOrderItem   SalesOrderItem?   @relation(fields: [salesOrderItemId], references: [id])
+  material         Material?         @relation(fields: [materialId], references: [id])
+  salesReturnItems SalesReturnItem[]
   @@index([deliveryNoteId])
   @@index([salesOrderItemId])
   @@index([materialId])
+}
+
+// ============================================================================
+// GROUP 5 (GAP D): CUSTOMER SALES RETURNS & VENDOR PURCHASE RETURNS
+// ============================================================================
+
+model SalesReturn {
+  id                 String    @id @default(uuid())
+  code               String    @unique
+  deliveryNoteId     String
+  salesOrderId       String
+  clientId           String
+  warehouseId        String?
+  status             String    @default("PENDING_APPROVAL") // PENDING_APPROVAL, APPROVED, REJECTED
+  reason             String
+  notes              String?
+  totalReturnCost    Float     @default(0)
+  totalRestockedCost Float     @default(0)
+  totalDamagedCost   Float     @default(0)
+  creditNoteId       String?
+  journalEntryId     String?
+  createdById        String
+  approvedById       String?
+  approvedAt         DateTime?
+  rejectedById       String?
+  rejectedAt         DateTime?
+  approvalNotes      String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @default(now()) @updatedAt
+
+  deliveryNote DeliveryNote      @relation(fields: [deliveryNoteId], references: [id], onDelete: Restrict)
+  salesOrder   SalesOrder        @relation(fields: [salesOrderId], references: [id], onDelete: Restrict)
+  client       Client            @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  warehouse    Warehouse?        @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+  creditNote   FinanceInvoice?   @relation("SalesReturnCreditNote", fields: [creditNoteId], references: [id], onDelete: SetNull)
+  items        SalesReturnItem[]
+
+  @@index([deliveryNoteId])
+  @@index([salesOrderId])
+  @@index([clientId])
+  @@index([warehouseId])
+  @@index([creditNoteId])
+  @@index([status])
+}
+
+model SalesReturnItem {
+  id                 String   @id @default(uuid())
+  salesReturnId      String
+  deliveryNoteItemId String
+  salesOrderItemId   String?
+  materialId         String?
+  description        String
+  quantity           Float
+  condition          String   @default("RESELLABLE") // RESELLABLE, DAMAGED
+  reason             String
+  unitCost           Float    @default(0)
+  totalCost          Float    @default(0)
+  unitPrice          Float    @default(0)
+  vatRate            Float    @default(0.15)
+  lineNetAmount      Float    @default(0)
+  lineVatAmount      Float    @default(0)
+  createdAt          DateTime @default(now())
+
+  salesReturn      SalesReturn      @relation(fields: [salesReturnId], references: [id], onDelete: Cascade)
+  deliveryNoteItem DeliveryNoteItem @relation(fields: [deliveryNoteItemId], references: [id], onDelete: Restrict)
+  salesOrderItem   SalesOrderItem?  @relation(fields: [salesOrderItemId], references: [id], onDelete: SetNull)
+  material         Material?        @relation(fields: [materialId], references: [id], onDelete: SetNull)
+
+  @@index([salesReturnId])
+  @@index([deliveryNoteItemId])
+  @@index([salesOrderItemId])
+  @@index([materialId])
+}
+
+model PurchaseReturn {
+  id                 String    @id @default(uuid())
+  code               String    @unique
+  grnId              String
+  purchaseOrderId    String
+  warehouseId        String?
+  supplierName       String
+  vendorBillId       String?
+  status             String    @default("PENDING_APPROVAL") // PENDING_APPROVAL, APPROVED, REJECTED
+  reason             String
+  notes              String?
+  totalLandedCost    Float     @default(0)
+  totalGoodsAmount   Float     @default(0)
+  totalVatAmount     Float     @default(0)
+  debitNoteCode      String?   @unique
+  vendorCreditAmount Float     @default(0)
+  settlementType     String? // GRN_CLEARING_REVERSAL, AP_DEBIT_NOTE, VENDOR_CREDIT
+  journalEntryId     String?
+  createdById        String
+  approvedById       String?
+  approvedAt         DateTime?
+  rejectedById       String?
+  rejectedAt         DateTime?
+  approvalNotes      String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @default(now()) @updatedAt
+
+  grn           Grn                  @relation(fields: [grnId], references: [id], onDelete: Restrict)
+  purchaseOrder PurchaseOrder        @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  warehouse     Warehouse?           @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
+  vendorBill    VendorBill?          @relation(fields: [vendorBillId], references: [id], onDelete: SetNull)
+  items         PurchaseReturnItem[]
+  vendorCredit  VendorCreditBalance?
+
+  @@index([grnId])
+  @@index([purchaseOrderId])
+  @@index([warehouseId])
+  @@index([vendorBillId])
+  @@index([status])
+}
+
+model PurchaseReturnItem {
+  id               String   @id @default(uuid())
+  purchaseReturnId String
+  grnItemId        String
+  poItemId         String
+  materialId       String?
+  description      String
+  quantity         Float
+  reason           String
+  unitPrice        Float    @default(0)
+  landedUnitCost   Float    @default(0)
+  totalLandedCost  Float    @default(0)
+  createdAt        DateTime @default(now())
+
+  purchaseReturn PurchaseReturn @relation(fields: [purchaseReturnId], references: [id], onDelete: Cascade)
+  grnItem        GrnItem        @relation(fields: [grnItemId], references: [id], onDelete: Restrict)
+  poItem         PoItem         @relation(fields: [poItemId], references: [id], onDelete: Restrict)
+  material       Material?      @relation(fields: [materialId], references: [id], onDelete: SetNull)
+
+  @@index([purchaseReturnId])
+  @@index([grnItemId])
+  @@index([poItemId])
+  @@index([materialId])
+}
+
+model VendorCreditBalance {
+  id               String   @id @default(uuid())
+  code             String   @unique
+  supplierName     String
+  purchaseOrderId  String
+  vendorBillId     String
+  purchaseReturnId String   @unique
+  originalAmount   Float
+  remainingAmount  Float
+  vatAmount        Float    @default(0)
+  status           String   @default("OPEN") // OPEN, PARTIALLY_APPLIED, APPLIED
+  notes            String?
+  journalEntryId   String?
+  createdById      String
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @default(now()) @updatedAt
+
+  purchaseOrder  PurchaseOrder  @relation(fields: [purchaseOrderId], references: [id], onDelete: Restrict)
+  vendorBill     VendorBill     @relation(fields: [vendorBillId], references: [id], onDelete: Restrict)
+  purchaseReturn PurchaseReturn @relation(fields: [purchaseReturnId], references: [id], onDelete: Restrict)
+
+  @@index([purchaseOrderId])
+  @@index([vendorBillId])
+  @@index([supplierName])
+  @@index([status])
 }
 
 // ============================================================================

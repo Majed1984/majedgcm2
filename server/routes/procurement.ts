@@ -19,6 +19,9 @@ import {
   GrnChargeCreateSchema,
   ChargeApprovalSchema,
   ChargeLinkBillSchema,
+  PurchaseReturnCreateSchema,
+  PurchaseReturnApproveSchema,
+  PurchaseReturnRejectSchema,
 } from "../validation/group4-schemas";
 import { APPROVAL_ROUTING_MATRIX, HIGH_VALUE_PO_SOD_THRESHOLD } from "../../src/lib/approvalRouting";
 import { generatePdfFromHtml } from "../lib/pdfGenerator";
@@ -33,6 +36,11 @@ import {
   linkVendorBillToChargeTx,
   getAccruedLandedChargesReport,
 } from "../modules/procurement/landed-cost.service";
+import {
+  createPurchaseReturnTx,
+  approvePurchaseReturnTx,
+  rejectPurchaseReturnTx,
+} from "../modules/procurement/purchase-return.service";
 import { withIdempotency, idempotentResult } from "../services/idempotency";
 
 const router = express.Router();
@@ -1491,6 +1499,236 @@ const router = express.Router();
         return sendRouteError(res, req, e, status, "Unable to complete the request.", () => ({ error: e.message, ...(e.code ? { code: e.code } : {}) }));
       }
       sendServerError(res, req, e, "Failed to cancel vendor bill");
+    }
+  });
+
+  // ============================================================================
+  // GROUP 5 (GAP D): VENDOR PURCHASE RETURNS & VENDOR CREDIT BALANCES
+  // ============================================================================
+  router.get("/returns", async (req, res) => {
+    try {
+      const role = (req as any).user?.role as string;
+      if (
+        !hasPermission(role, "procurement", "view") &&
+        !hasPermission(role, "finance", "view") &&
+        !hasPermission(role, "materials", "view")
+      ) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const where: any = {};
+      if (typeof req.query.status === "string" && req.query.status.trim()) {
+        where.status = req.query.status.trim().toUpperCase();
+      }
+      if (typeof req.query.purchaseOrderId === "string" && req.query.purchaseOrderId.trim()) {
+        where.purchaseOrderId = req.query.purchaseOrderId.trim();
+      }
+      if (typeof req.query.grnId === "string" && req.query.grnId.trim()) {
+        where.grnId = req.query.grnId.trim();
+      }
+
+      const [rawItems, total] = await Promise.all([
+        prisma.purchaseReturn.findMany({
+          where,
+          include: {
+            grn: { select: { id: true, code: true, receivedDate: true } },
+            purchaseOrder: { select: { id: true, code: true, supplierName: true, status: true } },
+            warehouse: { select: { id: true, code: true, name: true } },
+            vendorBill: { select: { id: true, code: true, vendorBillNo: true, status: true, totalAmount: true } },
+            vendorCredit: true,
+            items: { include: { material: true, grnItem: true, poItem: true } },
+          },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          ...paginationPrismaArgs(pagination),
+        }),
+        prisma.purchaseReturn.count({ where }),
+      ]);
+
+      const { items } = applyPaginationHeaders(res, rawItems, pagination.limit, total);
+      res.json(maskEntity(items, role));
+    } catch (e: any) {
+      sendServerError(res, req, e, "Failed to list purchase returns");
+    }
+  });
+
+  router.get("/returns/:id", async (req, res) => {
+    try {
+      const role = (req as any).user?.role as string;
+      if (
+        !hasPermission(role, "procurement", "view") &&
+        !hasPermission(role, "finance", "view") &&
+        !hasPermission(role, "materials", "view")
+      ) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+
+      const record = await prisma.purchaseReturn.findUnique({
+        where: { id: req.params.id },
+        include: {
+          grn: { select: { id: true, code: true, receivedDate: true } },
+          purchaseOrder: { select: { id: true, code: true, supplierName: true, status: true } },
+          warehouse: { select: { id: true, code: true, name: true } },
+          vendorBill: { select: { id: true, code: true, vendorBillNo: true, status: true, totalAmount: true } },
+          vendorCredit: true,
+          items: { include: { material: true, grnItem: true, poItem: true } },
+        },
+      });
+      if (!record) return res.status(404).json({ error: "Purchase return not found." });
+      res.json(maskEntity(record, role));
+    } catch (e: any) {
+      sendServerError(res, req, e, "Failed to load purchase return");
+    }
+  });
+
+  router.get("/vendor-credits", async (req, res) => {
+    try {
+      const role = (req as any).user?.role as string;
+      if (!hasPermission(role, "procurement", "view") && !hasPermission(role, "finance", "view")) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+
+      const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+      const where: any = {};
+      if (typeof req.query.status === "string" && req.query.status.trim()) {
+        where.status = req.query.status.trim().toUpperCase();
+      }
+      if (typeof req.query.supplierName === "string" && req.query.supplierName.trim()) {
+        where.supplierName = { contains: req.query.supplierName.trim() };
+      }
+
+      const [rawItems, total] = await Promise.all([
+        prisma.vendorCreditBalance.findMany({
+          where,
+          include: {
+            purchaseOrder: { select: { id: true, code: true, supplierName: true } },
+            vendorBill: { select: { id: true, code: true, vendorBillNo: true, status: true } },
+            purchaseReturn: { select: { id: true, code: true, debitNoteCode: true, status: true } },
+          },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          ...paginationPrismaArgs(pagination),
+        }),
+        prisma.vendorCreditBalance.count({ where }),
+      ]);
+
+      const { items } = applyPaginationHeaders(res, rawItems, pagination.limit, total);
+      res.json(maskEntity(items, role));
+    } catch (e: any) {
+      sendServerError(res, req, e, "Failed to list vendor credit balances");
+    }
+  });
+
+  router.post("/returns", async (req, res) => {
+    try {
+      const user = (req as any).user;
+      const role = user?.role as string;
+      if (!hasPermission(role, "procurement", "edit")) {
+        return res.status(403).json({ error: "Access denied: procurement:edit permission required to create a purchase return." });
+      }
+
+      const body = validateStrictBody(PurchaseReturnCreateSchema, req, res);
+      if (!body) return;
+
+      const created = await withSerializableTransaction(async (tx) =>
+        createPurchaseReturnTx(tx, {
+          grnId: body.grnId,
+          vendorBillId: body.vendorBillId ?? null,
+          reason: body.reason,
+          notes: body.notes ?? null,
+          items: body.items.map((it) => ({
+            grnItemId: it.grnItemId,
+            quantity: Number(it.quantity),
+            reason: it.reason ?? null,
+          })),
+          actor: user,
+          role,
+        })
+      );
+
+      res.status(201).json(maskEntity(created, role));
+    } catch (e: any) {
+      const status = e?.httpStatus || e?.statusCode;
+      if (status && status >= 400 && status < 500) {
+        return sendRouteError(res, req, e, status, "Failed to create purchase return.", () => ({
+          error: e.message || "Failed to create purchase return.",
+          ...(e.code ? { code: e.code } : {}),
+          ...(e.alreadyReturnedQuantity !== undefined ? { alreadyReturnedQuantity: e.alreadyReturnedQuantity } : {}),
+          ...(e.maxReturnableQuantity !== undefined ? { maxReturnableQuantity: e.maxReturnableQuantity } : {}),
+          ...(e.availableQuantity !== undefined ? { availableQuantity: e.availableQuantity } : {}),
+        }));
+      }
+      sendServerError(res, req, e, "Failed to create purchase return");
+    }
+  });
+
+  router.post("/returns/:id/approve", async (req, res) => {
+    try {
+      const user = (req as any).user;
+      const role = user?.role as string;
+      if (!hasPermission(role, "procurement", "approve") && !hasPermission(role, "finance", "approve")) {
+        return res.status(403).json({ error: "Access denied: procurement:approve or finance:approve permission required." });
+      }
+
+      const body = validateStrictBody(PurchaseReturnApproveSchema, req, res);
+      if (!body) return;
+
+      const outcome = await withIdempotency(
+        "POST /api/procurement/returns/:id/approve",
+        req,
+        async (tx) => {
+          const result = await approvePurchaseReturnTx(tx, {
+            purchaseReturnId: req.params.id,
+            notes: body.notes ?? null,
+            entryDate: body.entryDate ?? null,
+            actor: user,
+            role,
+          });
+          return idempotentResult(200, maskEntity(result, role));
+        },
+        { required: true, res }
+      );
+      return res.status(outcome.statusCode).json(outcome.body);
+    } catch (e: any) {
+      const status = e?.httpStatus || e?.statusCode;
+      if (status && status >= 400 && status < 500) {
+        return sendRouteError(res, req, e, status, "Failed to approve purchase return.", () => ({
+          error: e.message || "Failed to approve purchase return.",
+          ...(e.code ? { code: e.code } : {}),
+        }));
+      }
+      sendServerError(res, req, e, "Failed to approve purchase return");
+    }
+  });
+
+  router.post("/returns/:id/reject", async (req, res) => {
+    try {
+      const user = (req as any).user;
+      const role = user?.role as string;
+      if (!hasPermission(role, "procurement", "approve") && !hasPermission(role, "finance", "approve")) {
+        return res.status(403).json({ error: "Access denied: procurement:approve or finance:approve permission required." });
+      }
+
+      const body = validateStrictBody(PurchaseReturnRejectSchema, req, res);
+      if (!body) return;
+
+      const rejected = await withSerializableTransaction(async (tx) =>
+        rejectPurchaseReturnTx(tx, {
+          purchaseReturnId: req.params.id,
+          reason: body.reason,
+          actor: user,
+          role,
+        })
+      );
+      res.json(maskEntity(rejected, role));
+    } catch (e: any) {
+      const status = e?.httpStatus || e?.statusCode;
+      if (status && status >= 400 && status < 500) {
+        return sendRouteError(res, req, e, status, "Failed to reject purchase return.", () => ({
+          error: e.message || "Failed to reject purchase return.",
+          ...(e.code ? { code: e.code } : {}),
+        }));
+      }
+      sendServerError(res, req, e, "Failed to reject purchase return");
     }
   });
 

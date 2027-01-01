@@ -6,7 +6,7 @@ import { useLocation, useNavigate, Link } from "react-router-dom";
 import { 
   FileText, ShieldCheck, ClipboardCheck, ArrowLeft, Plus, Trash2,
   Check, CheckCircle2, Building, ShoppingBag, Truck, Download,
-  Receipt, AlertTriangle, Search, DollarSign, Building2, Eye, RefreshCw
+  Receipt, AlertTriangle, Search, DollarSign, Building2, Eye, RefreshCw, PackageCheck
 } from "lucide-react";
 import axios from "axios";
 import { formatSafe } from "../lib/dateUtils";
@@ -48,16 +48,20 @@ export default function ProcurementModule() {
   const canEditVendorBill = hasPermission(currentRole, "finance", "edit") || canApproveVendorBillOverride;
 
   // Main Procurement Tabs — honor ?tab= deep links (e.g. /procurement?tab=requisitions)
-  const resolveTabFromSearch = (search: string): "pos" | "smrs" | "bills" | "suppliers" => {
+  const resolveTabFromSearch = (search: string): "pos" | "smrs" | "bills" | "returns" | "suppliers" => {
     const param = new URLSearchParams(search).get("tab")?.toLowerCase();
     if (param === "requisitions" || param === "smrs" || param === "smr") return "smrs";
     if (param === "bills" || param === "vendor-bills") return "bills";
+    if (param === "returns" || param === "vendor-credits") return "returns";
     if (param === "suppliers" || param === "vendors") return "suppliers";
     return "pos";
   };
-  const [activeMainTab, setActiveMainTab] = useState<"pos" | "smrs" | "bills" | "suppliers">(() =>
+  const [activeMainTab, setActiveMainTab] = useState<"pos" | "smrs" | "bills" | "returns" | "suppliers">(() =>
     resolveTabFromSearch(location.search)
   );
+  const [purchaseReturns, setPurchaseReturns] = useState<any[]>([]);
+  const [vendorCredits, setVendorCredits] = useState<any[]>([]);
+  const [prBusy, setPrBusy] = useState(false);
 
   useEffect(() => {
     if (location.search) {
@@ -92,11 +96,13 @@ export default function ProcurementModule() {
     setLoading(true);
     setFormError(null);
     try {
-      const [posRes, projectsRes, suppliersRes, billsRes] = await Promise.all([
+      const [posRes, projectsRes, suppliersRes, billsRes, returnsRes, creditsRes] = await Promise.all([
         axios.get("/api/procurement/pos"),
         loadProjectOptions().catch(() => ({ data: [] })),
         axios.get("/api/procurement/suppliers").catch(() => ({ data: [] })),
-        axios.get("/api/procurement/vendor-bills").catch(() => ({ data: [] }))
+        axios.get("/api/procurement/vendor-bills").catch(() => ({ data: [] })),
+        axios.get("/api/procurement/returns").catch(() => ({ data: [] })),
+        axios.get("/api/procurement/vendor-credits").catch(() => ({ data: [] })),
       ]);
       setPos(posRes.data || []);
       const rawProjects = projectsRes.data;
@@ -104,6 +110,8 @@ export default function ProcurementModule() {
       setProjects(projectList);
       setSuppliers(Array.isArray(suppliersRes.data) ? suppliersRes.data : []);
       setVendorBills(Array.isArray(billsRes.data) ? billsRes.data : []);
+      setPurchaseReturns(Array.isArray(returnsRes.data) ? returnsRes.data : []);
+      setVendorCredits(Array.isArray(creditsRes.data) ? creditsRes.data : []);
     } catch (err: any) {
       console.warn("Failed to fetch procurement data:", err);
       setFormError(err.response?.data?.error || "Failed to load purchase orders.");
@@ -292,6 +300,23 @@ export default function ProcurementModule() {
         </button>
 
         <button
+          onClick={() => setActiveMainTab("returns")}
+          className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
+            activeMainTab === "returns"
+              ? "bg-white text-brand-purple shadow-xs ring-1 ring-slate-200/70"
+              : "text-slate-600 hover:text-slate-900"
+          }`}
+        >
+          <PackageCheck size={14} />
+          <span>Vendor Returns & Credits</span>
+          <span className={`px-1.5 py-0.2 rounded-full text-[11px] font-semibold tabular-nums ${
+            activeMainTab === "returns" ? "bg-indigo-50 text-brand-purple" : "bg-slate-200/80 text-slate-600"
+          }`}>
+            {purchaseReturns.length}
+          </span>
+        </button>
+
+        <button
           onClick={() => setActiveMainTab("suppliers")}
           className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap ${
             activeMainTab === "suppliers"
@@ -310,6 +335,152 @@ export default function ProcurementModule() {
       </div>
 
       <FormError message={formError} />
+
+      {activeMainTab === "returns" && (
+        <div className="space-y-5">
+          <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-4">
+            <div className="border-b border-brand-border pb-3">
+              <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
+                Vendor Purchase Returns (RTV)
+              </h3>
+              <p className="text-xs text-brand-text-secondary mt-0.5">
+                Stock leaves inventory at original GRN landed cost without altering remaining stock WAC. Unbilled receipts reverse GRN clearing (2020); posted bills generate AP debit notes (2010); paid bills record vendor credit balances (1270).
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-start text-xs">
+                <thead className="bg-slate-50 border-b border-brand-border text-slate-600 font-semibold">
+                  <tr>
+                    <th className="px-3 py-2.5 text-start">Return Code</th>
+                    <th className="px-3 py-2.5 text-start">GRN / PO</th>
+                    <th className="px-3 py-2.5 text-start">Supplier</th>
+                    <th className="px-3 py-2.5 text-end">Landed Cost</th>
+                    <th className="px-3 py-2.5 text-start">Settlement / Debit Note</th>
+                    <th className="px-3 py-2.5 text-start">Status</th>
+                    <th className="px-3 py-2.5 text-end">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {purchaseReturns.map((pr) => (
+                    <tr key={pr.id} className="hover:bg-slate-50/70">
+                      <td className="px-3 py-2.5 font-mono font-semibold text-brand-purple">{pr.code}</td>
+                      <td className="px-3 py-2.5 font-mono">{pr.grn?.code || "—"} / {pr.purchaseOrder?.code || "—"}</td>
+                      <td className="px-3 py-2.5 font-medium text-slate-900">{pr.supplierName}</td>
+                      <td className="px-3 py-2.5 text-end font-mono tabular-nums">
+                        {typeof pr.totalLandedCost === "number" ? `SAR ${pr.totalLandedCost.toLocaleString("en-US", { minimumFractionDigits: 2 })}` : String(pr.totalLandedCost || "—")}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-xs">
+                        {pr.settlementType || "PENDING"}{pr.debitNoteCode ? ` (${pr.debitNoteCode})` : ""}
+                      </td>
+                      <td className="px-3 py-2.5"><StatusBadge status={pr.status} /></td>
+                      <td className="px-3 py-2.5 text-end">
+                        {pr.status === "PENDING_APPROVAL" && (
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={prBusy}
+                              onClick={async () => {
+                                setPrBusy(true);
+                                setFormError(null);
+                                try {
+                                  await axios.post(
+                                    `/api/procurement/returns/${pr.id}/approve`,
+                                    {},
+                                    { headers: { "Idempotency-Key": `pr-approve-${pr.id}-${Date.now()}` } }
+                                  );
+                                  await fetchData();
+                                } catch (err: any) {
+                                  setFormError(err.response?.data?.error || "Failed to approve purchase return.");
+                                } finally {
+                                  setPrBusy(false);
+                                }
+                              }}
+                              className="px-2.5 py-1 bg-emerald-600 text-white rounded text-xs font-medium hover:bg-emerald-700 cursor-pointer"
+                            >
+                              Approve
+                            </button>
+                            <button
+                              type="button"
+                              disabled={prBusy}
+                              onClick={async () => {
+                                setPrBusy(true);
+                                setFormError(null);
+                                try {
+                                  await axios.post(`/api/procurement/returns/${pr.id}/reject`, {
+                                    reason: "Rejected during procurement review",
+                                  });
+                                  await fetchData();
+                                } catch (err: any) {
+                                  setFormError(err.response?.data?.error || "Failed to reject purchase return.");
+                                } finally {
+                                  setPrBusy(false);
+                                }
+                              }}
+                              className="px-2.5 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded text-xs font-medium hover:bg-rose-100 cursor-pointer"
+                            >
+                              Reject
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                  {purchaseReturns.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="p-6 text-center text-slate-400">
+                        No vendor purchase returns recorded yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-3">
+            <h3 className="text-sm font-bold text-brand-text-primary uppercase tracking-wide">
+              Vendor Credit Balances (From Paid Bill Returns)
+            </h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-start text-xs">
+                <thead className="bg-slate-50 border-b border-brand-border text-slate-600 font-semibold">
+                  <tr>
+                    <th className="px-3 py-2 text-start">Credit Code</th>
+                    <th className="px-3 py-2 text-start">Supplier</th>
+                    <th className="px-3 py-2 text-start">Bill / Return</th>
+                    <th className="px-3 py-2 text-end">Original Credit</th>
+                    <th className="px-3 py-2 text-end">Remaining</th>
+                    <th className="px-3 py-2 text-start">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {vendorCredits.map((vc) => (
+                    <tr key={vc.id}>
+                      <td className="px-3 py-2 font-mono font-semibold text-emerald-700">{vc.code}</td>
+                      <td className="px-3 py-2 font-medium text-slate-900">{vc.supplierName}</td>
+                      <td className="px-3 py-2 font-mono">{vc.vendorBill?.code || "—"} / {vc.purchaseReturn?.code || "—"}</td>
+                      <td className="px-3 py-2 text-end font-mono tabular-nums">
+                        {typeof vc.originalAmount === "number" ? `SAR ${vc.originalAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })}` : String(vc.originalAmount || "—")}
+                      </td>
+                      <td className="px-3 py-2 text-end font-mono font-semibold tabular-nums">
+                        {typeof vc.remainingAmount === "number" ? `SAR ${vc.remainingAmount.toLocaleString("en-US", { minimumFractionDigits: 2 })}` : String(vc.remainingAmount || "—")}
+                      </td>
+                      <td className="px-3 py-2"><StatusBadge status={vc.status} /></td>
+                    </tr>
+                  ))}
+                  {vendorCredits.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="p-6 text-center text-slate-400">
+                        No open vendor credit balances.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      )}
 
       {activeMainTab === "suppliers" && (
         <div className="bg-white rounded-xl border border-brand-border p-5 shadow-xs space-y-4">
