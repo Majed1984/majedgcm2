@@ -746,8 +746,14 @@ async function startServer() {
         maxAge: "1h",
       })
     );
-    app.get("*", (_req, res) => {
-      res.setHeader("Cache-Control", "no-cache");
+    app.get("*", (req, res) => {
+      if (
+        /^\/(?:src|assets|@vite|@fs|@id)\//i.test(req.path) ||
+        /\.(?:js|mjs|cjs|ts|tsx|jsx|css|map|wasm|woff2?|ttf|eot|png|jpe?g|gif|webp|ico|json)$/i.test(req.path)
+      ) {
+        return res.status(404).end();
+      }
+      res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
       res.sendFile(path.join(staticRoot, "index.html"));
     });
   }

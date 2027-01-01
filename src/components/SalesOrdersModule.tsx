@@ -20,6 +20,7 @@ import {
 } from "./SharedComponents";
 import { formatSafe } from "../lib/dateUtils";
 import { useLanguage } from "../lib/i18n";
+import TradingPipelineTab from "./sales/TradingPipelineTab";
 
 const formatSAR = (n: number | string | null | undefined) => {
   if (typeof n === "string" && n.toLowerCase().includes("restricted")) return "SAR [RESTRICTED]";
@@ -32,7 +33,8 @@ export default function SalesOrdersModule() {
   const { isRtl } = useLanguage();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [activeTab, setActiveTab] = useState<"orders" | "deliveries" | "returns" | "catalogue" | "commissions">("orders");
+  const [activeTab, setActiveTab] = useState<"orders" | "deliveries" | "returns" | "pipeline" | "catalogue" | "commissions">("orders");
+  const [pipelineOrderId, setPipelineOrderId] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -234,7 +236,11 @@ export default function SalesOrdersModule() {
   }, []);
 
   useEffect(() => {
-    if (orderIdParam) {
+    const tabParam = searchParams.get("tab");
+    if (orderIdParam && tabParam === "pipeline") {
+      setActiveTab("pipeline");
+      setPipelineOrderId(orderIdParam);
+    } else if (orderIdParam) {
       setActiveTab("orders");
       loadFulfillmentChain(orderIdParam);
     } else if (contractIdParam) {
@@ -573,6 +579,7 @@ export default function SalesOrdersModule() {
       <div className="inline-flex flex-wrap items-center gap-1 bg-slate-100/90 border border-slate-200/80 p-1 rounded-xl">
         {[
           { id: "orders", label: isRtl ? `أوامر البيع (${orders.length})` : `Sales Orders (${orders.length})`, icon: ShoppingCart },
+          { id: "pipeline", label: isRtl ? "مسار التداول (14)" : "Trading Pipeline", icon: GitBranch },
           { id: "deliveries", label: isRtl ? `إشعارات التسليم (${deliveryNotes.length})` : `Delivery Notes (${deliveryNotes.length})`, icon: Truck },
           { id: "returns", label: isRtl ? `مرتجعات العملاء (${salesReturns.length})` : `Customer Returns (${salesReturns.length})`, icon: RotateCcw },
           { id: "catalogue", label: isRtl ? `الكتالوج وقوائم الأسعار (${catalogue.length})` : `Catalogue & Price Lists (${catalogue.length})`, icon: Package },
@@ -1146,6 +1153,16 @@ export default function SalesOrdersModule() {
                         >
                           {isRtl ? "سلسلة التوريد" : "Trading Chain"}
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPipelineOrderId(o.id);
+                            setActiveTab("pipeline");
+                          }}
+                          className="px-2 py-1 bg-indigo-50 text-brand-purple border border-indigo-200 rounded-md text-[11px] font-medium hover:bg-indigo-100 cursor-pointer transition-colors whitespace-nowrap"
+                        >
+                          {isRtl ? "المسار" : "Pipeline"}
+                        </button>
                         {o.status === "DRAFT" && (
                           <>
                             <button
@@ -1467,6 +1484,16 @@ export default function SalesOrdersModule() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* TRADING PIPELINE TAB (14 STAGES) */}
+      {activeTab === "pipeline" && (
+        <TradingPipelineTab
+          orders={orders}
+          selectedOrderId={pipelineOrderId}
+          onSelectOrderId={setPipelineOrderId}
+          isRtl={isRtl}
+        />
       )}
 
       {/* TAB 3: UNIFIED CATALOGUE & PRICE LISTS */}

@@ -149,6 +149,49 @@ for (const fields of Object.values(numericFields)) {
     }
   }
 }
+const computedFinanceTotalFields = [
+  // Trading pipeline liveMargin summary
+  "quotedRevenueExVat",
+  "orderRevenueExVat",
+  "grossInvoicedRevenueExVat",
+  "creditNotesExVat",
+  "netInvoicedRevenueExVat",
+  "activeRevenueExVat",
+  "invoicedGrossIncVat",
+  "collectedCash",
+  "deliveryCogsExVat",
+  "lateLandedCostCogsExVat",
+  "totalLandedChargesExVat",
+  "returnsRestockedCogsReversal",
+  "returnsDamagedWriteOff",
+  "landedCogsExVat",
+  "liveGrossProfit",
+  "liveMarginPct",
+  // Inventory stock-to-ledger reconciliation totals & row valuations
+  "glInventory1300",
+  "glInTransit1310",
+  "glCombinedTotal",
+  "subledgerOnHandTotal",
+  "subledgerInTransitTotal",
+  "subledgerCombinedTotal",
+  "onHandDifference",
+  "inTransitDifference",
+  "totalDifference",
+  "account1300StoredBalance",
+  "account1310StoredBalance",
+  "onHandValue",
+  "inTransitValue",
+  "totalSubledgerValue",
+  "movementImpliedValue",
+  "valuation",
+] as const;
+
+for (const name of computedFinanceTotalFields) {
+  if (!scopes.has(name)) {
+    scopes.set(name, "finance_totals");
+  }
+}
+
 export function applyNumericAccess(row: Record<string, unknown>, role: string) {
   // Serialized blobs have no reliable schema. Never pass them through as unclassified money.
   for (const key of ["details","uploadMetadata"]) {

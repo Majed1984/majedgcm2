@@ -8,6 +8,7 @@ export async function getCronHealth() {
       { name: "zatca-queue-sync", expectedIntervalMs: 900000 },
       { name: "fleet-maintenance-check", expectedIntervalMs: 86400000 },
       { name: "cleanup-consumed-tokens", expectedIntervalMs: 300000 },
+      { name: "inventory-reconciliation", expectedIntervalMs: 86400000 },
     ];
     const activeTasks = await Promise.all(definitions.map(async task => {
       const log = await prisma.auditLog.findFirst({where:{action:"CRON_JOB_STATE",entityId:task.name},orderBy:{createdAt:"desc"}});

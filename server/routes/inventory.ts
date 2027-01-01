@@ -25,6 +25,7 @@ import {
   cancelStockTransferTx,
   resolveTransferDiscrepancyTx,
 } from "../modules/inventory/stock-transfer.service";
+import { computeInventoryReconciliation } from "../modules/inventory/inventory-reconciliation.service";
 import {
   validateStrictBody,
   WarehouseCreateSchema,
@@ -328,6 +329,68 @@ router.get("/stock", async (req, res) => {
     );
   } catch (e: any) {
     sendServerError(res, req, e, "Failed to load real-time inventory stock");
+  }
+});
+
+// ============================================================================
+// 2B. GROUP 6: STOCK-TO-LEDGER RECONCILIATION (1300 INVENTORY + 1310 IN TRANSIT)
+// ============================================================================
+router.get("/reconciliation", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (!hasPermission(role, "materials", "view") || !hasPermission(role, "finance", "view")) {
+      return res.status(403).json({
+        error: "Access denied: both materials:view and finance:view permissions are required for stock-to-ledger reconciliation.",
+      });
+    }
+
+    const asOfDate = typeof req.query.asOfDate === "string" && req.query.asOfDate.trim()
+      ? req.query.asOfDate.trim()
+      : null;
+    const materialId = typeof req.query.materialId === "string" && req.query.materialId.trim()
+      ? req.query.materialId.trim()
+      : null;
+    const warehouseId = typeof req.query.warehouseId === "string" && req.query.warehouseId.trim()
+      ? req.query.warehouseId.trim()
+      : null;
+    const includeAll = String(req.query.includeAll || "").toLowerCase() === "true";
+
+    const pagination = parsePagination(req, { defaultLimit: 100, maxLimit: 500 });
+    const report = await computeInventoryReconciliation(prisma, {
+      asOfDate,
+      materialId,
+      warehouseId,
+      includeAll,
+    });
+
+    const totalRows = report.materials.length;
+    const startOffset = pagination.skip ?? 0;
+    const pagedMaterials = report.materials.slice(startOffset, startOffset + pagination.limit);
+    applyPaginationHeaders(
+      res,
+      pagedMaterials.map((row) => ({ id: row.materialId })),
+      pagination.limit,
+      totalRows
+    );
+
+    res.json(
+      maskEntity(
+        {
+          ...report,
+          materials: pagedMaterials,
+        },
+        role
+      )
+    );
+  } catch (e: any) {
+    const status = e?.httpStatus || e?.statusCode;
+    if (status && status >= 400 && status < 500) {
+      return sendRouteError(res, req, e, status, "Invalid reconciliation request.", () => ({
+        error: e.message || "Invalid reconciliation request.",
+        ...(e.code ? { code: e.code } : {}),
+      }));
+    }
+    sendServerError(res, req, e, "Failed to run stock-to-ledger reconciliation");
   }
 });
 

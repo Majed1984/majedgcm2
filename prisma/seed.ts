@@ -2232,7 +2232,8 @@ async function main() {
     try {
       if ((prisma as any)[delegateName]?.count) {
         const count = await (prisma as any)[delegateName].count();
-        console.log(`  • ${model.padEnd(35, ' ')} : ${count} records`);
+        const label = model === "JournalBalanceException" ? "JournalBalanceQuarantine" : model;
+        console.log(`  • ${label.padEnd(35, ' ')} : ${count} records`);
       }
     } catch (e: any) {
       console.log(`  • ${model.padEnd(35, ' ')} : ERROR - ${e.message}`);

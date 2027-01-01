@@ -16,6 +16,7 @@ import { runAutoHealAndReconcile } from "../../scripts/auto-heal-and-reconcile";
 import { zatcaProvider } from "../lib/zatcaProvider";
 import { executeDurableInvoiceIssuance } from "./finance";
 import { pruneOldBackups, gzipFile, uploadToCloudStorage } from "../../scripts/backup-db";
+import { computeInventoryReconciliation } from "../modules/inventory/inventory-reconciliation.service";
 
 const router = express.Router();
 
@@ -448,6 +449,75 @@ router.post("/journal-exceptions-check", async (_req: Request, res: Response) =>
       timestamp: new Date().toISOString(),
       task: "journal-exceptions-check",
       error: "Failed to check quarantined journal balance exceptions",
+    });
+  }
+});
+
+/**
+ * POST /api/cron/inventory-reconciliation
+ * Reconciles WarehouseStock (qty * WAC) + StockInTransit against GL accounts 1300 & 1310.
+ * Creates a deduplicated notification for Finance Manager approvers whenever a difference > SAR 0.01 exists.
+ */
+router.post("/inventory-reconciliation", async (_req: Request, res: Response) => {
+  const startTime = Date.now();
+  try {
+    const report = await computeInventoryReconciliation(prisma, {});
+    let notificationCreated = false;
+
+    if (!report.isReconciled) {
+      const notifTitle = `Inventory-to-GL Reconciliation Drift (SAR ${report.totals.totalDifference.toFixed(2)})`;
+      const existingUnread = await prisma.notification.findFirst({
+        where: {
+          role: "Finance Manager",
+          title: notifTitle,
+          isRead: false,
+        },
+      });
+
+      if (!existingUnread) {
+        const notifCode = `NOTIF-IREC-${Date.now().toString().slice(-6)}-${randomUUID().slice(0, 4).toUpperCase()}`;
+        await prisma.notification.create({
+          data: {
+            code: notifCode,
+            role: "Finance Manager",
+            title: notifTitle,
+            message: `Stock-to-ledger reconciliation found a variance: On-hand diff SAR ${report.totals.onHandDifference.toFixed(2)} (1300 GL ${report.totals.glInventory1300.toFixed(2)} vs subledger ${report.totals.subledgerOnHandTotal.toFixed(2)}), In-transit diff SAR ${report.totals.inTransitDifference.toFixed(2)} (1310 GL ${report.totals.glInTransit1310.toFixed(2)} vs subledger ${report.totals.subledgerInTransitTotal.toFixed(2)}), ${report.totals.discrepancyCount} material discrepancy(ies).`,
+            isRead: false,
+          },
+        });
+        notificationCreated = true;
+      }
+    }
+
+    const auditCode = `AUD-CRON-IREC-${Date.now()}-${randomUUID().slice(0, 6)}`;
+    await prisma.auditLog.create({
+      data: {
+        code: auditCode,
+        actorId: "SYSTEM_CRON",
+        action: "CRON_INVENTORY_RECONCILIATION",
+        entity: "InventoryReconciliation",
+        entityId: report.asOfAccountingDate,
+        details: `Inventory reconciliation completed. Reconciled: ${report.isReconciled}, TotalDiff: SAR ${report.totals.totalDifference.toFixed(2)}, OnHandDiff: SAR ${report.totals.onHandDifference.toFixed(2)}, InTransitDiff: SAR ${report.totals.inTransitDifference.toFixed(2)}, Discrepancies: ${report.totals.discrepancyCount}, NotificationCreated: ${notificationCreated}.`,
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      timestamp: new Date().toISOString(),
+      task: "inventory-reconciliation",
+      durationMs: Date.now() - startTime,
+      isReconciled: report.isReconciled,
+      notificationCreated,
+      totals: report.totals,
+      discrepancyCount: report.totals.discrepancyCount,
+    });
+  } catch (err: any) {
+    console.error("[CRON ERROR] Inventory reconciliation failed:", err);
+    return res.status(500).json({
+      success: false,
+      timestamp: new Date().toISOString(),
+      task: "inventory-reconciliation",
+      error: "Failed to run inventory reconciliation check",
     });
   }
 });

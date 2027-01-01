@@ -28,6 +28,7 @@ import {
   generateBackToBackPosFromSalesOrder,
   getSalesOrderFulfillmentChain,
 } from "../modules/commercial/material-trading.service";
+import { getTradingPipeline } from "../modules/commercial/trading-pipeline.service";
 import {
   createSalesReturnTx,
   approveSalesReturnTx,
@@ -1116,6 +1117,32 @@ router.get("/orders/:id/fulfillment-chain", async (req, res) => {
     res.json(maskEntity(chain, role));
   } catch (e: any) {
     sendRouteError(res, req, e, e?.httpStatus, "Failed to fetch Sales Order fulfillment chain", () => ({ error: e.message || "Failed to fetch Sales Order fulfillment chain", code: e.code }));
+  }
+});
+
+// Group 6: Full 14-Stage Trading Pipeline View with Live Margin
+router.get("/orders/:id/trading-pipeline", async (req, res) => {
+  try {
+    const role = (req as any).user?.role as string;
+    if (
+      !hasPermission(role, "rfqs", "view") &&
+      !hasPermission(role, "transactions", "view") &&
+      !hasPermission(role, "finance", "view") &&
+      !hasPermission(role, "procurement", "view")
+    ) {
+      return res.status(403).json({ error: "Access denied" });
+    }
+    const pipeline = await getTradingPipeline(req.params.id);
+    res.json(maskEntity(pipeline, role));
+  } catch (e: any) {
+    const status = e?.httpStatus || e?.statusCode;
+    if (status && status >= 400 && status < 500) {
+      return sendRouteError(res, req, e, status, "Failed to fetch trading pipeline.", () => ({
+        error: e.message || "Failed to fetch trading pipeline.",
+        ...(e.code ? { code: e.code } : {}),
+      }));
+    }
+    sendServerError(res, req, e, "Failed to fetch trading pipeline");
   }
 });
 
