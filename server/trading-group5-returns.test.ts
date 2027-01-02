@@ -13,6 +13,7 @@ import { prisma, roundHalala, authenticateToken } from "./utils";
 import salesRouter from "./routes/sales";
 import procurementRouter from "./routes/procurement";
 import financeRouter from "./routes/finance";
+import inventoryRouter from "./routes/inventory";
 import { AccountingAutomationService } from "./services/accounting-automation.service";
 
 describe("Trading Workflow Group 5: Customer Sales Returns & Vendor Purchase Returns (Gap D)", () => {
@@ -26,6 +27,7 @@ describe("Trading Workflow Group 5: Customer Sales Returns & Vendor Purchase Ret
   let procSupervisorUser: any;
   let procManagerUser: any;
   let viewerUser: any;
+  let adminUser: any;
 
   let salesAuth = "";
   let financeAuth = "";
@@ -33,6 +35,7 @@ describe("Trading Workflow Group 5: Customer Sales Returns & Vendor Purchase Ret
   let procSupervisorAuth = "";
   let procManagerAuth = "";
   let viewerAuth = "";
+  let adminAuth = "";
 
   let client: any;
   let warehouse: any;
@@ -183,12 +186,25 @@ describe("Trading Workflow Group 5: Customer Sales Returns & Vendor Purchase Ret
       },
     });
 
+    adminUser = await prisma.user.create({
+      data: {
+        email: `admin-${suffix}@test.local`,
+        passwordHash: "x",
+        name: "Admin G5",
+        role: "Admin",
+        isActive: true,
+        sessionVersion: 1,
+      },
+    });
+    adminAuth = signAuth(adminUser);
+
     const app = express();
     app.use(express.json());
     app.use("/api", authenticateToken);
     app.use("/api/sales", salesRouter);
     app.use("/api/procurement", procurementRouter);
     app.use("/api/finance", financeRouter);
+    app.use("/api/inventory", inventoryRouter);
 
     server = await new Promise<http.Server>((resolve) => {
       const s = app.listen(0, "127.0.0.1", () => resolve(s));
@@ -480,6 +496,346 @@ describe("Trading Workflow Group 5: Customer Sales Returns & Vendor Purchase Ret
 
     return { mat, po, grn: fullGrn, grnItem: fullGrn.items[0] };
   }
+
+  // =========================================================================
+  // 0a. NON-RESTOCKED RESELLABLE RETURNS (SERVICE LINE & NO-MATERIAL LINE)
+  //     MUST NOT TOUCH GL 1300; RECONCILIATION VARIANCE REMAINS EXACTLY 0
+  // =========================================================================
+  it("does not debit 1300 Inventory for RESELLABLE service or no-material return lines and keeps stock reconciliation variance at 0", async () => {
+    const reconBefore = await api("GET", "/api/inventory/reconciliation", undefined, adminAuth);
+    expect(reconBefore.status).toBe(200);
+    expect(reconBefore.data.isReconciled).toBe(true);
+    expect(reconBefore.data.totals.totalDifference).toBe(0);
+    const gl1300Before = Number(reconBefore.data.totals.glInventory1300);
+
+    // Create a SERVICE material (non-stocked, with a non-zero unitCost)
+    const serviceMat = await prisma.material.create({
+      data: {
+        code: `SRV-RET-${suffix}`,
+        name: "On-Site Installation Service",
+        itemType: "SERVICE",
+        unit: "HRS",
+        quantity: 0,
+        unitCost: 80,
+        sellingPrice: 200,
+        status: "ACTIVE",
+      },
+    });
+
+    const so = await prisma.salesOrder.create({
+      data: {
+        code: `SO-NONSTOCK-${suffix}`,
+        clientId: client.id,
+        warehouseId: warehouse.id,
+        status: "CONFIRMED",
+        fulfillmentMode: "FROM_STOCK",
+        subtotal: 850, // 2*200 + 3*150
+        vatTotal: 127.5,
+        grossTotal: 977.5,
+        invoicedAmount: 0,
+        items: {
+          create: [
+            {
+              materialId: serviceMat.id,
+              description: serviceMat.name,
+              quantity: 2,
+              reservedQuantity: 0,
+              deliveredQuantity: 0,
+              invoicedQuantity: 0,
+              unitPrice: 200,
+              taxCategoryCode: "S",
+              vatRate: 0.15,
+              lineTotal: 400,
+              vatAmount: 60,
+              grossAmount: 460,
+            },
+            {
+              materialId: null,
+              description: "Custom Unmapped Consulting Line",
+              quantity: 3,
+              reservedQuantity: 0,
+              deliveredQuantity: 0,
+              invoicedQuantity: 0,
+              unitPrice: 150,
+              taxCategoryCode: "S",
+              vatRate: 0.15,
+              lineTotal: 450,
+              vatAmount: 67.5,
+              grossAmount: 517.5,
+            },
+          ],
+        },
+      },
+      include: { items: true },
+    });
+
+    // Create & dispatch Delivery Note for both lines (no 1300/5010 posted on dispatch)
+    const dnCreate = await api(
+      "POST",
+      "/api/sales/delivery-notes",
+      { salesOrderId: so.id, warehouseId: warehouse.id, autoDispatch: false },
+      salesAuth
+    );
+    expect(dnCreate.status, JSON.stringify(dnCreate.data)).toBe(201);
+    const dn = dnCreate.data;
+
+    // Give the null-material DN item a non-zero unitCost too, to prove RESELLABLE return still never touches 1300
+    const dnServiceItem = dn.items.find((it: any) => it.materialId === serviceMat.id);
+    const dnNullMatItem = dn.items.find((it: any) => it.materialId === null);
+    expect(dnServiceItem).toBeTruthy();
+    expect(dnNullMatItem).toBeTruthy();
+    await prisma.deliveryNoteItem.update({
+      where: { id: dnNullMatItem.id },
+      data: { unitCost: 50, totalCost: 150 },
+    });
+
+    const dnDispatch = await api("POST", `/api/sales/delivery-notes/${dn.id}/dispatch`, {}, salesAuth);
+    expect(dnDispatch.status, JSON.stringify(dnDispatch.data)).toBe(200);
+
+    // Generate & issue ZATCA invoice
+    const invRes = await api("POST", `/api/sales/delivery-notes/${dn.id}/generate-invoice`, {}, financeAuth);
+    expect(invRes.status, JSON.stringify(invRes.data)).toBe(201);
+    const issueRes = await api("POST", `/api/finance/invoices/${invRes.data.id}/issue`, {}, financeAuth);
+    expect(issueRes.status, JSON.stringify(issueRes.data)).toBe(200);
+
+    // Create & approve RESELLABLE return for BOTH the service line and the no-material line
+    const srCreate = await api(
+      "POST",
+      "/api/sales/returns",
+      {
+        deliveryNoteId: dn.id,
+        reason: "Customer cancelled service and custom line",
+        items: [
+          { deliveryNoteItemId: dnServiceItem.id, quantity: 2, condition: "RESELLABLE" },
+          { deliveryNoteItemId: dnNullMatItem.id, quantity: 3, condition: "RESELLABLE" },
+        ],
+      },
+      salesAuth
+    );
+    expect(srCreate.status, JSON.stringify(srCreate.data)).toBe(201);
+    expect(srCreate.data.totalRestockedCost).toBe(0);
+
+    const srApprove = await api(
+      "POST",
+      `/api/sales/returns/${srCreate.data.id}/approve`,
+      { notes: "Approved non-stock return without touching 1300" },
+      financeAuth,
+      { "Idempotency-Key": `sr-nonstock-${suffix}` }
+    );
+    expect(srApprove.status, JSON.stringify(srApprove.data)).toBe(200);
+    expect(srApprove.data.status).toBe("APPROVED");
+    expect(srApprove.data.totalRestockedCost).toBe(0);
+    expect(srApprove.data.totalReturnCost).toBe(0);
+    expect(srApprove.data.journalEntryId).toBeNull(); // NO 1300 / 5010 journal posted!
+
+    // Credit note (381) IS still issued for the customer revenue + VAT (850 + 127.50 = 977.50)
+    expect(srApprove.data.creditNote).toBeTruthy();
+    expect(srApprove.data.creditNote.invoiceTypeCode).toBe("381");
+    expect(srApprove.data.creditNote.isIssued).toBe(true);
+    expect(roundHalala(srApprove.data.creditNote.amount)).toBe(850);
+    expect(roundHalala(srApprove.data.creditNote.vatAmount)).toBe(127.5);
+    expect(roundHalala(srApprove.data.creditNote.grossAmount)).toBe(977.5);
+
+    // GL 1300 unchanged and full stock-to-ledger reconciliation stays at exact 0 variance
+    const reconAfter = await api("GET", "/api/inventory/reconciliation", undefined, adminAuth);
+    expect(reconAfter.status).toBe(200);
+    expect(reconAfter.data.isReconciled).toBe(true);
+    expect(reconAfter.data.totals.onHandDifference).toBe(0);
+    expect(reconAfter.data.totals.totalDifference).toBe(0);
+    expect(reconAfter.data.discrepancies).toEqual([]);
+    expect(roundHalala(Number(reconAfter.data.totals.glInventory1300) - gl1300Before)).toBe(0);
+
+    // Service material was never stocked in WarehouseStock
+    const wsService = await prisma.warehouseStock.findUnique({
+      where: { warehouseId_materialId: { warehouseId: warehouse.id, materialId: serviceMat.id } },
+    });
+    expect(wsService).toBeNull();
+  });
+
+  // =========================================================================
+  // 0b. RETURNS VS DELIVERY: SalesOrderItem.returnedQuantity, ORDER STATUS,
+  //     TRADING PIPELINE NET DELIVERED, AND RE-DELIVERY OF RETURNED UNITS
+  // =========================================================================
+  it("increments SalesOrderItem.returnedQuantity, updates order status & trading pipeline to delivered minus returned, and allows re-delivery of returned units", async () => {
+    const mat = await prisma.material.create({
+      data: {
+        code: `MAT-REDELIV-${suffix}`,
+        name: "Flange Gasket Kit",
+        itemType: "PRODUCT",
+        unit: "PCS",
+        quantity: 0,
+        unitCost: 100,
+        sellingPrice: 150,
+        status: "ACTIVE",
+      },
+    });
+
+    // Seed 15 units @ 100 via proper stock adjustment (posts balanced opening GL Dr 1300 / Cr 3999)
+    const adjRes = await api(
+      "POST",
+      "/api/inventory/adjustments",
+      {
+        materialId: mat.id,
+        warehouseId: warehouse.id,
+        quantityDelta: 15,
+        unitCost: 100,
+        adjustmentType: "OPENING_BALANCE",
+        reason: "Opening stock for re-delivery test",
+      },
+      adminAuth
+    );
+    expect([200, 201], JSON.stringify(adjRes.data)).toContain(adjRes.status);
+
+    // Create confirmed Sales Order for 10 units @ 150 (1,500 + 225 VAT = 1,725)
+    const so = await prisma.salesOrder.create({
+      data: {
+        code: `SO-REDELIV-${suffix}`,
+        clientId: client.id,
+        warehouseId: warehouse.id,
+        status: "CONFIRMED",
+        fulfillmentMode: "FROM_STOCK",
+        subtotal: 1500,
+        vatTotal: 225,
+        grossTotal: 1725,
+        invoicedAmount: 0,
+        items: {
+          create: [
+            {
+              materialId: mat.id,
+              description: mat.name,
+              quantity: 10,
+              reservedQuantity: 0,
+              deliveredQuantity: 0,
+              returnedQuantity: 0,
+              invoicedQuantity: 0,
+              unitPrice: 150,
+              taxCategoryCode: "S",
+              vatRate: 0.15,
+              lineTotal: 1500,
+              vatAmount: 225,
+              grossAmount: 1725,
+            },
+          ],
+        },
+      },
+      include: { items: true },
+    });
+    const soItem = so.items[0];
+
+    // Step 1: Initial full delivery of 10 units -> SO becomes DELIVERED, pipeline DELIVERY_COGS is DONE
+    const dn1Res = await api(
+      "POST",
+      "/api/sales/delivery-notes",
+      { salesOrderId: so.id, warehouseId: warehouse.id, autoDispatch: true },
+      salesAuth
+    );
+    expect(dn1Res.status, JSON.stringify(dn1Res.data)).toBe(201);
+    const dn1 = dn1Res.data;
+
+    let refreshedSo = await prisma.salesOrder.findUniqueOrThrow({
+      where: { id: so.id },
+      include: { items: true },
+    });
+    expect(refreshedSo.status).toBe("DELIVERED");
+    expect(refreshedSo.items[0].deliveredQuantity).toBe(10);
+    expect(refreshedSo.items[0].returnedQuantity).toBe(0);
+
+    let pipeRes = await api("GET", `/api/sales/orders/${so.id}/trading-pipeline`, undefined, adminAuth);
+    expect(pipeRes.status).toBe(200);
+    expect(pipeRes.data.stages.find((s: any) => s.key === "DELIVERY_COGS")?.status).toBe("DONE");
+
+    // Invoice DN1 & issue it -> SO becomes INVOICED
+    const inv1Res = await api("POST", `/api/sales/delivery-notes/${dn1.id}/generate-invoice`, {}, financeAuth);
+    expect(inv1Res.status, JSON.stringify(inv1Res.data)).toBe(201);
+    const issue1Res = await api("POST", `/api/finance/invoices/${inv1Res.data.id}/issue`, {}, financeAuth);
+    expect(issue1Res.status, JSON.stringify(issue1Res.data)).toBe(200);
+
+    // Step 2: Customer returns 4 units (RESELLABLE) -> returnedQuantity = 4, SO status = PARTIALLY_DELIVERED, pipeline DELIVERY_COGS = IN_PROGRESS
+    const srCreate = await api(
+      "POST",
+      "/api/sales/returns",
+      {
+        deliveryNoteId: dn1.id,
+        reason: "4 gasket kits wrong size — replacement needed",
+        items: [{ deliveryNoteItemId: dn1.items[0].id, quantity: 4, condition: "RESELLABLE" }],
+      },
+      salesAuth
+    );
+    expect(srCreate.status, JSON.stringify(srCreate.data)).toBe(201);
+
+    const srApprove = await api(
+      "POST",
+      `/api/sales/returns/${srCreate.data.id}/approve`,
+      { notes: "Restocked 4 units and issued credit note" },
+      financeAuth,
+      { "Idempotency-Key": `sr-redeliv-${suffix}` }
+    );
+    expect(srApprove.status, JSON.stringify(srApprove.data)).toBe(200);
+
+    refreshedSo = await prisma.salesOrder.findUniqueOrThrow({
+      where: { id: so.id },
+      include: { items: true },
+    });
+    expect(refreshedSo.status).toBe("PARTIALLY_DELIVERED");
+    expect(refreshedSo.items[0].deliveredQuantity).toBe(10);
+    expect(refreshedSo.items[0].returnedQuantity).toBe(4);
+
+    pipeRes = await api("GET", `/api/sales/orders/${so.id}/trading-pipeline`, undefined, adminAuth);
+    expect(pipeRes.status).toBe(200);
+    const deliveryStageAfterReturn = pipeRes.data.stages.find((s: any) => s.key === "DELIVERY_COGS");
+    expect(deliveryStageAfterReturn?.status).toBe("IN_PROGRESS");
+    expect(deliveryStageAfterReturn?.detail).toContain("6/10 net units");
+
+    // Step 3: Attempting to re-deliver MORE than the 4 returned units (e.g. 5) is rejected
+    const overRedeliv = await api(
+      "POST",
+      "/api/sales/delivery-notes",
+      {
+        salesOrderId: so.id,
+        warehouseId: warehouse.id,
+        items: [{ salesOrderItemId: soItem.id, materialId: mat.id, quantity: 5 }],
+      },
+      salesAuth
+    );
+    expect(overRedeliv.status).toBe(400);
+
+    // Step 4: Re-deliver the 4 returned units (omitting items auto-computes remaining = quantity - (delivered - returned) = 4)
+    const dn2Res = await api(
+      "POST",
+      "/api/sales/delivery-notes",
+      { salesOrderId: so.id, warehouseId: warehouse.id, autoDispatch: true },
+      salesAuth
+    );
+    expect(dn2Res.status, JSON.stringify(dn2Res.data)).toBe(201);
+    expect(dn2Res.data.status).toBe("DELIVERED");
+    expect(dn2Res.data.items).toHaveLength(1);
+    expect(dn2Res.data.items[0].quantity).toBe(4);
+
+    // Verify SO is back to DELIVERED with delivered=14, returned=4 (net=10), and pipeline DELIVERY_COGS is back to DONE
+    refreshedSo = await prisma.salesOrder.findUniqueOrThrow({
+      where: { id: so.id },
+      include: { items: true },
+    });
+    expect(refreshedSo.status).toBe("DELIVERED");
+    expect(refreshedSo.items[0].deliveredQuantity).toBe(14);
+    expect(refreshedSo.items[0].returnedQuantity).toBe(4);
+
+    pipeRes = await api("GET", `/api/sales/orders/${so.id}/trading-pipeline`, undefined, adminAuth);
+    expect(pipeRes.status).toBe(200);
+    expect(pipeRes.data.stages.find((s: any) => s.key === "DELIVERY_COGS")?.status).toBe("DONE");
+
+    // Replacement delivery note can also be invoiced cleanly (no false double-invoicing error after Credit Note)
+    const inv2Res = await api("POST", `/api/sales/delivery-notes/${dn2Res.data.id}/generate-invoice`, {}, financeAuth);
+    expect(inv2Res.status, JSON.stringify(inv2Res.data)).toBe(201);
+    expect(roundHalala(inv2Res.data.amount)).toBe(600); // 4 * 150
+    expect(roundHalala(inv2Res.data.vatAmount)).toBe(90); // 15% VAT
+
+    // Reconciliation stays at exact 0 after delivery -> return -> re-delivery
+    const reconAfterRedeliv = await api("GET", "/api/inventory/reconciliation", undefined, adminAuth);
+    expect(reconAfterRedeliv.status).toBe(200);
+    expect(reconAfterRedeliv.data.isReconciled).toBe(true);
+    expect(reconAfterRedeliv.data.totals.totalDifference).toBe(0);
+  });
 
   // =========================================================================
   // 1. CUSTOMER RETURN QUANTITY LIMITS, RBAC, AND STRICT SCHEMA VALIDATION

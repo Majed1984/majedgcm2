@@ -234,6 +234,13 @@ export async function getTradingPipeline(salesOrderId: string) {
   const totalOrderedQty = roundHalala(order.items.reduce((s, it) => s + Number(it.quantity || 0), 0));
   const totalReservedQty = roundHalala(order.items.reduce((s, it) => s + Number(it.reservedQuantity || 0), 0));
   const totalDeliveredQty = roundHalala(order.items.reduce((s, it) => s + Number(it.deliveredQuantity || 0), 0));
+  const totalReturnedQty = roundHalala(order.items.reduce((s, it) => s + Number(it.returnedQuantity || 0), 0));
+  const totalNetDeliveredQty = roundHalala(
+    order.items.reduce(
+      (s, it) => s + Math.max(0, Number(it.deliveredQuantity || 0) - Number(it.returnedQuantity || 0)),
+      0
+    )
+  );
 
   const transfers = order.stockTransfers || [];
   const activeTransfers = transfers.filter((t) => t.status !== "CANCELLED");
@@ -360,19 +367,19 @@ export async function getTradingPipeline(salesOrderId: string) {
       order: 8,
       key: "STOCK_RESERVATION",
       label: "Stock Reservation",
-      status: totalDeliveredQty >= totalOrderedQty && totalOrderedQty > 0
+      status: totalNetDeliveredQty >= totalOrderedQty && totalOrderedQty > 0
         ? "DONE"
-        : totalReservedQty >= totalOrderedQty && totalOrderedQty > 0
+        : roundHalala(totalReservedQty + totalNetDeliveredQty) >= totalOrderedQty && totalOrderedQty > 0
           ? "DONE"
-          : totalReservedQty > 0
+          : totalReservedQty > 0 || totalNetDeliveredQty > 0
             ? "IN_PROGRESS"
-            : isConfirmed
-              ? "PENDING"
-              : "PENDING",
+            : "PENDING",
       ref: `${totalReservedQty}/${totalOrderedQty} units`,
       detail: totalReservedQty > 0
         ? `${totalReservedQty} of ${totalOrderedQty} unit(s) reserved`
-        : "No warehouse stock reserved yet",
+        : totalNetDeliveredQty > 0
+          ? `${totalNetDeliveredQty}/${totalOrderedQty} net unit(s) delivered${totalReturnedQty > 0 ? ` (${totalReturnedQty} returned)` : ""}`
+          : "No warehouse stock reserved yet",
     },
     {
       order: 9,
@@ -456,14 +463,14 @@ export async function getTradingPipeline(salesOrderId: string) {
       order: 13,
       key: "DELIVERY_COGS",
       label: "Delivery Dispatch & COGS",
-      status: totalDeliveredQty >= totalOrderedQty && totalOrderedQty > 0
+      status: totalNetDeliveredQty >= totalOrderedQty && totalOrderedQty > 0
         ? "DONE"
         : deliveredDns.length > 0 || dispatchedDns.length > 0
           ? "IN_PROGRESS"
           : "PENDING",
       ref: order.deliveryNotes.length > 0 ? order.deliveryNotes.map((d) => d.code).join(", ") : null,
       detail: deliveredDns.length > 0
-        ? `${deliveredDns.length} delivered (COGS SAR ${deliveryCogsExVat.toFixed(2)})`
+        ? `${deliveredDns.length} delivered (${totalNetDeliveredQty}/${totalOrderedQty} net units${totalReturnedQty > 0 ? `, ${totalReturnedQty} returned` : ""}, COGS SAR ${deliveryCogsExVat.toFixed(2)})`
         : dispatchedDns.length > 0
           ? `${dispatchedDns.length} dispatched`
           : "Awaiting delivery note",

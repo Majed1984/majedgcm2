@@ -1455,8 +1455,9 @@ export async function generateBackToBackPosFromSalesOrder(
         .filter((pi) => pi.po && !["CANCELLED", "REJECTED"].includes(pi.po.status))
         .reduce((sum, pi) => sum + Math.max(0, Number(pi.quantity || 0) - Number(pi.receivedQuantity || 0)), 0);
 
+      const netDeliveredQty = roundHalala(Math.max(0, Number(item.deliveredQuantity || 0) - Number(item.returnedQuantity || 0)));
       const shortageQty = roundHalala(
-        Math.max(0, Number(item.quantity) - Number(item.deliveredQuantity) - Number(item.reservedQuantity) - openPoQty)
+        Math.max(0, Number(item.quantity) - netDeliveredQty - Number(item.reservedQuantity) - openPoQty)
       );
       if (shortageQty <= 0.0001) continue;
 
@@ -1625,7 +1626,8 @@ export async function recomputeSalesOrderProcurementStatus(salesOrderId: string,
   let anyUncoveredShortage = false;
 
   for (const item of physicalItems) {
-    const coveredByStockOrDelivery = roundHalala(Number(item.reservedQuantity || 0) + Number(item.deliveredQuantity || 0));
+    const netDeliveredQty = roundHalala(Math.max(0, Number(item.deliveredQuantity || 0) - Number(item.returnedQuantity || 0)));
+    const coveredByStockOrDelivery = roundHalala(Number(item.reservedQuantity || 0) + netDeliveredQty);
     const openPoQty = item.poItems
       .filter((pi: any) => pi.po && !["CANCELLED", "REJECTED"].includes(pi.po.status))
       .reduce((sum: number, pi: any) => sum + Math.max(0, Number(pi.quantity || 0) - Number(pi.receivedQuantity || 0)), 0);
@@ -1788,8 +1790,9 @@ export async function getSalesOrderFulfillmentChain(salesOrderId: string) {
         }, 0)
     );
 
+    const netDeliveredQty = roundHalala(Math.max(0, Number(item.deliveredQuantity || 0) - Number(item.returnedQuantity || 0)));
     const uncoveredShortageQty = roundHalala(
-      Math.max(0, item.quantity - item.deliveredQuantity - item.reservedQuantity - openPoQty)
+      Math.max(0, item.quantity - netDeliveredQty - item.reservedQuantity - openPoQty)
     );
 
     const transferSuggestions = uncoveredShortageQty > 0 && order.warehouseId
@@ -1833,6 +1836,8 @@ export async function getSalesOrderFulfillmentChain(salesOrderId: string) {
       procuredQty: item.procuredQuantity,
       openPoQty: roundHalala(openPoQty),
       deliveredQty: item.deliveredQuantity,
+      returnedQty: item.returnedQuantity || 0,
+      netDeliveredQty,
       invoicedQty: item.invoicedQuantity,
       uncoveredShortageQty,
       assignedWhAvailable,

@@ -88,7 +88,7 @@ export const numericFields = {
   PriceListItem: {"trade": ["unitPrice"], "finance_totals": ["discountPct"]},
   ClientPriceOverride: {"trade": ["unitPrice"], "finance_totals": ["discountPct"]},
   SalesOrder: {"finance_totals": ["commissionRate", "commissionAmount", "discountTotal", "vatTotal", "grossTotal", "invoicedAmount"], "trade": ["subtotal"]},
-  SalesOrderItem: {"finance_totals": ["estimatedUnitCost", "unitCostSnapshot", "discountPct", "discountAmount", "vatRate", "lineTotal", "vatAmount", "grossAmount"], "public": ["quantity", "reservedQuantity", "procuredQuantity", "deliveredQuantity", "invoicedQuantity"], "trade": ["unitPrice"]},
+  SalesOrderItem: {"finance_totals": ["estimatedUnitCost", "unitCostSnapshot", "discountPct", "discountAmount", "vatRate", "lineTotal", "vatAmount", "grossAmount"], "public": ["quantity", "reservedQuantity", "procuredQuantity", "deliveredQuantity", "returnedQuantity", "invoicedQuantity"], "trade": ["unitPrice"]},
   DeliveryNote: {"finance_totals": ["totalCogs"]},
   DeliveryNoteItem: {"public": ["quantity"], "procurement_costs": ["unitCost"], "fleet_rates": ["totalCost"]},
   SalesReturn: {"finance_totals": ["totalReturnCost", "totalRestockedCost", "totalDamagedCost"]},

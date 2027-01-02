@@ -50,7 +50,7 @@ async function preview(db: any, rawPeriod: unknown, rawIds: unknown) {
     const eosb = calculateSaudiEosb({ employmentType: employee.employmentType, hireDate: employee.hireDate || employee.createdAt, monthlyWageBase: basicSalary + housing + transport + other, asOfDate: new Date(end.getTime() - 1) });
     const gross = roundHalala(basicSalary + allowances + leaveSalary);
     if (gosi.gosiEmployee + penaltyDeduction > gross) throw fail(`${employee.code}: deductions exceed earnings.`);
-    const loans = await db.workerLoan.findMany({ where: { workerId: employee.id, status: "ACTIVE", remainingBalance: { gt: 0 }, createdAt: { lt: end } }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+    const loans = await db.workerLoan.findMany({ where: { workerId: employee.id, status: "ACTIVE", remainingBalance: { gt: 0 }, issuedDate: { lt: end } }, orderBy: [{ issuedDate: "asc" }, { id: "asc" }] });
     const recoveries: any[] = []; let loanDeduction = 0;
     for (const loan of loans) {
       const installment = roundHalala(Math.min(amount(loan.monthlyInstallment), amount(loan.remainingBalance), Math.max(0, gross - gosi.gosiEmployee - penaltyDeduction - loanDeduction)));

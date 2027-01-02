@@ -44,7 +44,8 @@ describe("Company monthly salaries independent of manpower", () => {
   });
   it("compiles contractual monthly salary, due adjustments and loan installments without fabricated hours", async () => {
     const worker = await employee();
-    const loan = await prisma.workerLoan.create({ data: { code: "MONTHLY-LOAN", workerId: worker.id, loanType: "LOAN", principalAmount: 500, remainingBalance: 500, monthlyInstallment: 250, status: "ACTIVE" } });
+    const loan = await prisma.workerLoan.create({ data: { code: "MONTHLY-LOAN", workerId: worker.id, loanType: "LOAN", principalAmount: 500, remainingBalance: 500, monthlyInstallment: 250, status: "ACTIVE", issuedDate: new Date("2026-12-01") } });
+    const futureLoan = await prisma.workerLoan.create({ data: { code: "MONTHLY-LOAN-NEXT", workerId: worker.id, loanType: "LOAN", principalAmount: 600, remainingBalance: 600, monthlyInstallment: 300, status: "ACTIVE", issuedDate: new Date("2027-01-01") } });
     for (const [type, value, date] of [["BONUS", 200, "2026-12-01"], ["DEDUCTION", 100, "2026-12-01"], ["BONUS", 999, "2027-01-01"]] as const) await prisma.payrollAdjustment.create({ data: { code: `ADJ-${type}-${value}`, workerId: worker.id, adjustmentType: type, amount: value, reason: "HR approved", effectiveDate: new Date(date) } });
     const p = await reviewed(worker.id); expect(p.rows[0].netSalary).toBe(7150);
     expect((await request("HR / Payroll", "/company-monthly", { ...submission(p), acknowledgeReview: false })).status).toBe(400);
@@ -53,6 +54,7 @@ describe("Company monthly salaries independent of manpower", () => {
     const slip = await prisma.payslip.findFirstOrThrow({ where: { batchId: batch.id } }); expect(slip.regularHours).toBe(0); expect(slip.basicSalary).toBe(6000); expect(slip.loanDeduction).toBe(250);
     expect(await prisma.groupTimesheet.count()).toBe(0);
     expect((await prisma.workerLoan.findUniqueOrThrow({ where: { id: loan.id } })).remainingBalance).toBe(250);
+    expect((await prisma.workerLoan.findUniqueOrThrow({ where: { id: futureLoan.id } })).remainingBalance).toBe(600);
     expect((await prisma.payrollAdjustment.findFirstOrThrow({ where: { amount: 999 } })).status).toBe("PENDING");
     expect((await request("HR / Payroll", "/company-monthly", submission(p))).status).toBe(409);
     expect((await request("HR / Payroll", `/batches/${batch.id}`, { status: "APPROVED" }, "PUT")).status).toBe(403);
@@ -88,9 +90,10 @@ describe("Company monthly salaries independent of manpower", () => {
   });
   it("restores the exact loan and adjustments on rejection, releases the month and forbids reopening", async () => {
     const worker = await employee();
-    const loan = await prisma.workerLoan.create({ data: { code: "REJECT-EXACT-LOAN", workerId: worker.id, loanType: "LOAN", principalAmount: 500, remainingBalance: 500, monthlyInstallment: 100 } });
-    const unrelated = await prisma.workerLoan.create({ data: { code: "UNRELATED-LOAN", workerId: worker.id, loanType: "LOAN", principalAmount: 900, remainingBalance: 700, recoveredAmount: 200, monthlyInstallment: 50, status: "PAUSED" } });
+    const loan = await prisma.workerLoan.create({ data: { code: "REJECT-EXACT-LOAN", workerId: worker.id, loanType: "LOAN", principalAmount: 500, remainingBalance: 500, monthlyInstallment: 100, issuedDate: new Date("2026-12-01") } });
+    const unrelated = await prisma.workerLoan.create({ data: { code: "UNRELATED-LOAN", workerId: worker.id, loanType: "LOAN", principalAmount: 900, remainingBalance: 700, recoveredAmount: 200, monthlyInstallment: 50, status: "PAUSED", issuedDate: new Date("2026-12-01") } });
     const p = await reviewed(worker.id); const batch: any = await (await request("HR / Payroll", "/company-monthly", submission(p))).json();
+    expect((await prisma.workerLoan.findUniqueOrThrow({ where: { id: loan.id } })).remainingBalance).toBe(400);
     expect((await request("Finance Manager", `/batches/${batch.id}`, { status: "REJECTED" }, "PUT")).status).toBe(200);
     expect((await prisma.workerLoan.findUniqueOrThrow({ where: { id: loan.id } })).remainingBalance).toBe(500);
     expect((await prisma.workerLoan.findUniqueOrThrow({ where: { id: unrelated.id } })).recoveredAmount).toBe(200);

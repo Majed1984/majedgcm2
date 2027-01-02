@@ -162,11 +162,14 @@ export async function createSalesReturnTx(tx: any, input: CreateSalesReturnInput
     const lineVatAmount = roundHalala(lineNetAmount * vatRate);
 
     const condition = rawItem.condition === "DAMAGED" ? "DAMAGED" : "RESELLABLE";
-    totalReturnCost = roundHalala(totalReturnCost + totalCost);
-    if (condition === "RESELLABLE") {
-      totalRestockedCost = roundHalala(totalRestockedCost + totalCost);
-    } else {
-      totalDamagedCost = roundHalala(totalDamagedCost + totalCost);
+    const isStockedProduct = Boolean(dnItem.materialId && dnItem.material?.itemType === "PRODUCT");
+    if (isStockedProduct) {
+      totalReturnCost = roundHalala(totalReturnCost + totalCost);
+      if (condition === "RESELLABLE") {
+        totalRestockedCost = roundHalala(totalRestockedCost + totalCost);
+      } else {
+        totalDamagedCost = roundHalala(totalDamagedCost + totalCost);
+      }
     }
 
     preparedItems.push({
@@ -364,11 +367,14 @@ export async function approveSalesReturnTx(
     for (const item of sr.items) {
       const origUnitCost = roundHalala(Number(item.unitCost || item.deliveryNoteItem.unitCost || 0));
       const lineCost = roundHalala(Number(item.quantity) * origUnitCost);
+      const isStockedProduct = Boolean(item.materialId && item.material?.itemType === "PRODUCT");
+      const canRestock = Boolean(isStockedProduct && targetWhId);
 
       if (item.condition === "RESELLABLE") {
-        totalRestockedCost = roundHalala(totalRestockedCost + lineCost);
+        if (canRestock) {
+          // Debit 1300 Inventory ONLY for RESELLABLE PRODUCT lines that are actually restocked into a warehouse
+          totalRestockedCost = roundHalala(totalRestockedCost + lineCost);
 
-        if (item.materialId && item.material?.itemType === "PRODUCT" && targetWhId) {
           // Lock material row
           await tx.material.updateMany({ where: { id: item.materialId }, data: { id: item.materialId } });
 
@@ -436,7 +442,19 @@ export async function approveSalesReturnTx(
         }
       } else {
         // DAMAGED: do NOT restock or touch WarehouseStock / Material.quantity / WAC
-        totalDamagedCost = roundHalala(totalDamagedCost + lineCost);
+        // Only reclassify COGS (5010 -> 5080) for stocked PRODUCT lines that posted COGS on delivery
+        if (isStockedProduct) {
+          totalDamagedCost = roundHalala(totalDamagedCost + lineCost);
+        }
+      }
+
+      // Increment SalesOrderItem.returnedQuantity so net delivered (delivered - returned) allows re-delivery
+      const soItemId = item.salesOrderItemId || item.deliveryNoteItem?.salesOrderItemId || null;
+      if (soItemId) {
+        await tx.salesOrderItem.update({
+          where: { id: soItemId },
+          data: { returnedQuantity: { increment: roundHalala(Number(item.quantity)) } },
+        });
       }
     }
 
@@ -642,6 +660,55 @@ export async function approveSalesReturnTx(
             actor || role,
             tx
           );
+
+          // Reduce net invoiced tracking on the Sales Order and its lines so re-delivered replacement units can be invoiced cleanly
+          for (const item of sr.items) {
+            const soItemId = item.salesOrderItemId || item.deliveryNoteItem?.salesOrderItemId || null;
+            if (soItemId) {
+              const soItemRow = await tx.salesOrderItem.findUnique({ where: { id: soItemId } });
+              if (soItemRow && Number(soItemRow.invoicedQuantity || 0) > 0) {
+                const nextInvoicedQty = roundHalala(
+                  Math.max(0, Number(soItemRow.invoicedQuantity || 0) - Number(item.quantity))
+                );
+                await tx.salesOrderItem.update({
+                  where: { id: soItemId },
+                  data: { invoicedQuantity: nextInvoicedQty },
+                });
+              }
+            }
+          }
+          const nextOrderInvoiced = roundHalala(
+            Math.max(0, Number(sr.salesOrder.invoicedAmount || 0) - cnGross)
+          );
+          await tx.salesOrder.update({
+            where: { id: sr.salesOrderId },
+            data: { invoicedAmount: nextOrderInvoiced },
+          });
+        }
+      }
+    }
+
+    // Recompute SalesOrder fulfillment status based on net delivered (deliveredQuantity - returnedQuantity)
+    if (!["DRAFT", "CANCELLED"].includes(sr.salesOrder.status)) {
+      const refreshedOrderItems = await tx.salesOrderItem.findMany({
+        where: { salesOrderId: sr.salesOrderId },
+      });
+      if (refreshedOrderItems.length > 0) {
+        const allNetDelivered = refreshedOrderItems.every(
+          (it: any) =>
+            roundHalala(Math.max(0, Number(it.deliveredQuantity || 0) - Number(it.returnedQuantity || 0))) >=
+            Number(it.quantity || 0) - 0.0001
+        );
+        const anyNetDelivered = refreshedOrderItems.some(
+          (it: any) =>
+            roundHalala(Math.max(0, Number(it.deliveredQuantity || 0) - Number(it.returnedQuantity || 0))) >
+            0.0001
+        );
+        if (!allNetDelivered) {
+          await tx.salesOrder.update({
+            where: { id: sr.salesOrderId },
+            data: { status: anyNetDelivered ? "PARTIALLY_DELIVERED" : "CONFIRMED" },
+          });
         }
       }
     }

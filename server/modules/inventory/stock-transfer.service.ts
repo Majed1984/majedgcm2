@@ -184,7 +184,10 @@ export async function dispatchStockTransferTx(
     const matchingLines = (linkedSo.items || []).filter(
       (it: any) =>
         it.materialId === materialId &&
-        Number(it.quantity || 0) - Number(it.deliveredQuantity || 0) - Number(it.reservedQuantity || 0) > 0.0001
+        Number(it.quantity || 0) -
+          Math.max(0, Number(it.deliveredQuantity || 0) - Number(it.returnedQuantity || 0)) -
+          Number(it.reservedQuantity || 0) >
+          0.0001
     );
     if (matchingLines.length === 1) {
       resolvedSalesOrderItemId = matchingLines[0].id;
@@ -448,11 +451,12 @@ export async function receiveStockTransferTx(
         if (soItem.materialId !== transfer.materialId || remainingToAllocate <= 0.0001) continue;
         // If explicitly linked to a single salesOrderItemId, reserve only on that line
         if (transfer.salesOrderItemId && soItem.id !== transfer.salesOrderItemId) continue;
+        const netDelivered = Math.max(0, Number(soItem.deliveredQuantity || 0) - Number(soItem.returnedQuantity || 0));
         const need = Math.max(
           0,
           roundHalala(
             Number(soItem.quantity || 0) -
-              Number(soItem.deliveredQuantity || 0) -
+              netDelivered -
               Number(soItem.reservedQuantity || 0)
           )
         );
@@ -814,7 +818,7 @@ export async function cancelStockTransferTx(
 /**
  * Step 4: Resolve an IN_TRANSIT_DISCREPANCY left after a short receipt.
  *
- * - WRITE_OFF (Finance-approved): posts Dr 5010 Write-Off / Cr 1310 Inventory in Transit,
+ * - WRITE_OFF (Finance-approved): posts Dr 5080 Inventory Write-Off / Cr 1310 Inventory in Transit,
  *   decrements global Material.quantity, zeroes StockInTransit, closes transfer as RECEIVED.
  * - REDISPATCH: returns the remaining in-transit discrepancy back to DISPATCHED / IN_TRANSIT
  *   so the destination warehouse can receive the remaining units when they arrive.
@@ -881,18 +885,18 @@ export async function resolveTransferDiscrepancyTx(
     let journalEntry: any = null;
     if (writeOffValue > 0) {
       const { transitAcc } = await getInventoryAndTransitAccounts(tx);
-      const expenseAcc = await AccountingAutomationService.getOrCreateAccount(
+      const writeOffAcc = await AccountingAutomationService.getOrCreateAccount(
         {
-          code: "5010",
-          name: "Direct Operating & Mobilization Costs (COGS)",
-          nameAr: "تكاليف التشغيل المباشرة والتحشيد (COGS)",
+          code: "5080",
+          name: "Inventory Write-Off & Damaged Returns Expense",
+          nameAr: "مصروف شطب المخزون والمرتجعات التالفة",
           type: "EXPENSE",
           category: "COGS",
         },
         tx
       );
-      if (!expenseAcc.isActive) {
-        transferError("Account 5010 must be active to post discrepancy write-off.", 409, "INACTIVE_GL_ACCOUNT");
+      if (!writeOffAcc.isActive) {
+        transferError("Account 5080 (Inventory Write-Off Expense) must be active to post discrepancy write-off.", 409, "INACTIVE_GL_ACCOUNT");
       }
 
       const jvCode = await AccountingAutomationService.generateJvCode("JV-TRW", tx);
@@ -904,10 +908,10 @@ export async function resolveTransferDiscrepancyTx(
         referenceId: transfer.id,
         lines: [
           {
-            accountId: expenseAcc.id,
+            accountId: writeOffAcc.id,
             debit: writeOffValue,
             credit: 0,
-            description: `Debit Inventory In-Transit Write-Off (5010) for ${transfer.code}: ${cleanReason}`,
+            description: `Debit Inventory Write-Off Expense (5080) for ${transfer.code}: ${cleanReason}`,
           },
           {
             accountId: transitAcc.id,
@@ -917,7 +921,7 @@ export async function resolveTransferDiscrepancyTx(
           },
         ],
         actor: actor || role,
-        auditDetails: `Finance write-off of ${discrepancyQty} units in-transit shortage on ${transfer.code}: Dr 5010 / Cr 1310 SAR ${writeOffValue.toFixed(2)}. Reason: ${cleanReason}`,
+        auditDetails: `Finance write-off of ${discrepancyQty} units in-transit shortage on ${transfer.code}: Dr 5080 / Cr 1310 SAR ${writeOffValue.toFixed(2)}. Reason: ${cleanReason}`,
       });
     }
 

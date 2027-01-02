@@ -427,8 +427,9 @@ describe("Trading Workflow Group 4 — Two-Step Stock Transfers with In-Transit 
     expect(adminRcv.data.status).toBe("RECEIVED");
   });
 
-  it("3. Short receipt creates IN_TRANSIT_DISCREPANCY; supports Finance-approved WRITE_OFF (Dr 5010 / Cr 1310) and clears 1310 to 0", async () => {
+  it("3. Short receipt creates IN_TRANSIT_DISCREPANCY; supports Finance-approved WRITE_OFF (Dr 5080 / Cr 1310) and clears 1310 to 0", async () => {
     const gl1310Before = await getAccountNetDebit("1310");
+    const gl5080Before = await getAccountNetDebit("5080");
     const gl5010Before = await getAccountNetDebit("5010");
 
     const mat = await seedStockWithOpeningGl(`G4-MAT3-${suffix}`, "Hydraulic Hose 10m", [
@@ -469,7 +470,7 @@ describe("Trading Workflow Group 4 — Two-Step Stock Transfers with In-Transit 
     expect(noFinRes.status).toBe(403);
     expect(noFinRes.data.code).toBe("FINANCE_APPROVAL_REQUIRED");
 
-    // Finance Manager approves WRITE_OFF -> Dr 5010 SAR 600 / Cr 1310 SAR 600
+    // Finance Manager approves WRITE_OFF -> Dr 5080 Inventory Write-Off SAR 600 / Cr 1310 SAR 600
     const woRes = await api(
       "POST",
       `/api/inventory/transfers/${trId}/resolve-discrepancy`,
@@ -483,9 +484,10 @@ describe("Trading Workflow Group 4 — Two-Step Stock Transfers with In-Transit 
     expect(woRes.data.journalEntry.totalDebit).toBe(600);
     expect(woRes.data.journalEntry.totalCredit).toBe(600);
 
-    // 1310 returns to exact 0; 5010 increased by 600; Material.quantity reduced from 10 -> 7
+    // 1310 returns to exact 0; 5080 increased by 600; 5010 COGS untouched (0 delta); Material.quantity reduced from 10 -> 7
     expect(roundHalala((await getAccountNetDebit("1310")) - gl1310Before)).toBe(0);
-    expect(roundHalala((await getAccountNetDebit("5010")) - gl5010Before)).toBe(600);
+    expect(roundHalala((await getAccountNetDebit("5080")) - gl5080Before)).toBe(600);
+    expect(roundHalala((await getAccountNetDebit("5010")) - gl5010Before)).toBe(0);
     const matAfter = await prisma.material.findUniqueOrThrow({ where: { id: mat.id } });
     expect(matAfter.quantity).toBe(7);
   });

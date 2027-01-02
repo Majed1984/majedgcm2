@@ -2976,6 +2976,7 @@ model SalesOrderItem {
   reservedQuantity       Float   @default(0)
   procuredQuantity       Float   @default(0)
   deliveredQuantity      Float   @default(0)
+  returnedQuantity       Float   @default(0)
   invoicedQuantity       Float   @default(0)
   unitPrice              Float
   discountPct            Float   @default(0)

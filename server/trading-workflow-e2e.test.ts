@@ -607,6 +607,14 @@ describe("Trading Workflow Group 7: Full End-to-End Acceptance Scenario (RFQ to 
     const paymentCount = await prisma.payment.count({ where: { invoiceId: invoice.id } });
     expect(paymentCount).toBe(1);
 
+    // Before partial return, all 14 trading pipeline stages are DONE (19/19 net delivered & paid)
+    const preReturnPipelineRes = await api("GET", `/api/sales/orders/${so.id}/trading-pipeline`, undefined, adminAuth);
+    expect(preReturnPipelineRes.status).toBe(200);
+    expect(preReturnPipelineRes.data.stages).toHaveLength(14);
+    for (const s of preReturnPipelineRes.data.stages) {
+      expect(s.status, `Pre-return stage ${s.key}`).toBe("DONE");
+    }
+
     // 14. Partial Customer Return: 2 units of Material A (RESELLABLE)
     const dnItemA = dn.items.find((it: any) => it.materialId === matA.id);
     const srCreateRes = await api(
@@ -666,10 +674,11 @@ describe("Trading Workflow Group 7: Full End-to-End Acceptance Scenario (RFQ to 
     expect(roundHalala(finalStockC.avgUnitCost)).toBe(550);
     expect(roundHalala(finalStockC.quantity)).toBe(0);
 
-    // D. Trading Pipeline live margin equals net revenue minus landed COGS across all 14 stages
+    // D. Trading Pipeline live margin equals net revenue minus landed COGS, and net delivered reflects the 2 returned units
     const pipelineRes = await api("GET", `/api/sales/orders/${so.id}/trading-pipeline`, undefined, adminAuth);
     expect(pipelineRes.status).toBe(200);
     expect(pipelineRes.data.stages).toHaveLength(14);
+    expect(pipelineRes.data.salesOrder.status).toBe("PARTIALLY_DELIVERED");
     const lm = pipelineRes.data.liveMargin;
     expect(lm.activeRevenueExVat).toBe(4750); // 5,000 invoiced - 250 credit note
     expect(lm.landedCogsExVat).toBe(4000); // 4,200 delivered - 200 restocked return
@@ -685,16 +694,17 @@ describe("Trading Workflow Group 7: Full End-to-End Acceptance Scenario (RFQ to 
       "MARGIN_GUARD",
       "CUSTOMER_ACCEPTANCE",
       "SALES_ORDER_CONFIRM",
-      "STOCK_RESERVATION",
       "INTER_WAREHOUSE_TRANSFER",
       "BACK_TO_BACK_PO",
       "GRN_LANDED_COST",
       "VENDOR_BILL_MATCH",
-      "DELIVERY_COGS",
       "INVOICE_CASH_RETURNS",
     ]) {
       expect(stageStatus[key], `Stage ${key}`).toBe("DONE");
     }
+    // After returning 2 of 19 units, net delivered = 17/19 -> STOCK_RESERVATION and DELIVERY_COGS are IN_PROGRESS
+    expect(stageStatus.STOCK_RESERVATION).toBe("IN_PROGRESS");
+    expect(stageStatus.DELIVERY_COGS).toBe("IN_PROGRESS");
 
     // E. Zero negative stock anywhere in WarehouseStock or Material
     const negWs = await prisma.warehouseStock.findMany({ where: { quantity: { lt: 0 } } });

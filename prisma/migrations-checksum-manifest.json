@@ -341,6 +341,11 @@
       "id": "M68",
       "name": "20270120000000_sales_and_purchase_returns",
       "sha256": "e5efc355d1f0a37522a749b7de7b556120b47ff82dbe75b723ef47010293c1c6"
+    },
+    {
+      "id": "M69",
+      "name": "20270121000000_sales_order_item_returned_quantity",
+      "sha256": "2c2ad6271a29dc7c81a24b7c1d760b6835ea7203bdaa0dce090a5a3ccc5dd1b9"
     }
   ],
   "historicalMigrationCompatibility": {

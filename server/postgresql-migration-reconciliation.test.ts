@@ -107,6 +107,7 @@ describe("Workstream 1 & 2: PostgreSQL Fresh Install, Legacy Upgrade & Transacti
     "20270118000000_quote_margin_approval_updated_at_default": "e74bf427c0a715d919c6bbe2df4b90f4676a28f4d249f8dcd75ba010edb4b3b5",
     "20270119000000_two_step_stock_transfers": "566978d459b319cda1f80d971dc66ae7030ea818ae6eaa4d4d3af6262b06f5ce",
     "20270120000000_sales_and_purchase_returns": "e5efc355d1f0a37522a749b7de7b556120b47ff82dbe75b723ef47010293c1c6",
+    "20270121000000_sales_order_item_returned_quantity": "2c2ad6271a29dc7c81a24b7c1d760b6835ea7203bdaa0dce090a5a3ccc5dd1b9",
   };
 
   it(`1. Tests a fresh PostgreSQL installation applying all ${migrationDirs.length} migrations sequentially`, async () => {

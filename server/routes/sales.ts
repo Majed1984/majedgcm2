@@ -1285,13 +1285,19 @@ router.post("/delivery-notes", async (req, res) => {
     const dnItemsInput = Array.isArray(items) && items.length > 0
       ? items
       : order.items
-          .filter((it) => it.quantity - it.deliveredQuantity > 0)
-          .map((it) => ({
-            salesOrderItemId: it.id,
-            materialId: it.materialId,
-            description: it.description,
-            quantity: roundHalala(it.quantity - it.deliveredQuantity),
-          }));
+          .filter((it) => {
+            const netDelivered = roundHalala(Math.max(0, Number(it.deliveredQuantity || 0) - Number(it.returnedQuantity || 0)));
+            return it.quantity - netDelivered > 0.0001;
+          })
+          .map((it) => {
+            const netDelivered = roundHalala(Math.max(0, Number(it.deliveredQuantity || 0) - Number(it.returnedQuantity || 0)));
+            return {
+              salesOrderItemId: it.id,
+              materialId: it.materialId,
+              description: it.description,
+              quantity: roundHalala(it.quantity - netDelivered),
+            };
+          });
 
     if (dnItemsInput.length === 0) {
       return res.status(400).json({ error: "All lines on this Sales Order have already been fully delivered." });
@@ -1318,7 +1324,8 @@ router.post("/delivery-notes", async (req, res) => {
         if (!Number.isFinite(qty) || qty <= 0) {
           throw Object.assign(new Error("Delivery quantity must be greater than zero."), { httpStatus: 400 });
         }
-        if (soItem.deliveredQuantity + qty > soItem.quantity + 1e-9) {
+        const netDelivered = roundHalala(Math.max(0, Number(soItem.deliveredQuantity || 0) - Number(soItem.returnedQuantity || 0)));
+        if (netDelivered + qty > soItem.quantity + 1e-9) {
           throw Object.assign(new Error(`Delivery quantity (${qty}) exceeds remaining undelivered quantity for '${soItem.description}'.`), { httpStatus: 400 });
         }
         const unitCost = soItem?.material?.unitCost || 0;
@@ -1400,9 +1407,12 @@ async function dispatchDeliveryNoteAtomic(deliveryNoteId: string, user: any, rol
 
     for (const item of dn.items) {
       const line = dn.salesOrder.items.find(row => row.id === item.salesOrderItemId);
+      const netDelivered = line
+        ? roundHalala(Math.max(0, Number(line.deliveredQuantity || 0) - Number(line.returnedQuantity || 0)))
+        : 0;
       if (!line || seen.has(line.id) || line.materialId !== item.materialId ||
           !Number.isFinite(item.quantity) || item.quantity <= 0 ||
-          line.deliveredQuantity + item.quantity > line.quantity + 1e-9)
+          netDelivered + item.quantity > line.quantity + 1e-9)
         throw conflict("Delivery exceeds the remaining order quantity or references an invalid line.");
       seen.add(line.id);
       const release = Math.min(item.quantity, line.reservedQuantity);
@@ -1502,7 +1512,9 @@ async function dispatchDeliveryNoteAtomic(deliveryNoteId: string, user: any, rol
     // Recompute SalesOrder fulfillment status (never regress an already-INVOICED order)
     if (dn.salesOrder.status !== "INVOICED") {
       const refreshedOrderItems = await tx.salesOrderItem.findMany({ where: { salesOrderId: dn.salesOrderId } });
-      const allDelivered = refreshedOrderItems.every((it) => it.deliveredQuantity >= it.quantity - 0.0001);
+      const allDelivered = refreshedOrderItems.every(
+        (it) => roundHalala(Math.max(0, Number(it.deliveredQuantity || 0) - Number(it.returnedQuantity || 0))) >= it.quantity - 0.0001
+      );
       await tx.salesOrder.update({
         where: { id: dn.salesOrderId },
         data: { status: allDelivered ? "DELIVERED" : "PARTIALLY_DELIVERED" },

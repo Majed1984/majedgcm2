@@ -1013,9 +1013,10 @@ const router = express.Router();
               (item.salesOrderItemId ? linkedSalesOrder.items.find((si) => si.id === item.salesOrderItemId) : null) ||
               linkedSalesOrder.items.find((si) => si.materialId === material.id);
             if (soItem) {
+              const netDelivered = roundHalala(Math.max(0, Number(soItem.deliveredQuantity || 0) - Number(soItem.returnedQuantity || 0)));
               const remainingNeed = Math.max(
                 0,
-                roundHalala(Number(soItem.quantity) - Number(soItem.deliveredQuantity) - Number(soItem.reservedQuantity))
+                roundHalala(Number(soItem.quantity) - netDelivered - Number(soItem.reservedQuantity))
               );
               allocForSalesOrder = roundHalala(Math.min(qty, remainingNeed));
               soItem.reservedQuantity = roundHalala(Number(soItem.reservedQuantity) + allocForSalesOrder);
@@ -1147,7 +1148,9 @@ const router = express.Router();
           }
           if (linkedSalesOrder.status !== "INVOICED") {
             const refreshedSoItems = await tx.salesOrderItem.findMany({ where: { salesOrderId: linkedSalesOrder.id } });
-            const allDelivered = refreshedSoItems.every((si) => si.deliveredQuantity >= si.quantity - 0.0001);
+            const allDelivered = refreshedSoItems.every(
+              (si) => roundHalala(Math.max(0, Number(si.deliveredQuantity || 0) - Number(si.returnedQuantity || 0))) >= si.quantity - 0.0001
+            );
             await tx.salesOrder.update({
               where: { id: linkedSalesOrder.id },
               data: { status: allDelivered ? "DELIVERED" : "PARTIALLY_DELIVERED" },
